@@ -14,7 +14,7 @@ mod routes;
 
 pub use error::{error, panics, Error};
 pub use event::Event;
-pub use routes::{routes, BURST, EVENTS, LIMIT, RATE};
+pub use routes::{routes, routes_with_hops, BURST, EVENTS, LIMIT, RATE, TRUSTED_HOPS};
 
 use std::io::Write;
 

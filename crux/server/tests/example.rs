@@ -223,7 +223,7 @@ fn serves_a_built_directory_with_the_parts_a_product_starts_with() {
     }
     assert!(let_in >= telemetry::BURST, "{let_in}");
     assert_eq!(post(&[]), 429);
-    assert_eq!(post(&[("X-Forwarded-For", "198.51.100.2, 10.0.0.1")]), 204);
+    assert_eq!(post(&[("X-Forwarded-For", "10.0.0.1, 198.51.100.2")]), 204);
     // What is not the build's, nor named, is not found.
     for path in [
         "/missing.js",

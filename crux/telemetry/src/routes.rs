@@ -1,7 +1,7 @@
 //! `/nerd/event` and `/nerd/feedback`: what a product's pages send, printed as one line made of its own fields alone.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -30,11 +30,22 @@ pub const RATE: u32 = 60;
 /// How many posts one client may send at once, before it waits on `RATE`.
 pub const BURST: u32 = 30;
 
+/// How many trusted proxy hops sit in front of the server by default: Cloud Run's load balancer appends one
+/// address at the end of `X-Forwarded-For`.
+pub const TRUSTED_HOPS: usize = 1;
+
 /// Where a line goes: standard output, but in the tests.
 type Print = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// What time it is: the machine's, but in the tests.
 type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
+
+fn trusted_hops_from(value: Option<&str>) -> usize {
+    match value.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) => s.parse().unwrap_or(TRUSTED_HOPS),
+        None => TRUSTED_HOPS,
+    }
+}
 
 /// The two paths, for a product's router to take (`app.merge(telemetry::routes())`): each a POST of a JSON object,
 /// up to `LIMIT`, printed on standard output as one line built again from its own fields, never the body as it came,
@@ -46,19 +57,31 @@ type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 /// printed, as a person's words. A client posting more than `RATE` a minute, past a burst of
 /// `BURST`, is answered 429, before its body is read, and printed not at all (crux#38).
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
+    let hops = trusted_hops_from(std::env::var("TRUSTED_PROXY_HOPS").ok().as_deref());
+    routes_with_hops(hops)
+}
+
+/// As [`routes`], trusting `trusted_hops` proxy hops at the end of `X-Forwarded-For` (`0` ignores
+/// `X-Forwarded-For` and keys on the socket address alone).
+pub fn routes_with_hops<S: Clone + Send + Sync + 'static>(trusted_hops: usize) -> Router<S> {
     routes_to(
         Arc::new(|line| crate::write(std::io::stdout().lock(), line)),
         Arc::new(Instant::now),
+        trusted_hops,
     )
 }
 
-fn routes_to<S: Clone + Send + Sync + 'static>(print: Print, clock: Clock) -> Router<S> {
+fn routes_to<S: Clone + Send + Sync + 'static>(
+    print: Print,
+    clock: Clock,
+    trusted_hops: usize,
+) -> Router<S> {
     let to = print.clone();
     let limit = Arc::new(Limit::new(clock));
     let limited = from_fn(move |request: Request, next: Next| {
         let limit = limit.clone();
         async move {
-            if limit.allows(&client(&request)) {
+            if limit.allows(&client(&request, trusted_hops)) {
                 next.run(request).await
             } else {
                 StatusCode::TOO_MANY_REQUESTS.into_response()
@@ -91,23 +114,51 @@ fn routes_to<S: Clone + Send + Sync + 'static>(print: Print, clock: Clock) -> Ro
         .layer(DefaultBodyLimit::max(LIMIT))
 }
 
-/// Who sent a request: the first address of X-Forwarded-For, where Cloud Run's load balancer puts the client's, or
-/// else the socket's, where the server was served with it (as the part `server` serves); "?" where neither is known.
-fn client(request: &Request) -> String {
-    let forwarded = request
-        .headers()
-        .get("x-forwarded-for")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(',').next())
-        .map(str::trim)
-        .filter(|first| !first.is_empty());
-    if let Some(first) = forwarded {
-        return first.to_string();
+/// Who sent a request: the address `trusted_hops` from the end of `X-Forwarded-For`, where Cloud Run's load
+/// balancer appends the real client address (`TRUSTED_HOPS` = 1), or else the socket's, where the server was
+/// served with it (as the part `server` serves); "?" where neither is known.
+fn client(request: &Request, trusted_hops: usize) -> String {
+    if trusted_hops > 0 {
+        let hops = forwarded_hops(request.headers());
+        if let Some(start) = hops.len().checked_sub(trusted_hops) {
+            let tail = &hops[start..];
+            if let Some(Some(client_ip)) = tail.first().filter(|_| tail.iter().all(Option::is_some))
+            {
+                return client_ip.to_string();
+            }
+        }
     }
     match request.extensions().get::<ConnectInfo<SocketAddr>>() {
-        Some(ConnectInfo(socket)) => socket.ip().to_string(),
+        Some(ConnectInfo(socket)) => socket.ip().to_canonical().to_string(),
         None => "?".to_string(),
     }
+}
+
+/// Comma-separated entries across all `X-Forwarded-For` header lines in order, preserving non-empty
+/// unparseable entries as `None` so they cannot be skipped to shift an earlier spoofed address right.
+fn forwarded_hops(headers: &HeaderMap) -> Vec<Option<IpAddr>> {
+    let mut hops = Vec::new();
+    for value in headers.get_all("x-forwarded-for") {
+        for part in value.as_bytes().split(|&b| b == b',') {
+            let parsed = match std::str::from_utf8(part) {
+                Ok(s) => {
+                    let s = s.trim();
+                    if s.is_empty() {
+                        continue;
+                    }
+                    s.parse::<IpAddr>().ok().map(|ip| ip.to_canonical())
+                }
+                Err(_) => {
+                    if part.iter().all(|b| b.is_ascii_whitespace()) {
+                        continue;
+                    }
+                    None
+                }
+            };
+            hops.push(parsed);
+        }
+    }
+    hops
 }
 
 /// Each client's share of the two paths, as a token bucket: `BURST` at most, refilled at `RATE` a minute.
@@ -282,6 +333,7 @@ mod tests {
         let app: Router = routes_to(
             Arc::new(move |line: &str| to.lock().unwrap().push(line.to_string())),
             Arc::new(Instant::now),
+            TRUSTED_HOPS,
         );
         let mut request = Request::builder()
             .method(method)
@@ -386,6 +438,7 @@ mod tests {
         let app: Router = routes_to(
             Arc::new(move |line: &str| to.lock().unwrap().push(line.to_string())),
             Arc::new(Instant::now),
+            TRUSTED_HOPS,
         );
         assert_eq!(
             app.oneshot(request).await.unwrap().status(),
@@ -627,18 +680,48 @@ mod tests {
 
     impl Clocked {
         fn new() -> Self {
+            Self::with_hops(TRUSTED_HOPS)
+        }
+
+        fn with_hops(trusted_hops: usize) -> Self {
             let now = Arc::new(Mutex::new(Instant::now()));
             let printed = Arc::new(Mutex::new(Vec::new()));
             let (to, at) = (printed.clone(), now.clone());
             let app = routes_to(
                 Arc::new(move |line: &str| to.lock().unwrap().push(line.to_string())),
                 Arc::new(move || *at.lock().unwrap()),
+                trusted_hops,
             );
             Clocked { app, now, printed }
         }
 
         fn wait(&self, seconds: u64) {
             *self.now.lock().unwrap() += Duration::from_secs(seconds);
+        }
+
+        /// What a client answers to: `forwarded` header lines as X-Forwarded-For, `socket` as the address it
+        /// connected from.
+        async fn send_forwarded(
+            &self,
+            forwarded: &[&[u8]],
+            socket: Option<&str>,
+            method: Method,
+            path: &str,
+            body: impl Into<Body>,
+        ) -> (StatusCode, Vec<String>) {
+            let before = self.printed.lock().unwrap().len();
+            let mut request = Request::builder().method(method).uri(path);
+            for &header in forwarded {
+                request = request.header("x-forwarded-for", header);
+            }
+            let mut request = request.body(body.into()).unwrap();
+            if let Some(socket) = socket {
+                let socket: SocketAddr = socket.parse().unwrap();
+                request.extensions_mut().insert(ConnectInfo(socket));
+            }
+            let status = self.app.clone().oneshot(request).await.unwrap().status();
+            let printed = self.printed.lock().unwrap()[before..].to_vec();
+            (status, printed)
         }
 
         /// What a client answers to: `forwarded` as X-Forwarded-For, `socket` as the address it connected from.
@@ -650,19 +733,9 @@ mod tests {
             path: &str,
             body: impl Into<Body>,
         ) -> (StatusCode, Vec<String>) {
-            let before = self.printed.lock().unwrap().len();
-            let mut request = Request::builder().method(method).uri(path);
-            if let Some(forwarded) = forwarded {
-                request = request.header("x-forwarded-for", forwarded);
-            }
-            let mut request = request.body(body.into()).unwrap();
-            if let Some(socket) = socket {
-                let socket: SocketAddr = socket.parse().unwrap();
-                request.extensions_mut().insert(ConnectInfo(socket));
-            }
-            let status = self.app.clone().oneshot(request).await.unwrap().status();
-            let printed = self.printed.lock().unwrap()[before..].to_vec();
-            (status, printed)
+            let headers = forwarded.map(|f| vec![f.as_bytes()]).unwrap_or_default();
+            self.send_forwarded(&headers, socket, method, path, body)
+                .await
         }
 
         async fn post(&self, forwarded: &str, path: &str) -> (StatusCode, Vec<String>) {
@@ -696,8 +769,8 @@ mod tests {
     async fn a_client_posting_too_often_is_refused_and_let_back_in_as_its_minute_goes_on() {
         assert_eq!((RATE, BURST), (60, 30));
         let routes = Clocked::new();
-        // The client is the first address Cloud Run's load balancer forwards; both paths are one share.
-        let anna = "203.0.113.7, 10.0.0.1";
+        // Cloud Run appends the real client address at the end; both paths share one bucket.
+        let anna = "10.0.0.1, 203.0.113.7";
         assert_eq!(routes.let_in(anna, BURST as usize).await, 30);
         for path in ["/nerd/event", "/nerd/feedback"] {
             assert_eq!(
@@ -719,9 +792,15 @@ mod tests {
                 .await,
             (StatusCode::TOO_MANY_REQUESTS, vec![])
         );
-        // The same client by another way through the balancer; what is not a post is still answered 405.
+        // The same client with no leading hop or a different spoofed leading hop; what is not a post is still 405.
         assert_eq!(
             routes.post("203.0.113.7", "/nerd/event").await,
+            (StatusCode::TOO_MANY_REQUESTS, vec![])
+        );
+        assert_eq!(
+            routes
+                .post("198.51.100.99, 203.0.113.7", "/nerd/event")
+                .await,
             (StatusCode::TOO_MANY_REQUESTS, vec![])
         );
         assert_eq!(
@@ -732,7 +811,7 @@ mod tests {
         );
 
         // Another client is its own, whatever the address of the balancer's socket.
-        let ben = "198.51.100.2, 10.0.0.1";
+        let ben = "10.0.0.1, 198.51.100.2";
         assert_eq!(
             routes
                 .send(
@@ -756,6 +835,182 @@ mod tests {
         routes.wait(600);
         assert_eq!(routes.let_in(anna, 40).await, 30);
         assert_eq!(routes.let_in(ben, 40).await, 30);
+    }
+
+    #[tokio::test]
+    async fn spoofed_leading_forwarded_addresses_cannot_bypass_rate_limit() {
+        let routes = Clocked::new();
+        let real = "203.0.113.9";
+        // Rotate spoofed leading forwarded addresses across the burst on both routes, keeping one real trailing address.
+        for i in 0..BURST as usize {
+            let path = ["/nerd/event", "/nerd/feedback"][i % 2];
+            let forwarded = format!("192.0.2.{}, 10.0.0.{}, {real}", (i % 250) + 1, i);
+            assert_eq!(
+                routes.post(&forwarded, path).await.0,
+                StatusCode::NO_CONTENT,
+                "request {i} from {forwarded}"
+            );
+        }
+        // Excess requests with fresh spoofed leading values, multiple header lines, trailing commas, or non-UTF-8
+        // leading garbage are still blocked on both paths.
+        for (i, path) in ["/nerd/event", "/nerd/feedback"].into_iter().enumerate() {
+            let forwarded = format!("198.51.100.{}, 172.16.0.{}, {real}", i + 10, i + 20);
+            assert_eq!(
+                routes.post(&forwarded, path).await,
+                (StatusCode::TOO_MANY_REQUESTS, vec![]),
+                "{forwarded} {path}"
+            );
+        }
+        assert_eq!(
+            routes
+                .send_forwarded(
+                    &[b"198.51.100.55", b"203.0.113.9, "],
+                    Some("10.0.0.1:5000"),
+                    Method::POST,
+                    "/nerd/event",
+                    EVENT
+                )
+                .await,
+            (StatusCode::TOO_MANY_REQUESTS, vec![])
+        );
+        assert_eq!(
+            routes
+                .send_forwarded(
+                    &[b"\xff\xfe, 203.0.113.9"],
+                    Some("10.0.0.1:5000"),
+                    Method::POST,
+                    "/nerd/event",
+                    EVENT
+                )
+                .await,
+            (StatusCode::TOO_MANY_REQUESTS, vec![])
+        );
+        // IPv6 canonicalization: unshortened leading-zero forms share the same bucket as the canonical address.
+        for i in 0..BURST {
+            let forwarded = format!("192.0.2.{i}, 2001:0db8:0000:0000::0001");
+            assert_eq!(
+                routes.post(&forwarded, "/nerd/event").await.0,
+                StatusCode::NO_CONTENT
+            );
+        }
+        assert_eq!(
+            routes
+                .post("198.51.100.88, 2001:db8::1", "/nerd/event")
+                .await,
+            (StatusCode::TOO_MANY_REQUESTS, vec![])
+        );
+        // A different real trailing address still gets its own share.
+        assert_eq!(
+            routes
+                .post("198.51.100.88, 198.51.100.2", "/nerd/event")
+                .await,
+            (StatusCode::NO_CONTENT, vec![LINE.to_string()])
+        );
+    }
+
+    #[tokio::test]
+    async fn trusted_proxy_hops_select_client_from_right_or_fall_back_to_socket() {
+        // Two trusted proxy hops: "<spoof>, <real_client>, <outer_proxy>".
+        let two_hops = Clocked::with_hops(2);
+        for i in 0..BURST as usize {
+            let forwarded = format!("192.0.2.{}, 203.0.113.10, 10.0.0.{}", i + 1, i % 3);
+            assert_eq!(
+                two_hops
+                    .send(
+                        Some(&forwarded),
+                        Some("10.0.0.9:4000"),
+                        Method::POST,
+                        "/nerd/event",
+                        EVENT
+                    )
+                    .await
+                    .0,
+                StatusCode::NO_CONTENT
+            );
+        }
+        assert_eq!(
+            two_hops
+                .send(
+                    Some("198.51.100.1, 203.0.113.10, 10.0.0.99"),
+                    Some("10.0.0.9:4000"),
+                    Method::POST,
+                    "/nerd/event",
+                    EVENT
+                )
+                .await,
+            (StatusCode::TOO_MANY_REQUESTS, vec![])
+        );
+        // Too few hops or a non-IP token in the trusted tail falls back to the socket address rather than
+        // trusting an unverified header.
+        for _ in 0..BURST {
+            assert_eq!(
+                two_hops
+                    .send(
+                        Some("203.0.113.10, not-an-ip"),
+                        Some("192.0.2.50:4001"),
+                        Method::POST,
+                        "/nerd/event",
+                        EVENT
+                    )
+                    .await
+                    .0,
+                StatusCode::NO_CONTENT
+            );
+        }
+        assert_eq!(
+            two_hops
+                .send(
+                    Some("198.51.100.5"),
+                    Some("192.0.2.50:4002"),
+                    Method::POST,
+                    "/nerd/event",
+                    EVENT
+                )
+                .await,
+            (StatusCode::TOO_MANY_REQUESTS, vec![])
+        );
+
+        // Zero trusted hops: ignore X-Forwarded-For completely and key on the socket address.
+        let direct = Clocked::with_hops(0);
+        for i in 0..BURST {
+            let spoofed = format!("198.51.100.{i}");
+            assert_eq!(
+                direct
+                    .send(
+                        Some(&spoofed),
+                        Some("192.0.2.77:5000"),
+                        Method::POST,
+                        "/nerd/event",
+                        EVENT
+                    )
+                    .await
+                    .0,
+                StatusCode::NO_CONTENT
+            );
+        }
+        assert_eq!(
+            direct
+                .send(
+                    Some("203.0.113.200"),
+                    Some("192.0.2.77:5001"),
+                    Method::POST,
+                    "/nerd/event",
+                    EVENT
+                )
+                .await,
+            (StatusCode::TOO_MANY_REQUESTS, vec![])
+        );
+    }
+
+    #[test]
+    fn trusted_hops_config_parses_count_with_default() {
+        assert_eq!(trusted_hops_from(None), 1);
+        assert_eq!(trusted_hops_from(Some("")), 1);
+        assert_eq!(trusted_hops_from(Some("  ")), 1);
+        assert_eq!(trusted_hops_from(Some("0")), 0);
+        assert_eq!(trusted_hops_from(Some(" 2 ")), 2);
+        assert_eq!(trusted_hops_from(Some("invalid")), 1);
+        assert_eq!(trusted_hops_from(Some("-1")), 1);
     }
 
     #[tokio::test]
