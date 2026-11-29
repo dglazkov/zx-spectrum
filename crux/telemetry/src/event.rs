@@ -3,7 +3,9 @@
 use std::time::Duration;
 
 use serde::Serialize;
-use serde_json::{Map, Number, Value};
+use serde_json::Number;
+#[cfg(feature = "routes")]
+use serde_json::{Map, Value};
 
 /// What happened, by its name, the thing and then what became of it (`song.made`, `take.kept`); of which kind, one
 /// of the few the product names itself, never what a person typed; how many; and how long, in milliseconds.
@@ -46,6 +48,7 @@ impl Event {
     }
 
     /// The event as the fields of a body sent to `/nerd/event`: those of another type are left out.
+    #[cfg(feature = "routes")]
     pub(crate) fn from_body(body: &Map<String, Value>) -> Self {
         let text = |field| body.get(field).and_then(Value::as_str).map(str::to_string);
         let number = |field| match body.get(field) {

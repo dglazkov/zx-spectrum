@@ -10,10 +10,12 @@
 
 mod error;
 mod event;
+#[cfg(feature = "routes")]
 mod routes;
 
 pub use error::{error, panics, Error};
 pub use event::Event;
+#[cfg(feature = "routes")]
 pub use routes::{routes, routes_with_hops, BURST, EVENTS, LIMIT, RATE, TRUSTED_HOPS};
 
 use std::io::Write;

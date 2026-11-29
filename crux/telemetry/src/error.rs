@@ -6,7 +6,9 @@ use std::error::Error as StdError;
 use std::fmt;
 use std::panic::PanicHookInfo;
 
+#[cfg(feature = "routes")]
 use axum::http::StatusCode;
+#[cfg(feature = "routes")]
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
@@ -18,6 +20,7 @@ const FRAMES: usize = 32;
 pub struct Error {
     error: Box<dyn StdError + Send + Sync + 'static>,
     stack: Backtrace,
+    #[cfg(feature = "routes")]
     status: StatusCode,
 }
 
@@ -26,6 +29,7 @@ impl<E: StdError + Send + Sync + 'static> From<E> for Error {
         Self {
             error: Box::new(error),
             stack: Backtrace::force_capture(),
+            #[cfg(feature = "routes")]
             status: StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -52,6 +56,7 @@ impl Error {
 
     /// Answers with another 5xx, as 502 where what the server depends on failed. Anything not a 5xx is not an error
     /// the server failed at, and is not one of these: it answers 500.
+    #[cfg(feature = "routes")]
     pub fn status(mut self, status: StatusCode) -> Self {
         if status.is_server_error() {
             self.status = status;
@@ -84,6 +89,7 @@ impl Error {
     }
 }
 
+#[cfg(feature = "routes")]
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         self.log();
@@ -273,6 +279,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "routes")]
     #[test]
     fn an_error_is_answered_with_a_5xx() {
         let status = |error: Error| error.into_response().status();
