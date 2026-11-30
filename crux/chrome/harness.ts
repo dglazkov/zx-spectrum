@@ -50,9 +50,14 @@
 //   running it has three times that and all the machine kept from it, up to ten times its limit, where one that hangs
 //   on a busy machine still fails. A wait on the page ends with the part, saying what it waited for.
 // - A page's opening is held to `opening`, seconds, in the same way, and says what it waited for where it ran out.
-// - A judgment of real time (`inTime`) that fails while the machine kept the run from running is inconclusive, and fails
-//   nothing: it measured the machine.
-// - Each part is reported as it ends, in the file NERD_REPORT names. The options a suite can say are `Options`, below;
+// - A judgment of real time (`inTime`) that fails where the machine kept the run from running for STALLED ms of one second
+//   is inconclusive, and fails nothing: it measured the machine. Waits of a fraction of a ms, which a quiet machine adds up
+//   to more than that over a long part, excuse nothing. One that says when it was late is inconclusive only where the
+//   machine kept the run from running near each of those moments: `inTime(!late.length, "late frames", late)`.
+// - A suite that allows some late moments asks which the machine delayed (`delayed`) and judges the rest; and what it knows
+//   of the machine and the harness does not, as others' use of the GPU, it says by throwing `Inconclusive`.
+// - Each part is reported as it ends, in the file NERD_REPORT names, and in a suite that `says`, with what
+//   a part that passed returned. The options a suite can say are `Options`, below;
 //   a runner's are the defaults of all its suites, and suite.mjs says what is its own.
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -61,7 +66,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } 
 import { isAbsolute, join, relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { Worker } from "node:worker_threads";
+import { MessageChannel, type MessagePort, receiveMessageOnPort, Worker } from "node:worker_threads";
 import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, ConsoleMessage, Page, Request, Route, WebError } from "playwright-core";
 import type { Options as ChromeOptions } from "./launch.ts";
 
@@ -119,6 +124,8 @@ export type Options = {
   recordings?: Recording[];
   /** No Chrome: its parts open their own, or none. */
   browser?: false;
+  /** Reports what each part that passed returned too, as what it measured: nerd prints and keeps it, where it is else only printed here. */
+  says?: boolean;
   /** How launch starts Chrome, as `args` or `reader`. */
   chrome?: ChromeOptions;
   /** A tab of a reader's first context, not a context of its own: the only page launch's `hide` can hide. */
@@ -426,21 +433,45 @@ export function longestFirst<P extends { title: string }, U extends { group: { n
 
 // --- The machine ---------------------------------------------------------------------------------------------------
 
-/** A judgment of real time that did not hold: such a part measures the machine as well as the code. Failed while the
- * machine kept the run from running, it is inconclusive; failed on a machine that kept nothing from it, it fails. */
-export class RealTime extends Error {}
+/** A moment that was late, as a frame that took too long: `ms` long, and `at` its end, in ms since the epoch, which in a
+ * page is `performance.timeOrigin` and what `performance.now()` or a frame's time says. */
+export type Late = { at: number; ms: number };
 
-/** `assert`, for a judgment of real time. */
-export function inTime(cond: unknown, message: string) {
-  if (!cond) throw new RealTime(message);
+/** What the machine kept from the run between two looks, in ms, `from` and `to` as `Late` says `at`. */
+export type Span = { from: number; to: number; ms: number };
+
+/** A judgment of real time that did not hold: such a part measures the machine as well as the code. Failed while the
+ * machine kept the run from running, it is inconclusive; failed on a machine that kept nothing from it, it fails. One
+ * that says when it was `late` is judged by what the machine kept from the run near each of those moments, and fails
+ * where it names none. */
+export class RealTime extends Error {
+  readonly late?: Late[];
+  constructor(message: string, late?: Late[]) {
+    super(message);
+    this.late = late;
+  }
 }
+
+/** `assert`, for a judgment of real time, and where it can say them, each moment that was `late`. */
+export function inTime(cond: unknown, message: string, late?: Late[]) {
+  if (!cond) throw new RealTime(message, late);
+}
+
+/** Thrown by a part whose suite knows that it measured the machine: reported inconclusive, with why. */
+export class Inconclusive extends Error {}
 
 /** Thrown by a part that cannot run here, as one whose fixture cannot be had: reported skipped, with why. */
 export class Skip extends Error {}
 
 /** How long, in ms, the run may be kept from running before a judgment of real time it fails is inconclusive: synth-exp's
- * tightest margin, an event stamped 30 ms from now. A part on a quiet machine is kept a few ms. */
+ * tightest margin, an event stamped 30 ms from now. A part on a quiet machine is kept a few ms each second. */
 export const STALLED = 30;
+
+/** How long, in ms, what was kept is added up for `STALLED`: a wait here and a wait there make nothing late. */
+export const TOGETHER = 1000;
+
+/** How far, in ms, either side of a late moment what the machine kept counts against it: the page's clock is not ours. */
+export const NEAR = 50;
 
 /** How far a limit stretches at once on a machine that kept a part from running: with every core busy a chip also runs
  * slower, which no count sees. What the machine kept from it comes on top (`reach`). */
@@ -457,51 +488,123 @@ export function reach(seconds: number, waited: number): number {
   return waited < STALLED ? limit : Math.min(limit * STRETCH + waited, limit * FURTHEST);
 }
 
-/** What this run has waited for a CPU, in ms: Linux's pressure stall information for its cgroup, which holds what nerd's
- * scope holds, its Chrome too. Null where the system does not say. */
+/** Where Linux says what this run has waited for a CPU: the pressure stall information of its cgroup, which holds what
+ * nerd's scope holds, its Chrome too. Null where the system does not say. */
+const pressure = (() => {
+  try {
+    const at = `/sys/fs/cgroup${/^0::(.*)$/m.exec(readFileSync("/proc/self/cgroup", "utf8"))?.[1]}/cpu.pressure`;
+    readFileSync(at);
+    return at;
+  } catch {
+    return null;
+  }
+})();
+
+/** What this run has waited for a CPU, in ms: null where the system does not say. */
 function cpuWaited(): number | null {
   try {
-    const cgroup = /^0::(.*)$/m.exec(readFileSync("/proc/self/cgroup", "utf8"))?.[1];
-    const pressure = readFileSync(`/sys/fs/cgroup${cgroup}/cpu.pressure`, "utf8");
-    return Number(/^some .*total=(\d+)/m.exec(pressure)![1]) / 1000;
+    return Number(/^some .*total=(\d+)/m.exec(readFileSync(pressure!, "utf8"))![1]) / 1000;
   } catch {
     return null;
   }
 }
 
-/** What this process has overslept, in ms, and the turns taken at counting it, by the thread `watch` starts. */
+/** By the thread `watch` starts: what this process has overslept, in ms, the turns taken at counting it, and the looks at
+ * what it has waited for a CPU. */
 let overslept: Int32Array | null = null;
+
+/** What that thread has seen the machine keep from the run, and what it says it by. */
+const seen: Span[] = [];
+let seeing: MessagePort | null = null;
 
 /** Starts a thread that sleeps 10 ms at a time and counts what it overslept. A stall, as `nerd test --stalls` makes one
  * and a frozen machine does, holds a process with nothing waiting for a CPU, so the pressure above never sees it; and a
- * thread of its own is not late for what a part's synchronous code keeps the main thread from. */
+ * thread of its own is not late for what a part's synchronous code keeps the main thread from. It looks at the pressure
+ * every 100 ms too, and says when it saw what the machine kept. */
 function watch() {
-  overslept = new Int32Array(new SharedArrayBuffer(8));
+  overslept = new Int32Array(new SharedArrayBuffer(12));
+  const { port1, port2 } = new MessageChannel();
+  seeing = port1;
   const counts = `
-    const { workerData: overslept } = require("node:worker_threads");
+    const { workerData: { overslept, port, pressure } } = require("node:worker_threads");
+    const { readFileSync } = require("node:fs");
     const idle = new Int32Array(new SharedArrayBuffer(4));
+    const wall = (at) => performance.timeOrigin + at;
+    const total = () => {
+      try {
+        return Number(/^some .*total=(\\d+)/m.exec(readFileSync(pressure, "utf8"))[1]) / 1000;
+      } catch {
+        return 0;
+      }
+    };
+    let [looked, waited] = [performance.now(), total()];
     for (let from = performance.now(); ; ) {
       Atomics.wait(idle, 0, 0, 10);
       const now = performance.now();
       const late = now - from - 10;
+      if (late >= 5) {
+        Atomics.add(overslept, 0, Math.round(late));
+        port.postMessage({ from: wall(from), to: wall(now), ms: late });
+      }
       from = now;
-      if (late >= 5) Atomics.add(overslept, 0, Math.round(late));
+      if (now - looked >= 100) {
+        const all = total();
+        if (all > waited) port.postMessage({ from: wall(looked), to: wall(now), ms: all - waited });
+        [looked, waited] = [now, all];
+        Atomics.add(overslept, 2, 1);
+      }
       Atomics.add(overslept, 1, 1);
     }`;
-  new Worker(counts, { eval: true, workerData: overslept, execArgv: [] }).unref();
+  new Worker(counts, { eval: true, workerData: { overslept, port: port2, pressure }, transferList: [port2], execArgv: [] }).unref();
 }
 
 /** Once the thread has counted all that has kept this run so far: what wakes a part as a stall ends may wake ahead of
  * it, by as long as a busy machine likes. It counts a turn after it read the clock, so the first turn from here may have
- * read it before now, and the second has not. */
-export async function counted(turns = overslept) {
+ * read it before now, and the second has not. `which` is 2 for its looks at the pressure, in place of its turns. */
+export async function counted(turns = overslept, which = 1) {
   if (!turns) return;
-  const from = Atomics.load(turns, 1);
-  while (Atomics.load(turns, 1) - from < 2) await sleep(1); // the thread looked for, not a wait
+  const from = Atomics.load(turns, which);
+  while (Atomics.load(turns, which) - from < 2) await sleep(1); // the thread looked for, not a wait
 }
 
 /** How long, in ms, this run has been kept from running, all told. */
 const kept = () => (cpuWaited() ?? 0) + (overslept?.[0] ?? 0);
+
+/** Now, in ms since the epoch, as a page's `performance` says it. */
+const wall = () => performance.timeOrigin + performance.now();
+
+/** All the machine has been seen to keep from the run, once the thread has looked since now. */
+async function sightings(): Promise<Span[]> {
+  await counted();
+  await counted(overslept, 2);
+  for (let said = seeing && receiveMessageOnPort(seeing); said; said = receiveMessageOnPort(seeing!)) seen.push(said.message);
+  return seen;
+}
+
+/** The most the machine kept from the run in any `TOGETHER` ms between `from` and `to`. */
+export function worst(spans: Span[], from: number, to: number): number {
+  const during = spans.filter((s) => s.to > from && s.from < to).sort((a, b) => a.from - b.from);
+  let [most, sum, first] = [0, 0, 0];
+  for (const span of during) {
+    sum += span.ms;
+    while (span.from - during[first].from >= TOGETHER) sum -= during[first++].ms;
+    most = Math.max(most, sum);
+  }
+  return most;
+}
+
+/** Whether the machine delayed a late moment: near it, it kept the run from running for `STALLED` ms, or for half as long
+ * as the moment took where that is less. */
+export function held({ at, ms }: Late, spans: Span[]): boolean {
+  const kept = spans.filter((s) => s.to > at - ms - NEAR && s.from < at + NEAR).reduce((sum, s) => sum + s.ms, 0);
+  return kept >= Math.min(STALLED, ms / 2) && kept > 0;
+}
+
+/** Those of `late` that the machine delayed, for a suite that allows some late moments and judges the rest. */
+export async function delayed<L extends Late>(late: L[]): Promise<L[]> {
+  const spans = await sightings();
+  return late.filter((moment) => held(moment, spans));
+}
 
 /** How long something took, as nerd says it: 1.9s, 24s, 3m05s. */
 export function took(ms: number): string {
@@ -545,11 +648,15 @@ export function within<T>(work: Promise<T>, seconds: number, what: string, waite
   });
 }
 
-/** What became of a part that threw `failure` (null: nothing) while the run was kept from running for `waited` ms. */
-export function verdict(failure: Error | null, waited: number): "passed" | "failed" | "inconclusive" | "skipped" {
+/** What became of a part that threw `failure` (null: nothing), the machine having kept `spans` from the run, and the part
+ * gone on between `from` and `to`. */
+export function verdict(failure: Error | null, spans: Span[], from: number, to: number): "passed" | "failed" | "inconclusive" | "skipped" {
   if (!failure) return "passed";
   if (failure instanceof Skip) return "skipped";
-  return failure instanceof RealTime && waited >= STALLED ? "inconclusive" : "failed";
+  if (failure instanceof Inconclusive) return "inconclusive";
+  if (!(failure instanceof RealTime)) return "failed";
+  const machine = failure.late ? failure.late.length > 0 && failure.late.every((moment) => held(moment, spans)) : worst(spans, from, to) >= STALLED;
+  return machine ? "inconclusive" : "failed";
 }
 
 // --- Patterns of paths, as nerd matches them -------------------------------------------------------------------------
@@ -633,12 +740,12 @@ export function vite(createServer: (config: any) => Promise<any>, config: { serv
 /** A context whose every request to another server than `base`'s is answered from `recordings`, the first that matches,
  * and whose others are refused and said, as a test of the page is not one of the network. A part's own `page.route`
  * comes before these, and can let one through. */
-async function answerFrom(context: BrowserContext, base: string, recordings: Recording[], dir: string, said: string[]) {
+async function answerFrom(context: BrowserContext, base: string, recordings: Recording[], dir: string, said: Said[]) {
   const origin = base && new URL(base).origin;
   await context.route("**/*", (route) => {
     const url = route.request().url();
     if (new URL(url).origin === origin) return route.fallback();
-    said.push(`it asked ${url}, which no recording answers`);
+    said.push({ words: `it asked ${url}, which no recording answers` });
     return route.abort();
   });
   // Playwright tries the route added last first.
@@ -650,21 +757,59 @@ async function answerFrom(context: BrowserContext, base: string, recordings: Rec
   }
 }
 
-/** What a part stopped at its limit was waiting for, from the wait's own failure as `closing` takes its page away: its
- * log, under "Call log:" or a line of its own as a wait for an event writes it, or which call it was, for one with none.
+/** A call of Playwright's, as it tells its instrumentation: its name, as locator.click, and its failure once it has one. */
+type Call = { apiName: string; error?: Error };
+/** The calls of a part, or of a page's opening, that have begun and not ended, and the first to fail since `failed` was
+ * last cleared. */
+type Calls = { pending: Set<Call>; failed: Call | null };
+
+/** Whose calls are whose: kept by the work that makes them, as parts run side by side in one browser, and what a part
+ * stopped at its limit still does after it is no call of the next one's. */
+const calling = new AsyncLocalStorage<Calls>();
+
+/** Hears each call of `browser`'s pages begin and end, by the listener Playwright's own test runner hears its steps by: no
+ * public one says which wait is pending. Playwright is at one exact version, and "every kind of wait" fails where it went. */
+function hearCalls(browser: Browser) {
+  (browser as any)._instrumentation.addListener({
+    onApiCallBegin: (call: Call) => calling.getStore()?.pending.add(call),
+    onApiCallEnd: (call: Call) => {
+      const calls = calling.getStore();
+      calls?.pending.delete(call);
+      if (calls && call.error) calls.failed ??= call;
+    },
+  });
+}
+
+/** What a call that failed, or never ended, was waiting for: its log, under "Call log:" or a line of its own as a wait for
+ * an event writes it, or which call it was, for one with none; nothing for a failure that is no call's. */
+function waitOf({ apiName, error }: Partial<Call>): string {
+  const waiting = error?.message.match(/^\s*(?:- )?((?:waiting for|navigating to) .*)$/m)?.[1];
+  const call = apiName ?? error?.message.match(/^(\w+\.\w+): /)?.[1];
+  return waiting ?? (call ? `in ${call}` : "");
+}
+
+/** What a part stopped at its limit was waiting for: the call pending as the limit passed, by its own failure as `closing`
+ * takes its page away. The part's failure says which, where it is one of theirs; where it is another's, as that of what a
+ * `finally` asks of a closed page, or a catch's own words, every call pending is named, as any of them may have held it
+ * (crux#371). Where none was, as between a poll's looks, the first call to fail on the closed page is, or else the part's
+ * own failure, as that of a wait begun as its page opened.
  * The part has a second to end, stretched as its limit was by what the machine keeps from it: synth-exp's dawn at a load
- * of 67 said nothing of a part held 1m56s (crux#226). One that has not ended by then says so, as nothing read is no news. */
-async function waitedFor(work: Promise<unknown>, closing: () => Promise<void>): Promise<string> {
+ * of 67 said nothing of a part held 1m56s (crux#226). One that has not ended by then says so, and where no call of its own
+ * was pending, that what it waited for is not known, as nothing read is no news. */
+async function waitedFor(work: Promise<unknown>, calls: Calls, closing: () => Promise<void>): Promise<string> {
+  const pending = [...calls.pending];
+  calls.failed = null;
   await closing();
   const ended = await within(
     work.then(() => null, (e: Error) => e),
     1,
     "",
   ).catch(() => undefined);
-  if (ended === undefined) return ", and still going after its page closed, so what it waited for is not known";
-  const waiting = ended?.message.match(/^\s*(?:- )?((?:waiting for|navigating to) .*)$/m)?.[1];
-  const call = ended?.message.match(/^(\w+\.\w+): /)?.[1];
-  return waiting ? `, ${waiting}` : call ? `, in ${call}` : "";
+  const thrown = pending.find((call) => call.error && call.error === ended);
+  const held = thrown ? [thrown] : pending.length ? pending : calls.failed ? [calls.failed as Call] : ended ? [{ error: ended }] : [];
+  const waits = [...new Set(held.map(waitOf))].filter(Boolean).join(" and ");
+  if (ended !== undefined) return waits ? `, ${waits}` : "";
+  return pending.length ? `, ${waits}, and still going after its page closed` : ", and still going after its page closed, so what it waited for is not known";
 }
 
 // --- Running a suite -------------------------------------------------------------------------------------------------
@@ -731,13 +876,26 @@ async function contextFor(browser: Browser, suite: Suite, group: Group, parts: P
   });
 }
 
+/** What a page reported: its words, which a part's `reports` is judged by, and `of`, what Chrome asked for and was refused. */
+interface Said {
+  words: string;
+  of?: string;
+}
+
+/** What Chrome says it could not load: its own words name no address, so that a part's failure told only a status, and
+ * not which of a page's requests, or which of another part's (crux#373). Without its query, which may hold a token. */
+function asked(m: ConsoleMessage): string | undefined {
+  const { url } = m.location();
+  return m.text().startsWith("Failed to load resource") && /^https?:/.test(url) ? url.split(/[?#]/)[0] : undefined;
+}
+
 /** Hears, in `said`, what fails a part in any page of `context`, as its popups and its own pages are the part's too: an
  * error thrown, and an error written to the console, or a warning where `warnings` says. Gives what stops hearing. */
-function hear(context: BrowserContext, warnings: boolean | undefined, said: string[]): () => void {
+function hear(context: BrowserContext, warnings: boolean | undefined, said: Said[]): () => void {
   const kinds = warnings ? ["error", "warning"] : ["error"];
-  const threw = (e: WebError) => said.push(`pageerror: ${e.error().message}`);
+  const threw = (e: WebError) => said.push({ words: `pageerror: ${e.error().message}` });
   const wrote = (m: ConsoleMessage) => {
-    if (kinds.includes(m.type()) && !/favicon/.test(`${m.text()} ${m.location().url}`)) said.push(`console ${m.type()}: ${m.text()}`);
+    if (kinds.includes(m.type()) && !/favicon/.test(`${m.text()} ${m.location().url}`)) said.push({ words: `console ${m.type()}: ${m.text()}`, of: asked(m) });
   };
   context.on("weberror", threw);
   context.on("console", wrote);
@@ -752,39 +910,45 @@ function hear(context: BrowserContext, warnings: boolean | undefined, said: stri
 async function opened(here: Here, suite: Suite, group: Group, closing: () => Promise<void>): Promise<unknown> {
   const opening = suite.opening ?? 60;
   waitsPast(here, opening);
-  const inOpening = async <T>(work: Promise<T>, what: string) => {
+  const inOpening = async <T>(doing: () => T | Promise<T>, what: string) => {
+    const calls: Calls = { pending: new Set(), failed: null };
+    const work = calling.run(calls, async () => doing());
     try {
       return await within(work, opening, what);
     } catch (e) {
-      if (e instanceof Overran) e.message += await waitedFor(work, closing);
+      if (e instanceof Overran) e.message += await waitedFor(work, calls, closing);
       throw e;
     }
   };
   const open = group.open ?? suite.open;
-  if (open) await inOpening(Promise.resolve(open(here.page, here.base)), "the page was still opening");
+  if (open) await inOpening(() => open(here.page, here.base), "the page was still opening");
   const start = group.start ?? suite.start;
-  return start ? await inOpening(Promise.resolve(start(here.page)), "the page was still starting") : null;
+  return start ? await inOpening(() => start(here.page), "the page was still starting") : null;
 }
 
 /** What a part's work came to within its limit: what it gave, or what it failed with, which says, where the limit ended
  * it, what it waited for, as a wait outlives the part's limit and says so once its page is gone. */
-async function ranOut(work: Promise<unknown>, limit: number, closing: () => Promise<void>): Promise<{ detail: unknown; failure: Error | null }> {
+async function ranOut(doing: () => unknown, limit: number, closing: () => Promise<void>): Promise<{ detail: unknown; failure: Error | null }> {
+  const calls: Calls = { pending: new Set(), failed: null };
+  const work = calling.run(calls, async () => doing());
   try {
     return { detail: await within(work, limit, "still going"), failure: null };
   } catch (e) {
     const failure = e as Error;
-    if (failure instanceof Overran) failure.message += await waitedFor(work, closing);
+    if (failure instanceof Overran) failure.message += await waitedFor(work, calls, closing);
     return { detail: undefined, failure };
   }
 }
 
 /** A part's failure, given what its page reported (`said`) that its `reports` do not say it means: an error the page
- * reported is the part's, whatever it judged of real time. */
-function heard(failure: Error | null, said: string[], reports: RegExp[]): Error | null {
-  const reported = [...new Set(said.filter((e) => !reports.some((r) => r.test(e))))].join("; ");
+ * reported is the part's, whatever it judged of real time. `reports` is asked of its words alone, as a port or a hash in
+ * an address could be the status a part means. */
+function heard(failure: Error | null, said: Said[], reports: RegExp[]): Error | null {
+  const meant = ({ words }: Said) => reports.some((r) => r.test(words));
+  const reported = [...new Set(said.filter((e) => !meant(e)).map(({ words, of }) => (of ? `${words}, of ${of}` : words)))].join("; ");
   if (!reported) return failure;
   if (!failure) return new Error(`the page reported: ${reported}`);
-  if (failure instanceof RealTime) return new Error(`${failure.message} (and the page reported: ${reported})`);
+  if (failure instanceof RealTime || failure instanceof Inconclusive) return new Error(`${failure.message} (and the page reported: ${reported})`);
   return failure;
 }
 
@@ -808,9 +972,10 @@ async function leftBy(suite: Suite, group: Group, page: Page | null, start: unkn
 
 /** How a part that ended is reported, and the line that says it: inconclusive where it measured the machine, and how long
  * it took, and what kept it, where it failed or passed. */
-function endOf(label: string, outcome: Result["outcome"], ms: number, waited: number, limit: number, failure: Error | null, detail: unknown): { result: Result; line: string } {
+function endOf(label: string, outcome: Result["outcome"], ms: number, waited: number, limit: number, failure: Error | null, detail: unknown, says?: boolean): { result: Result; line: string } {
   if (outcome === "inconclusive") {
-    const message = `inconclusive: ${failure!.message}; while it ran, the machine kept it from running ${waited} ms, so this measured the machine`;
+    const kept = failure instanceof RealTime ? `; while it ran, the machine kept it from running ${waited} ms, so this measured the machine` : "";
+    const message = `inconclusive: ${failure!.message}${kept}`;
     return { result: { label, outcome, ms, message }, line: `INCONCLUSIVE  ${label}  (${took(ms)})\n      ${message}` };
   }
   const busy = `${waited ? `, kept from running ${waited} ms` : ""}${ms > limit * 1000 ? `: past its ${limit}s limit, stretched as the machine kept it` : ""}`;
@@ -820,7 +985,7 @@ function endOf(label: string, outcome: Result["outcome"], ms: number, waited: nu
       : failure
         ? `FAIL  ${label}  (${took(ms)}${busy})\n      ${failure.message.split("\n").join("\n      ")}`
         : `ok    ${label}${detail ? `  — ${detail}` : ""}  (${took(ms)}${busy})`;
-  return { result: { label, outcome, ms, message: failure?.message }, line };
+  return { result: { label, outcome, ms, message: failure ? failure.message : says && detail ? `${detail}` : undefined }, line };
 }
 
 const asPath = (at: string | URL) => (at instanceof URL || at.startsWith("file:") ? fileURLToPath(at) : at);
@@ -893,6 +1058,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
   const base = served?.base ?? "";
   // Load launch.ts (and playwright-core) only when the suite actually runs a browser.
   const browser = suite.browser === false ? null : await (await import("./launch.ts")).launch(suite.chrome);
+  if (browser) hearCalls(browser);
 
   const results: Result[] = [];
   const began = performance.now();
@@ -903,7 +1069,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
     /** Takes away what `fresh` made. */
     let away: (() => Promise<unknown>) | null = null;
     let start: unknown = null;
-    let errors: string[] = [];
+    let errors: Said[] = [];
     const closing = async () => {
       await (away ? within(away(), 10, "the page was still closing") : null)?.catch(() => undefined);
       away = null;
@@ -949,18 +1115,18 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
         }
         const limit = limitOf(p);
         const t0 = performance.now();
-        const kept0 = kept();
+        const [from, kept0] = [wall(), kept()];
         waitsPast(here, limit);
-        const work = Promise.resolve().then(() => p.fn(here));
-        let { detail, failure } = await ranOut(work, limit, closing);
+        let { detail, failure } = await ranOut(() => p.fn(here), limit, closing);
         // A trace it left going is no trace for the next part to wait on.
         await endTraces(here);
         const ms = performance.now() - t0;
-        if (failure instanceof RealTime) await counted();
+        const to = wall();
+        if (failure instanceof RealTime) await sightings();
         const waited = Math.round(kept() - kept0);
         failure = heard(failure, errors.splice(0), p.reports);
         failure = await leftBy(suite, group, here.page, start, failure);
-        const { result, line } = endOf(label, verdict(failure, waited), ms, waited, limit, failure, detail);
+        const { result, line } = endOf(label, verdict(failure, seen, from, to), ms, waited, limit, failure, detail, suite.says);
         results.push(result);
         part(label, ms / 1000, result.outcome, result.message);
         console.log(line);
@@ -1030,7 +1196,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
   const [failed, inconclusive] = [ended("failed"), ended("inconclusive")];
   const slowest = [...results].sort((a, b) => b.ms - a.ms).slice(0, 5);
   console.log(`\nslowest: ${slowest.map((r) => `${took(r.ms)} ${r.label}`).join("\n         ")}`);
-  console.log(`${name}: ${ended("passed").length} of ${results.length} passed${inconclusive.length ? `, ${inconclusive.length} inconclusive (the machine kept ${inconclusive.length === 1 ? "it" : "them"} from running)` : ""} in ${took(performance.now() - began)}, seed ${seed}`);
+  console.log(`${name}: ${ended("passed").length} of ${results.length} passed${inconclusive.length ? `, ${inconclusive.length} inconclusive (the machine kept ${inconclusive.length === 1 ? "it" : "them"} from being judged)` : ""} in ${took(performance.now() - began)}, seed ${seed}`);
   for (const r of inconclusive) console.log(`INCONCLUSIVE  ${r.label}\n      ${r.message!.split("\n")[0]}`);
   for (const r of failed) console.log(`FAIL  ${r.label}\n      ${r.message!.split("\n")[0]}`);
   process.exit(failed.length ? 1 : 0);
