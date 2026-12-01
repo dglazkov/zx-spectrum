@@ -42,12 +42,12 @@ export const PARTS = [
   // nerd's events, the pass-through the library asks), on crux's launch of Chrome.
   {
     part: 'the page starts the real machine in Chrome, with no errors, and it is the machine the tests passed',
-    claims: [...SERVER, 'web/src', '!web/src/how', 'web/index.html', 'web/public', ...MODULE, 'crux/load', 'crux/widget', 'crux/telemetry', 'crates/app/src/pass.rs', 'crux/chrome/launch.ts', 'crux/chrome/package.json', 'crux/chrome/package-lock.json'],
+    claims: [...SERVER, 'web/src', '!web/src/how', 'web/index.html', 'web/public', ...MODULE, 'crux/load', 'crux/widget', 'crux/telemetry', 'crates/app/src/pass.rs', 'crux/chrome/launch.ts'],
   },
 ];
 /** What every part stands on: how the page is built (vite and its config), the workspace's manifests (the module's and
- * the server's), and this test itself. */
-export const SHARED = ['web/vite.config.ts', 'web/package.json', 'web/package-lock.json', 'web/tsconfig.json', 'Cargo.toml', 'Cargo.lock', 'web/tests/build.mjs'];
+ * the server's), crux/chrome's locked runner, and this test itself. */
+export const SHARED = ['web/vite.config.ts', 'web/package.json', 'web/package-lock.json', 'web/tsconfig.json', 'Cargo.toml', 'Cargo.lock', 'web/tests/build.mjs', 'crux/chrome/package.json', 'crux/chrome/package-lock.json', 'crux/chrome/ready.sh'];
 /** The most of the parts a file not shared may claim: the server's four checks, of seven. A quarter would let a file
  * claim one part alone, and the build stands under every check of what it built. */
 export const MOST = 4 / 7;

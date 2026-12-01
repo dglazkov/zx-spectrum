@@ -1,7 +1,7 @@
 // report.mjs, as node:test runs it over the stand-in files of standin/reported: what each way a test ends puts in the file
 // NERD_REPORT names; and that a test that ended beside one that hangs is there as it ends, as nerd stops such a test.
 //
-// npx --yes tsx@4.20.6 --test report.test.mts    (as `nerd test chrome` runs it)
+// node_modules/.bin/tsx --test report.test.mts    (as `nerd test chrome` runs it)
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";

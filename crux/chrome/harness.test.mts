@@ -5,7 +5,7 @@
 // Each says what it tests, as touches.mts reads it (crux#227): the stand-in's files it runs on purpose, and the declarations
 // of harness.ts it is there for, beside those its code names; what changed runs only the cases it touches.
 //
-// npm ci && CHROME=... npx --yes tsx@4.20.6 --test harness.test.mts    (as `nerd test chrome` runs it)
+// sh ready.sh && CHROME=... node_modules/.bin/tsx --test harness.test.mts    (as `nerd test chrome` runs it)
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";

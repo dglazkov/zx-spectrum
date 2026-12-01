@@ -2,7 +2,7 @@
 // nothing of a product here. A product's runner says where its suites are, and each suite is a directory: suite.mjs says
 // how its pages open and what a part must leave as it found it, and every other .mjs in it is a group of parts.
 //
-//   // tests/run.mjs, or web/tests/run.mjs, run as `npx tsx tests/run.mjs SUITE` from a test in nerd.toml
+//   // tests/run.mjs, or web/tests/run.mjs, run as `crux/chrome/node_modules/.bin/tsx tests/run.mjs SUITE` from a test in nerd.toml
 //   import { run } from "../crux/chrome/harness.ts";
 //   await run({ root: new URL("..", import.meta.url), tests: new URL(".", import.meta.url) });
 //

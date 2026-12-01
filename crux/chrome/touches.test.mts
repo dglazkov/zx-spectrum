@@ -2,7 +2,7 @@
 // harness's cases that runs, and what `granular` holds the test to, each on small modules of its own. The part's own
 // files, as they are, are judged by harness.test.mts, which fails a run where they are not granular.
 //
-// npx --yes tsx@4.20.6 --test touches.test.mts    (as `nerd test chrome` runs it)
+// node_modules/.bin/tsx --test touches.test.mts    (as `nerd test chrome` runs it)
 
 import assert from "node:assert/strict";
 import { suite, test as one, type TestContext } from "node:test";

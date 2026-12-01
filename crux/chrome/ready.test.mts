@@ -3,7 +3,7 @@
 // again; an install that fails fails it, and the next tries again; and it finds the part from wherever it is run.
 // npm itself is the part's other tests', which ready.sh readies in `nerd test chrome`.
 //
-// npx --yes tsx@4.20.6 --test ready.test.mts    (as `nerd test chrome` runs it)
+// node_modules/.bin/tsx --test ready.test.mts    (as `nerd test chrome` runs it)
 
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";

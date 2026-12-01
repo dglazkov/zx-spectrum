@@ -1,7 +1,7 @@
 // launch, against the real Chrome: what it runs and what it reads from the environment; a reader's Chrome and
 // automation's, as a page and a server see them; and what is left of Chrome once it is closed or its test has died.
 //
-// npm ci && CHROME=... npx --yes tsx@4.20.6 --test launch.test.mts    (as `nerd test chrome` runs it, CHROME its own)
+// sh ready.sh && CHROME=... node_modules/.bin/tsx --test launch.test.mts    (as `nerd test chrome` runs it, CHROME its own)
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";

@@ -3,7 +3,7 @@
 // tape flat out from the fixture cache (as the accelerated style does). A measurement, judged by no test: the machine
 // is shared, and what else runs on it shows in the numbers.
 //
-//   npx tsx tools/bench.mjs [--frames 3000] [--json]       CHROME and CHROME_ARGS say which Chrome and its flags
+//   sh ../crux/chrome/ready.sh >&2 && ../crux/chrome/node_modules/.bin/tsx tools/bench.mjs [--frames 3000] [--json]       CHROME and CHROME_ARGS say which Chrome and its flags
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -13,7 +13,7 @@ import { createServer } from 'vite';
 
 const args = process.argv.slice(2);
 if (args.includes('--help')) {
-  console.log('npx tsx tools/bench.mjs [--frames N] [--json]: frames a second of the wasm build in Chrome, by model, and loading Saboteur flat out');
+  console.log('../crux/chrome/node_modules/.bin/tsx tools/bench.mjs [--frames N] [--json]: frames a second of the wasm build in Chrome, by model, and loading Saboteur flat out');
   process.exit(0);
 }
 const opt = (name, fallback) => {

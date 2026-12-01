@@ -20,8 +20,8 @@
 // its first view is shown whole: ready is that frame. Later calls, as a switch of view, are not a load. Where the
 // page is hidden before either, its view is none.
 //
-// nerd-load.js is this, built: `npx --yes esbuild@0.28.2 load.ts --minify --format=iife --target=es2020 --outfile=nerd-load.js`
-// in this directory, which load.test.mts checks.
+// nerd-load.js is this, built by the part's own esbuild, of its lock (crux#410), in this directory: `sh ready.sh &&
+// node_modules/.bin/esbuild load.ts --minify --format=iife --target=es2020 --outfile=nerd-load.js`, which load.test.mts checks.
 
 type Entry = PerformanceEntry & {
   responseStart?: number;

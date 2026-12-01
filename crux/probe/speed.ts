@@ -6,7 +6,7 @@
 //
 // It is TypeScript a Node that strips types runs as it is (`node speed.ts`), and so only what can be
 // erased: no enums, namespaces or parameter properties. Where Node was built without it, as Ubuntu's
-// is, `npx --yes tsx@4.20.6 speed.ts` runs it the same.
+// is, `../chrome/node_modules/.bin/tsx speed.ts` runs it the same, once ../chrome/ready.sh has.
 
 import { type ChildProcess, spawn } from 'node:child_process';
 import http from 'node:http';

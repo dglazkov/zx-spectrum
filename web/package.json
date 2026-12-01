@@ -12,9 +12,9 @@
     "typecheck": "tsc --noEmit",
     "test:unit": "vitest run",
     "test:wasm": "vitest run -c vitest.wasm.config.ts",
-    "test:page": "npx --yes tsx@4.20.6 tests/run.mjs page",
-    "shot": "npx --yes tsx@4.20.6 tests/shot.mjs",
-    "bench": "npx --yes tsx@4.20.6 tools/bench.mjs",
+    "test:page": "sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/run.mjs page",
+    "shot": "sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/shot.mjs",
+    "bench": "sh ../crux/chrome/ready.sh >&2 && ../crux/chrome/node_modules/.bin/tsx tools/bench.mjs",
     "featured": "node tools/featured.mjs",
     "start": "cd .. && cargo run -q -p app -- web/dist"
   },

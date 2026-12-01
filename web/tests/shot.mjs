@@ -1,6 +1,6 @@
 // Pictures of the page, for looking at while it is made: each a viewport, after the page is ready.
 //
-//   npx tsx tests/shot.mjs [--phone] [--path ?emulator=stub] [--out ../out/desktop.png] [--frames 150] [--eval 'js']
+//   sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/shot.mjs [--phone] [--path ?emulator=stub] [--out ../out/desktop.png] [--frames 150] [--eval 'js']
 //                          [--file tape.tzx] [--settings '{"display":"sharp"}'] [--full]
 //
 // --phone is 390 × 844 at 3× with touch; otherwise 1440 × 900 at 1× (--dpr 2 for a retina display). --frames runs that many frames of the machine

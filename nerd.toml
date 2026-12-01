@@ -2,8 +2,8 @@
 name = "zx-spectrum"
 # After a deploy: the page, the archive, the manual and the ZXDB through the server (crates/app, on crux's parts), the emulator served as
 # WebAssembly, and the deployed machine starting in Chrome as the one the tests passed (web/tests/smoke.mjs; it needs
-# `npm install` in web/ and crux/chrome/, and the network).
-smoke = "cd web && npx --yes tsx@4.20.6 tests/smoke.mjs"
+# `npm install` in web/, `sh crux/chrome/ready.sh`, and the network).
+smoke = "cd web && sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/smoke.mjs"
 
 # The tests, a layer each, fastest first: `nerd test` runs the ones that cover what changed. Each crate is built
 # into a target directory of its own, so that tests side by side do not wait on one another's build lock.
@@ -74,7 +74,7 @@ limit = "3m"
 # nothing). About 20 s.
 [[test]]
 name = "wasm"
-run = "bash scripts/build-wasm.sh && CARGO_TARGET_DIR=target/wasm-native cargo test -q -p zx-wasm && cd web && npx vitest run -c vitest.wasm.config.ts"
+run = "bash scripts/build-wasm.sh && CARGO_TARGET_DIR=target/wasm-native cargo test -q -p zx-wasm && cd web && node_modules/.bin/vitest run -c vitest.wasm.config.ts"
 covers = ["crates/wasm/**", "crates/spectrum/src/**", "crates/z80/src/**", "crates/audio/src/**", "crates/ay/src/**", "crates/tape/src/**", "crates/snapshot/src/**", "crates/unzip/src/**", "roms/**", "Cargo.toml", "Cargo.lock", "scripts/build-wasm.sh", "crux/wasm/**", "web/src/emulator/wasm.ts", "web/src/emulator/emulator.ts", "web/src/emulator/keys.ts", "web/src/library/**", "web/tests/wasm/**", "web/vitest.wasm.config.ts", "fixtures.txt"]
 limit = "3m"
 
@@ -83,7 +83,7 @@ limit = "3m"
 # started as its card says, and its controls tried (web/tests/wasm/games/). A few seconds a game.
 [[test]]
 name = "cards"
-run = "bash scripts/build-wasm.sh && cd web && npx vitest run -c vitest.cards.config.ts"
+run = "bash scripts/build-wasm.sh && cd web && node_modules/.bin/vitest run -c vitest.cards.config.ts"
 covers = ["web/src/library/**", "web/src/emulator/wasm.ts", "web/src/emulator/emulator.ts", "web/src/emulator/keys.ts", "web/tests/wasm/games/**", "web/vitest.cards.config.ts", "crates/spectrum/src/**", "crates/z80/src/**", "crates/tape/src/**", "crates/wasm/src/**", "scripts/build-wasm.sh", "crux/wasm/**", "fixtures.txt"]
 limit = "4m"
 
@@ -109,16 +109,16 @@ limit = "1m"
 # file, and Saboteur found by the server's own search (`app zxdb`). About 10 s.
 [[test]]
 name = "zxdb-dump"
-run = "cd web && npx vitest run -c vitest.zxdb.config.ts"
+run = "cd web && node_modules/.bin/vitest run -c vitest.zxdb.config.ts"
 covers = ["web/tools/zxdb-index.mjs", "web/zxdb.mjs", "crates/app/src/zxdb.rs", "crates/app/src/main.rs", "web/app.mjs", "web/tests/zxdb-dump.spec.mjs", "web/vitest.zxdb.config.ts", "web/src/library/choose.ts", "web/src/library/zxinfo.ts", "web/src/library/featured.json", "fixtures.txt"]
 limit = "2m"
 
-# crux's part chrome has a node_modules of its own, for what follows: readied once, ahead of them, as npm ci takes the
-# directory away from under whatever runs on it. What imports the part, which is TypeScript, runs on tsx.
+# crux's part chrome has a node_modules of its own, for what follows: readied once, ahead of them, as ready.sh runs
+# npm ci under a lock. What imports the part, or runs on its tsx, uses crux/chrome/node_modules/.bin/tsx.
 [[test]]
 name = "chrome-part"
-run = "cd crux/chrome && { [ node_modules/.package-lock.json -nt package-lock.json ] || npm ci --no-audit --no-fund --loglevel=error; }"
-covers = ["crux/chrome/package.json", "crux/chrome/package-lock.json"]
+run = "sh crux/chrome/ready.sh"
+covers = ["crux/chrome/package.json", "crux/chrome/package-lock.json", "crux/chrome/ready.sh"]
 before = true
 limit = "1m"
 
@@ -146,8 +146,8 @@ limit = "1m"
 # held granular (#27), every other change narrows: crux/server/src/lib.rs runs 1 part of 43, crux/widget 2.
 [[test]]
 name = "web-page"
-run = "cd web && npx --yes tsx@4.20.6 tests/run.mjs page"
-covers = ["web/src/**", "!web/src/**/*.test.ts", "web/index.html", "web/public/**", "web/tests/run.mjs", "web/tests/harness.mjs", "web/tests/page/**", "crux/chrome/**", "!crux/chrome/standin/**", "!crux/chrome/*.test.mts", "web/tests/fixtures/**", "web/vite.config.ts", "web/app.mjs", "crates/app/**", "crux/server/**", "crux/telemetry/**", "crux/widget/**", "crux/load/**", "crux/wasm/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "web/package-lock.json", "roms/**", "crates/wasm/src/**", "crates/wasm/Cargo.toml", "crates/spectrum/src/**", "crates/z80/src/**", "crates/audio/src/**", "crates/ay/src/**", "crates/tape/src/**", "crates/snapshot/src/**", "crates/unzip/src/**", "Cargo.toml", "Cargo.lock", "scripts/build-wasm.sh", "fixtures.txt", "!web/src/how/**", "!web/src/fonts/plex-mono-*", "!web/src/fonts/*.txt", "!crates/**/tests.rs", "!crux/**/tests/**", "!crux/**/tests.rs", "!crux/**/examples/**", "!crux/**/*.test.mts", "!crux/chrome/dies.mts", "!crux/chrome/report.mjs", "!crux/chrome/ready.sh"]
+run = "cd web && sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/run.mjs page"
+covers = ["web/src/**", "!web/src/**/*.test.ts", "web/index.html", "web/public/**", "web/tests/run.mjs", "web/tests/harness.mjs", "web/tests/page/**", "crux/chrome/**", "!crux/chrome/standin/**", "!crux/chrome/*.test.mts", "web/tests/fixtures/**", "web/vite.config.ts", "web/app.mjs", "crates/app/**", "crux/server/**", "crux/telemetry/**", "crux/widget/**", "crux/load/**", "crux/wasm/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "web/package-lock.json", "roms/**", "crates/wasm/src/**", "crates/wasm/Cargo.toml", "crates/spectrum/src/**", "crates/z80/src/**", "crates/audio/src/**", "crates/ay/src/**", "crates/tape/src/**", "crates/snapshot/src/**", "crates/unzip/src/**", "Cargo.toml", "Cargo.lock", "scripts/build-wasm.sh", "fixtures.txt", "!web/src/how/**", "!web/src/fonts/plex-mono-*", "!web/src/fonts/*.txt", "!crates/**/tests.rs", "!crux/**/tests/**", "!crux/**/tests.rs", "!crux/**/examples/**", "!crux/**/*.test.mts", "!crux/chrome/dies.mts", "!crux/chrome/report.mjs"]
 inputs = ["web/src/emulator/zx.wasm"]
 limit = "3m"
 
@@ -162,8 +162,8 @@ limit = "3m"
 # they ship (nerd-load.js, not load.ts, which builds it), and of crux/chrome on launch.ts alone, not its harness.
 [[test]]
 name = "web-build"
-run = "cd web && npx --yes tsx@4.20.6 tests/build.mjs"
-covers = ["web/src/**", "!web/src/**/*.test.ts", "web/index.html", "web/how.html", "web/public/**", "web/vite.config.ts", "web/tsconfig.json", "web/app.mjs", "crates/app/**", "!crates/app/tests/**", "crux/server/**", "crux/telemetry/**", "crux/widget/**", "crux/load/**", "!crux/load/load.ts", "crux/wasm/**", "!crux/**/tests/**", "!crux/**/tests.rs", "!crux/**/examples/**", "!crux/**/*.test.mts", "!crux/**/Dockerfile.*", "web/package.json", "web/package-lock.json", "web/tests/build.mjs", "web/tests/smoke.mjs", "crux/chrome/launch.ts", "crux/chrome/package.json", "crux/chrome/package-lock.json", "roms/**", "scripts/build-wasm.sh", "Cargo.toml", "Cargo.lock"]
+run = "cd web && sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/build.mjs"
+covers = ["web/src/**", "!web/src/**/*.test.ts", "web/index.html", "web/how.html", "web/public/**", "web/vite.config.ts", "web/tsconfig.json", "web/app.mjs", "crates/app/**", "!crates/app/tests/**", "crux/server/**", "crux/telemetry/**", "crux/widget/**", "crux/load/**", "!crux/load/load.ts", "crux/wasm/**", "!crux/**/tests/**", "!crux/**/tests.rs", "!crux/**/examples/**", "!crux/**/*.test.mts", "!crux/**/Dockerfile.*", "web/package.json", "web/package-lock.json", "web/tests/build.mjs", "web/tests/smoke.mjs", "crux/chrome/launch.ts", "crux/chrome/package.json", "crux/chrome/package-lock.json", "crux/chrome/ready.sh", "roms/**", "scripts/build-wasm.sh", "Cargo.toml", "Cargo.lock"]
 inputs = ["web/src/emulator/zx.wasm"]
 limit = "2m"
 
@@ -195,10 +195,10 @@ limit = "10m"
 # page's bytes on the wire, its requests, the server's time to answer and its weight, judged against probe/speed.json.
 [[intuition]]
 name = "speed"
-run = "npx --yes tsx@4.20.6 crux/probe/speed.ts --page home=/ --page how=/how.html --json"
+run = "sh crux/chrome/ready.sh >&2 && crux/chrome/node_modules/.bin/tsx crux/probe/speed.ts --page home=/ --page how=/how.html --json"
 when = ["deploy"]
 baseline = "probe/speed.json"
 
 [crux]
-commit = "3ea52f5c70a8aa713b4cd3f5f1fa68c4fd17ed4b"
+commit = "6b7c170f04b8e59412eb5e2d09c9e1f9b1c93a7f"
 parts = ["server", "telemetry", "widget", "load", "probe", "wasm", "chrome"]

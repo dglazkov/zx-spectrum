@@ -13,8 +13,8 @@
 // Chrome is the part chrome's reader (crux#117), which a product takes beside this one. Each page is a tab of that
 // Chrome's first context, where a tab is hidden as a reader's is, and automation's are that same Chrome, told so.
 //
-// sh ../chrome/ready.sh, then: CHROME=... npx --yes tsx@4.20.6 load.test.mts   (from anywhere: it runs `cargo run -p load
-// --example page` in its directory)
+// sh ../chrome/ready.sh, then: CHROME=... ../chrome/node_modules/.bin/tsx load.test.mts   (from anywhere: it runs
+// `cargo run -p load --example page` in its directory, and installs the part's esbuild by ready.sh)
 // Prints what it checked and exits 0 where all is so; else says what was not, and exits 1.
 
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
@@ -30,18 +30,20 @@ let server: ChildProcess | undefined, browser: Awaited<ReturnType<typeof launch>
 let ending: Promise<never> | undefined;
 let deadline: NodeJS.Timeout | undefined;
 
-// nerd-load.js is what load.ts builds to, as load.ts says to build it.
+// nerd-load.js is what load.ts builds to, as load.ts says to build it, by the esbuild of the part's lock (crux#410).
 {
+  const ready = spawnSync("sh", ["ready.sh"], { cwd: here, encoding: "utf8" });
+  if (ready.status !== 0) await fail(`ready.sh could not install esbuild: ${ready.stderr}`);
   const built = spawnSync(
-    "npx",
-    ["--yes", "esbuild@0.28.2", "load.ts", "--minify", "--format=iife", "--target=es2020", "--log-level=error"],
+    join(here, "node_modules/.bin/esbuild"),
+    ["load.ts", "--minify", "--format=iife", "--target=es2020", "--log-level=error"],
     { cwd: here, encoding: "utf8" },
   );
   if (built.status !== 0) await fail(`esbuild could not build load.ts: ${built.stderr}`);
   if (built.stdout !== readFileSync(join(here, "nerd-load.js"), "utf8")) {
     problems.push(
       "nerd-load.js is not what load.ts builds to: build it again, as load.ts says " +
-        "(npx --yes esbuild@0.28.2 load.ts --minify --format=iife --target=es2020 --outfile=nerd-load.js)",
+        "(sh ready.sh && node_modules/.bin/esbuild load.ts --minify --format=iife --target=es2020 --outfile=nerd-load.js)",
     );
   }
 }

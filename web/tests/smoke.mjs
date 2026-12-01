@@ -6,7 +6,7 @@
 // docs/toolchain/). nerd runs it after a deploy (nerd.toml's smoke), with the network, as the server needs it;
 // tests/build.mjs runs it on the page built here, without the network's parts.
 //
-//   npx tsx tests/smoke.mjs https://zx-spectrum.lab.glazkov.ai      (or NERD_URL)
+//   sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/smoke.mjs https://zx-spectrum.lab.glazkov.ai      (or NERD_URL)
 
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -135,7 +135,7 @@ export async function smoke(url, { network = true, log = console.log, only = () 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const url = (process.argv[2] ?? process.env.NERD_URL ?? '').replace(/\/$/, '');
   if (!url) {
-    console.error('usage: npx tsx tests/smoke.mjs URL');
+    console.error('usage: ../crux/chrome/node_modules/.bin/tsx tests/smoke.mjs URL');
     process.exit(2);
   }
   process.exit((await smoke(url)) ? 1 : 0);

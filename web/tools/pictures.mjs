@@ -4,7 +4,7 @@
 // manual and inlay come from the fixture cache (scripts/fixture), the ZXDB's answers from the recordings the tests use;
 // the page's clock is moved by the tool, and the tape loaded flat out (accelerated), as the page loads it when asked.
 //
-//   npx tsx tools/pictures.mjs [desktop] [phone] [--sharp]      CHROME and CHROME_ARGS say which Chrome and its flags
+//   sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tools/pictures.mjs [desktop] [phone] [--sharp]      CHROME and CHROME_ARGS say which Chrome and its flags
 
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -14,7 +14,7 @@ import { createServer } from 'vite';
 
 const args = process.argv.slice(2);
 if (args.includes('--help')) {
-  console.log('npx tsx tools/pictures.mjs [desktop] [phone] [--sharp]: pictures of the page and of Saboteur into out/');
+  console.log('../crux/chrome/node_modules/.bin/tsx tools/pictures.mjs [desktop] [phone] [--sharp]: pictures of the page and of Saboteur into out/');
   process.exit(0);
 }
 const which = args.filter((a) => !a.startsWith('--'));
