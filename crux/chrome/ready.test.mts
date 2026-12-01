@@ -1,6 +1,7 @@
 // ready.sh, on a stand-in for npm, in a copy of the part with no node_modules (crux#128): several started side by side
 // install once, and none ends before that install has; what is installed is left alone, and a lock moved since installs
-// again; an install that fails fails it, and the next tries again; and it finds the part from wherever it is run.
+// again; an install that fails fails it, and the next tries again; it finds the part from wherever it is run; and it
+// writes nothing to stdout even when npm does (crux#414).
 // npm itself is the part's other tests', which ready.sh readies in `nerd test chrome`.
 //
 // node_modules/.bin/tsx --test ready.test.mts    (as `nerd test chrome` runs it)
@@ -42,13 +43,14 @@ function standIn(t: TestContext) {
     `#!/bin/sh
 echo "$* in $PWD" >> ${runs}
 while [ -e ${release}.wait ] && [ ! -e ${release} ]; do sleep 0.02; done
+echo "added 6 packages in 1s"
 [ ! -e ${broken} ] || { echo "npm stood in failing" >&2; exit 7; }
 mkdir -p node_modules && touch node_modules/.package-lock.json
 `,
   );
   chmodSync(npm, 0o755);
   const start = (cwd = root, script = "crux/chrome/ready.sh") =>
-    spawn("sh", [script], { cwd, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, stdio: ["ignore", "ignore", "pipe"] });
+    spawn("sh", [script], { cwd, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, stdio: ["ignore", "pipe", "pipe"] });
   return {
     root,
     part,
@@ -114,6 +116,31 @@ test("it finds the part from wherever it is run", async (t) => {
   assert.equal(await ended(s.start(elsewhere, relative(elsewhere, join(s.part, "ready.sh")))), 0);
   assert.ok(existsSync(join(s.part, "node_modules/.package-lock.json")));
   assert.equal(s.runs().length, 1);
+});
+
+test("prints nothing to stdout, even when npm does", async (t) => {
+  const s = standIn(t);
+  const run = async (child: ChildProcess) => {
+    let out = "";
+    let err = "";
+    child.stdout?.on("data", (d) => (out += d));
+    child.stderr?.on("data", (d) => (err += d));
+    return { code: await ended(child), out, err };
+  };
+  const first = await run(s.start());
+  assert.equal(first.code, 0);
+  assert.equal(first.out, "");
+
+  const second = await run(s.start());
+  assert.equal(second.code, 0);
+  assert.equal(second.out, "");
+
+  rmSync(join(s.part, "node_modules"), { recursive: true });
+  writeFileSync(s.broken, "");
+  const failed = await run(s.start());
+  assert.equal(failed.code, 7);
+  assert.equal(failed.out, "");
+  assert.match(failed.err, /npm stood in failing/);
 });
 
 suite("side by side", { concurrency: 4 }, () => {
