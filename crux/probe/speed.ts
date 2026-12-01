@@ -39,9 +39,10 @@ Measures, against the product at --url (or $NERD_URL), for each page it is given
 The pages are each --page NAME=PATH, in the order given, or else those --pages FILE names, a JSON
 object of NAME to PATH ({"home": "/", "post": "/a/long/post/"}): the product's own. The first
 page's time is the main number. Each time is the median of --tries (15) answers after one to wake
-the server; an answer slower than three times the median and 200 ms beyond it is noise (a server
-starting after it sat idle, a stalled connection), counted and left out, as is an answer asked
-again on a new connection after the first failed.
+the server, which has a minute to come where each of them has 10 s; an answer slower than three
+times the median and 200 ms beyond it is noise (a server starting after it sat idle, a stalled
+connection), counted and left out, as is an answer asked again on a new connection after the first
+failed.
 
 Each weight is measured once, after the times, in Chrome ($CHROME, or google-chrome), headless, a
 profile of its own, as a phone (412 CSS pixels wide, 915 high, 2x, touch), its cache off, each page
@@ -126,8 +127,13 @@ export interface ProbeOptions {
   pages: Page[];
   tries?: number;
   clock?: Clock;
-  /** How long one GET may take, in milliseconds, before it is given up. */
+  /** How long one measured GET may take, in milliseconds, before it is given up: 10 s unless said. */
   deadline?: number;
+  /**
+   * How long a page's first GET, which is not measured, may take, in milliseconds: a minute unless said. It often meets
+   * no instance, and one given up while its instance starts is a 500 in Cloud Run's log (#408).
+   */
+  wake?: number;
   /** What weighs the pages, in their order: Chrome, as weigh() does, unless a test gives its own. */
   weigh?: (url: string, pages: Page[]) => Promise<Weighed[]>;
   /** The pages' own moments, timed after the times and before the weights. */
@@ -239,18 +245,16 @@ class Fetcher {
   private agent: http.Agent;
   private url: string;
   private clock: Clock;
-  private deadline: number;
 
-  constructor(url: string, clock: Clock, deadline: number) {
+  constructor(url: string, clock: Clock) {
     this.url = url;
     this.clock = clock;
-    this.deadline = deadline;
     this.lib = new URL(url).protocol === 'https:' ? https : http;
     this.agent = new this.lib.Agent({ keepAlive: true, maxSockets: 1 });
   }
 
   /** One GET, its body as sent, with a deadline of its own. */
-  private once(path: string): Promise<Omit<Answer, 'retried'>> {
+  private once(path: string, deadline: number): Promise<Omit<Answer, 'retried'>> {
     return new Promise((resolve, reject) => {
       const started = this.clock.now();
       const req = this.lib.request(new URL(path, this.url), {
@@ -270,21 +274,21 @@ class Fetcher {
           resolve({ status: res.statusCode ?? 0, headers: res.headers, body, ms, wire });
         });
       });
-      const timer = setTimeout(() => req.destroy(new Error(`no answer to ${path} in ${this.deadline} ms`)), this.deadline);
+      const timer = setTimeout(() => req.destroy(new Error(`no answer to ${path} in ${deadline} ms`)), deadline);
       req.on('error', (e) => { clearTimeout(timer); reject(e); });
       req.end();
     });
   }
 
   /** One GET, asked once more on a new connection where the first fails: a dropped connection is the network's. */
-  async get(path: string): Promise<Answer> {
+  async get(path: string, deadline: number): Promise<Answer> {
     try {
-      return { ...(await this.once(path)), retried: false };
+      return { ...(await this.once(path, deadline)), retried: false };
     } catch (e) {
       this.agent.destroy();
       this.agent = new this.lib.Agent({ keepAlive: true, maxSockets: 1 });
       try {
-        return { ...(await this.once(path)), retried: true };
+        return { ...(await this.once(path, deadline)), retried: true };
       } catch (again) {
         throw new Error(`${path}: ${(e as Error).message}, then ${(again as Error).message}`);
       }
@@ -303,15 +307,15 @@ function decode(r: Answer): string {
   return r.body.toString('utf8');
 }
 
-async function measure(fetcher: Fetcher, page: Page, tries: number): Promise<Measured[]> {
-  const first = await fetcher.get(page.path);
+async function measure(fetcher: Fetcher, page: Page, tries: number, wake: number, deadline: number): Promise<Measured[]> {
+  const first = await fetcher.get(page.path, wake);
   if (first.status !== 200) throw new Error(`${page.path} answered ${first.status}`);
   const requests = 1 + subresources(decode(first)).length;
   const wires: number[] = [];
   const times: number[] = [];
   let retried = first.retried ? 1 : 0;
   for (let i = 0; i < tries; i++) {
-    const r = await fetcher.get(page.path);
+    const r = await fetcher.get(page.path, deadline);
     if (r.status !== 200) throw new Error(`${page.path} answered ${r.status}`);
     if (r.retried) retried++;
     wires.push(r.wire);
@@ -339,10 +343,10 @@ export async function probe(options: ProbeOptions): Promise<Measured[]> {
   for (const m of marks) {
     if (m.page !== undefined && !options.pages.some((p) => p.name === m.page)) throw new Error(`--mark ${m.page}:${m.name}: there is no page ${m.page}`);
   }
-  const fetcher = new Fetcher(options.url, options.clock ?? realClock, options.deadline ?? 10000);
+  const fetcher = new Fetcher(options.url, options.clock ?? realClock);
   const measured: Measured[][] = [];
   try {
-    for (const page of options.pages) measured.push(await measure(fetcher, page, options.tries ?? 15));
+    for (const page of options.pages) measured.push(await measure(fetcher, page, options.tries ?? 15, options.wake ?? 60000, options.deadline ?? 10000));
   } finally {
     fetcher.close();
   }

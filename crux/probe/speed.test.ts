@@ -183,15 +183,46 @@ test('a page that does not answer 200, to wake it or on any try, fails the run, 
   }
 });
 
-test('a server that never answers is given up at the deadline, each try on its own', async () => {
-  clock = testClock();
-  const s = await stand(() => ({ hang: true }));
-  try {
-    await assert.rejects(probe({ url: s.url, pages: [{ name: 'home', path: '/' }], tries: 2, clock, deadline: 50, weigh: scales }),
-      /no answer to \/ in 50 ms, then no answer to \/ in 50 ms/);
-    assert.equal(s.asked.length, 2);
-  } finally {
-    await s.close();
+test('a page\'s first answer, which wakes the server, has a minute, and each measured one 10 s', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  // The server takes, of its nth answer to each page, the time given, on the probe's own timers: no time passes.
+  const asks = async (takes: Record<string, number[]>) => {
+    clock = testClock();
+    const s = await stand((path, n) => {
+      t.mock.timers.tick(takes[path]?.[n] ?? 0);
+      return { ms: 10, html: '<p>hi</p>' };
+    });
+    try {
+      const pages = [{ name: 'home', path: '/' }, { name: 'post', path: '/post' }];
+      const n = byName(await probe({ url: s.url, pages, tries: 3, clock, weigh: scales }));
+      return { home: n.home_ms.noise, post: n.post_ms.noise, asked: s.asked.length };
+    } finally {
+      await s.close();
+    }
+  };
+  // Within its time, each answer is waited for, and none is asked again: each page's first, and its last.
+  assert.deepEqual(await asks({ '/': [59999, 9999, 0, 9999], '/post': [59999, 9999, 0, 9999] }), { home: 0, post: 0, asked: 8 });
+  // Past it, it is given up and asked once more.
+  assert.deepEqual(await asks({ '/': [60000] }), { home: 1, post: 0, asked: 9 });
+  assert.deepEqual(await asks({ '/': [0, 10000] }), { home: 1, post: 0, asked: 9 });
+  // Asked again, a first answer has its minute, and a measured one 10 s, as before.
+  assert.deepEqual(await asks({ '/post': [60000, 59999] }), { home: 0, post: 1, asked: 9 });
+  await assert.rejects(asks({ '/': [60000, 60000] }), /no answer to \/ in 60000 ms, then no answer to \/ in 60000 ms/);
+  await assert.rejects(asks({ '/': [0, 10000, 10000] }), /no answer to \/ in 10000 ms, then no answer to \/ in 10000 ms/);
+});
+
+test('a server that never answers is given up at the deadline, each try on its own, its first answer\'s and a measured one\'s', async () => {
+  for (const hangs of [0, 1]) {
+    clock = testClock();
+    const s = await stand((_path, n) => (n >= hangs ? { hang: true } : { html: '<p>hi</p>' }));
+    try {
+      const limits = hangs ? { deadline: 50 } : { wake: 50 };
+      await assert.rejects(probe({ url: s.url, pages: [{ name: 'home', path: '/' }], tries: 2, clock, ...limits, weigh: scales }),
+        /no answer to \/ in 50 ms, then no answer to \/ in 50 ms/);
+      assert.equal(s.asked.length, hangs + 2);
+    } finally {
+      await s.close();
+    }
   }
 });
 
