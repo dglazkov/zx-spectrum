@@ -73,9 +73,13 @@ async function stand(args: string[], given: Record<string, string> = {}, runner 
   return { code, out, parts, one, outcomes: Object.fromEntries(parts.map((p) => [p.part, p.outcome])) };
 }
 
-// The stand-in's suite of stalls and real-time judgments, started early so its single Chrome runs beside the other long suites.
+// The stand-in's suites of stalls and real-time judgments, split so their deliberate process-stop waits run concurrently.
 let stallsRun: ReturnType<typeof stand> | undefined;
 const stalled = () => (stallsRun ??= stand(["stalls"]));
+let stallsWaitsRun: ReturnType<typeof stand> | undefined;
+const stalledWaits = () => (stallsWaitsRun ??= stand(["stalls-waits"]));
+let stallsLongRun: ReturnType<typeof stand> | undefined;
+const stalledLong = () => (stallsLongRun ??= stand(["stalls-long"]));
 
 test("a stall made on purpose reports inconclusive, and fails nothing", ["standin/tests/stalls", "RealTime", "inTime", "verdict", "STALLED", "watch", "overslept", "seen", "seeing", "sightings", "wall", "worst", "TOGETHER", "cpuWaited", "kept", "endOf", "heard"], async () => {
   const { out, one } = await stalled();
@@ -101,26 +105,26 @@ test("a part the machine kept past three times its limit passes", ["standin/test
   assert.equal(one("stalled › is kept past three times its limit").outcome, "passed", out);
 });
 
-test("a wait begun on a machine that kept the run is not held to less than the part is", ["standin/tests/stalls", "within", "FURTHEST", "watch", "kept", "waitsPast", "ranOut"], async () => {
-  const { out, one } = await stalled();
+test("a wait begun on a machine that kept the run is not held to less than the part is", ["standin/tests/stalls-waits", "within", "FURTHEST", "watch", "kept", "waitsPast", "ranOut"], async () => {
+  const { out, one } = await stalledWaits();
   assert.equal(one("stalled › waits through a stall").outcome, "passed", out);
 });
 
-test("a wait begun before the machine is looked at is not held to less than the part is", ["standin/tests/stalls", "within", "FURTHEST", "watch", "kept", "waitsPast", "ranOut"], async () => {
-  const { out, one } = await stalled();
+test("a wait begun before the machine is looked at is not held to less than the part is", ["standin/tests/stalls-waits", "within", "FURTHEST", "watch", "kept", "waitsPast", "ranOut"], async () => {
+  const { out, one } = await stalledWaits();
   assert.equal(one("stalled › begins a wait before the machine is looked at").outcome, "passed", out);
 });
 
-test("a hang the machine kept still fails, saying what it waited for and what was kept", ["standin/tests/stalls", "within", "reach", "waitedFor", "took", "cpuWaited", "pressure", "kept", "ranOut", "endOf"], async () => {
-  const { code, out, one } = await stalled();
+test("a hang the machine kept still fails, saying what it waited for and what was kept", ["standin/tests/stalls-waits", "within", "reach", "waitedFor", "took", "cpuWaited", "pressure", "kept", "ranOut", "endOf"], async () => {
+  const { code, out, one } = await stalledWaits();
   assert.equal(code, 1, out);
   const part = one("stalled › hangs after a stall");
   assert.equal(part.outcome, "failed", out);
   assert.match(part.said!, /still going after [\d.]+s: its 1s limit, stretched as the machine kept it from running [\d.]+s, waiting for locator\('#never'\)/);
 });
 
-test("a hang the machine kept to the end of its limit's reach is ended by that limit, not by the wait's own timeout", ["standin/tests/stalls", "within", "reach", "FURTHEST", "waitedFor", "took", "ranOut", "waitsPast"], async () => {
-  const { code, out, one } = await stalled();
+test("a hang the machine kept to the end of its limit's reach is ended by that limit, not by the wait's own timeout", ["standin/tests/stalls-long", "within", "reach", "FURTHEST", "waitedFor", "took", "ranOut", "waitsPast"], async () => {
+  const { code, out, one } = await stalledLong();
   assert.equal(code, 1, out);
   const part = one("stalled › hangs through a long stall");
   assert.equal(part.outcome, "failed", out);
