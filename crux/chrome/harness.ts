@@ -619,10 +619,9 @@ export class Overran extends Error {}
 
 /** `work`, or a failure once it has had `seconds`, or as far as `reach` takes that where the machine has kept the run
  * from running since it began. What `work` does after that is left to it. */
-export function within<T>(work: Promise<T>, seconds: number, what: string, waited: () => number = kept): Promise<T> {
+export function within<T>(work: Promise<T>, seconds: number, what: string, waited: () => number = kept, from = waited()): Promise<T> {
   let timer: NodeJS.Timeout;
   work.catch(() => undefined);
-  const from = waited();
   const t0 = performance.now();
   let looked = false;
   let settled = false;
@@ -912,9 +911,10 @@ async function opened(here: Here, suite: Suite, group: Group, closing: () => Pro
   waitsPast(here, opening);
   const inOpening = async <T>(doing: () => T | Promise<T>, what: string) => {
     const calls: Calls = { pending: new Set(), failed: null };
+    const from = kept();
     const work = calling.run(calls, async () => doing());
     try {
-      return await within(work, opening, what);
+      return await within(work, opening, what, kept, from);
     } catch (e) {
       if (e instanceof Overran) e.message += await waitedFor(work, calls, closing);
       throw e;
@@ -930,9 +930,10 @@ async function opened(here: Here, suite: Suite, group: Group, closing: () => Pro
  * it, what it waited for, as a wait outlives the part's limit and says so once its page is gone. */
 async function ranOut(doing: () => unknown, limit: number, closing: () => Promise<void>): Promise<{ detail: unknown; failure: Error | null }> {
   const calls: Calls = { pending: new Set(), failed: null };
+  const from = kept();
   const work = calling.run(calls, async () => doing());
   try {
-    return { detail: await within(work, limit, "still going"), failure: null };
+    return { detail: await within(work, limit, "still going", kept, from), failure: null };
   } catch (e) {
     const failure = e as Error;
     if (failure instanceof Overran) failure.message += await waitedFor(work, calls, closing);
@@ -1172,6 +1173,9 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
       }),
     );
   }
+  // Wait for at least one watch loop turn so `from` is recorded before any part starts.
+  while (Atomics.load(overslept!, 1) < 1) await sleep(1);
+
   if (sideBySide > 1) {
     await sideways(units.filter((u) => u.group.alone), 1);
     await Promise.all([sideways(tabs, 1), sideways(free.filter((u) => !u.group.alone), sideBySide - Math.min(tabs.length, 1))]);

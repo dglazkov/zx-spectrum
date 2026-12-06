@@ -38,6 +38,53 @@ const waiting: (() => void)[] = [];
 let lightFree = 4;
 const lightWaiting: (() => void)[] = [];
 
+/** Precompiles `ts/chrome/{harness.ts,launch.ts,touches.mts}` once so child `stand` runs skip `tsx` startup. */
+let standLoader: Promise<string> | undefined;
+async function compiledLoader() {
+  return (standLoader ??= (async () => {
+    const [{ mkdirSync }, { createRequire }, { pathToFileURL }] = await Promise.all([
+      import("node:fs"),
+      import("node:module"),
+      import("node:url"),
+    ]);
+    const esbuild = createRequire(import.meta.url)("./node_modules/esbuild");
+    const outDir = join(scratch, "ts");
+    mkdirSync(outDir, { recursive: true });
+    const mapped: Record<string, string> = {};
+    for (const file of ["harness.ts", "launch.ts", "touches.mts"]) {
+      const srcPath = join(here, file);
+      const outPath = join(outDir, `${file}.mjs`);
+      const { code } = esbuild.transformSync(readFileSync(srcPath, "utf8"), {
+        loader: "ts",
+        format: "esm",
+        target: "node22",
+        sourcefile: srcPath,
+      });
+      writeFileSync(outPath, code);
+      mapped[pathToFileURL(srcPath).href] = outPath;
+    }
+    const hookPath = join(outDir, "hook.mjs");
+    writeFileSync(
+      hookPath,
+      [
+        'import { readFileSync } from "node:fs";',
+        `const MAP = ${JSON.stringify(mapped)};`,
+        "export async function load(url, context, nextLoad) {",
+        "  const file = MAP[url];",
+        '  if (file) return { format: "module", source: readFileSync(file, "utf8"), shortCircuit: true };',
+        "  return nextLoad(url, context);",
+        "}",
+      ].join("\n"),
+    );
+    const regPath = join(outDir, "register.mjs");
+    writeFileSync(
+      regPath,
+      `import { register } from "node:module";\nregister(${JSON.stringify(pathToFileURL(hookPath).href)});\n`,
+    );
+    return pathToFileURL(regPath).href;
+  })());
+}
+
 /** The stand-in's runner, with these words and environment, as nerd runs it: how it ended, what it printed, and what it
  * reported, in the order it did. */
 async function stand(args: string[], given: Record<string, string> = {}, runner = "tests/run.mjs") {
@@ -48,7 +95,8 @@ async function stand(args: string[], given: Record<string, string> = {}, runner 
     await new Promise<void>((go) => waiting.push(go));
   }
   const report = join(scratch, `report-${++runs}`);
-  const child = spawn(process.execPath, [...process.execArgv, join(here, "standin", runner), ...args], {
+  const loaderUrl = await compiledLoader();
+  const child = spawn(process.execPath, ["--import", loaderUrl, join(here, "standin", runner), ...args], {
     env: { ...env, NERD_TEST: "stand-in", NERD_REPORT: report, ...given },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -120,7 +168,7 @@ test("a hang the machine kept still fails, saying what it waited for and what wa
   assert.equal(code, 1, out);
   const part = one("stalled › hangs after a stall");
   assert.equal(part.outcome, "failed", out);
-  assert.match(part.said!, /still going after [\d.]+s: its 1s limit, stretched as the machine kept it from running [\d.]+s, waiting for locator\('#never'\)/);
+  assert.match(part.said!, /still going after [\d.]+s: its 1s limit, stretched as the machine kept it from running [\d.]+s, waiting for locator\('#never'\)/, out);
 });
 
 test("a hang the machine kept to the end of its limit's reach is ended by that limit, not by the wait's own timeout", ["standin/tests/stalls-long", "within", "reach", "FURTHEST", "waitedFor", "took", "ranOut", "waitsPast"], async () => {
@@ -961,7 +1009,7 @@ test("vite: on a port it chooses, watching nothing and reloading nothing, whatev
 const SHARED: Shared = {
   files: ["standin/tests/run.mjs", "standin/serve.mjs"],
   declarations: ["run", "load", "group", "reading", "registered"],
-  helpers: ["cases", "test", "here", "scratch", "runs", "free", "waiting", "lightFree", "lightWaiting", "stand"],
+  helpers: ["cases", "test", "here", "scratch", "runs", "free", "waiting", "lightFree", "lightWaiting", "standLoader", "compiledLoader", "stand"],
 };
 
 // Which cases what changed touches, the rest skipped; none, where the test would run more than that (`granular`).
