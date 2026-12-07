@@ -1,7 +1,8 @@
 // ready.sh, on a stand-in for npm, in a copy of the part with no node_modules (crux#128): several started side by side
-// install once, and none ends before that install has; what is installed is left alone, and a lock moved since installs
-// again; an install that fails fails it, and the next tries again; it finds the part from wherever it is run; and it
-// writes nothing to stdout even when npm does (crux#414).
+// install once, and none ends before that install has; what is installed is left alone even if lockfile mtime bumps with
+// identical bytes, and changed lockfile bytes or an incomplete node_modules install again (crux#450); an install that
+// fails fails it, and the next tries again; it finds the part from wherever it is run; and it writes nothing to stdout
+// even when npm does (crux#414).
 // npm itself is the part's other tests', which ready.sh readies in `nerd test chrome`.
 //
 // node_modules/.bin/tsx --test ready.test.mts    (as `nerd test chrome` runs it)
@@ -84,29 +85,62 @@ test("several side by side install once, and none ends before it has", async (t)
   assert.match(s.runs()[0], /^ci --no-audit --no-fund --loglevel=error in .*crux\/chrome$/);
 });
 
-test("what is installed is left alone, and a lock moved since installs again", async (t) => {
+test("skips npm ci when lockfile mtime bumps with identical bytes", async (t) => {
   const s = standIn(t);
   assert.equal(await ended(s.start()), 0);
+  assert.ok(existsSync(join(s.part, "node_modules/.package-lock.sha256")));
   assert.equal(await ended(s.start()), 0);
   assert.equal(s.runs().length, 1, "installed over what was installed");
   const later = new Date(Date.now() + 60_000);
   utimesSync(join(s.part, "package-lock.json"), later, later);
   utimesSync(join(s.part, "node_modules/.package-lock.json"), new Date(0), new Date(0));
   assert.equal(await ended(s.start()), 0);
-  assert.equal(s.runs().length, 2, "a lock newer than what is installed installed nothing");
+  assert.equal(s.runs().length, 1, "an mtime bump with identical bytes triggered npm ci");
+});
+
+test("reinstalls when lockfile bytes change or node_modules is incomplete", async (t) => {
+  const s = standIn(t);
+  assert.equal(await ended(s.start()), 0);
+  assert.equal(s.runs().length, 1);
+
+  writeFileSync(join(s.part, "package-lock.json"), '{"changed":true}\n');
+  utimesSync(join(s.part, "package-lock.json"), new Date(0), new Date(0));
+  assert.equal(await ended(s.start()), 0);
+  assert.equal(s.runs().length, 2, "changed lockfile bytes with older mtime did not reinstall");
+  assert.equal(await ended(s.start()), 0);
+  assert.equal(s.runs().length, 2, "second run after updated lockfile should skip");
+
+  rmSync(join(s.part, "node_modules/.package-lock.json"));
+  assert.equal(await ended(s.start()), 0);
+  assert.equal(s.runs().length, 3, "missing node_modules/.package-lock.json did not reinstall");
+
+  rmSync(join(s.part, "node_modules/.package-lock.sha256"));
+  assert.equal(await ended(s.start()), 0);
+  assert.equal(s.runs().length, 4, "missing stored hash did not reinstall");
+
+  writeFileSync(join(s.part, "node_modules/.package-lock.sha256"), "not-a-valid-sha256\n");
+  assert.equal(await ended(s.start()), 0);
+  assert.equal(s.runs().length, 5, "corrupt stored hash did not reinstall");
 });
 
 test("an install that fails fails it, and the next tries again", async (t) => {
   const s = standIn(t);
+  assert.equal(await ended(s.start()), 0);
+  assert.equal(s.runs().length, 1);
+
+  writeFileSync(join(s.part, "package-lock.json"), '{"broken":true}\n');
   writeFileSync(s.broken, "");
   const child = s.start();
   let said = "";
   child.stderr?.on("data", (d) => (said += d));
   assert.equal(await ended(child), 7);
   assert.match(said, /npm stood in failing/);
+
+  // Reverting to the earlier lockfile must still reinstall because the failed run cleared the stamp.
+  writeFileSync(join(s.part, "package-lock.json"), "{}\n");
   rmSync(s.broken);
   assert.equal(await ended(s.start()), 0);
-  assert.equal(s.runs().length, 2);
+  assert.equal(s.runs().length, 3);
 });
 
 test("it finds the part from wherever it is run", async (t) => {
