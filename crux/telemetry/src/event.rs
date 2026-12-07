@@ -114,6 +114,32 @@ pub(crate) fn shaped(name: &str) -> bool {
     }
 }
 
+/// Normalizes an arbitrary identifier (such as a model or provider name) to nerd's `Event::kind`
+/// shape `^[a-z0-9][a-z0-9._-]{0,63}$`, defaulting to `"unknown"` when nothing alphanumeric remains.
+pub fn sanitize_kind(raw: &str) -> String {
+    const MAX_LEN: usize = 64;
+    let mut out = String::with_capacity(raw.len().min(MAX_LEN));
+    for ch in raw.trim().chars() {
+        if out.len() >= MAX_LEN {
+            break;
+        }
+        let mapped = match ch {
+            'a'..='z' | '0'..='9' | '.' | '_' | '-' => ch,
+            'A'..='Z' => ch.to_ascii_lowercase(),
+            _ => '-',
+        };
+        if out.is_empty() && !mapped.is_ascii_alphanumeric() {
+            continue;
+        }
+        out.push(mapped);
+    }
+    if out.is_empty() {
+        "unknown".to_string()
+    } else {
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,6 +217,43 @@ mod tests {
                 Some(r#"{"nerd":"event","name":"take.kept","n":2}"#),
                 "{kind:?}"
             );
+        }
+    }
+
+    #[test]
+    fn sanitize_kind_normalizes_to_nerd_shape_and_defaults_to_unknown() {
+        assert_eq!(sanitize_kind("gemini-2.5-flash"), "gemini-2.5-flash");
+        assert_eq!(
+            sanitize_kind("Gemini-4-Live-Preview@001"),
+            "gemini-4-live-preview-001"
+        );
+        assert_eq!(
+            sanitize_kind("publishers/google/models/gemini-embedding-2"),
+            "publishers-google-models-gemini-embedding-2"
+        );
+        assert_eq!(sanitize_kind("  ...---__Model_1  "), "model_1");
+        assert_eq!(sanitize_kind(""), "unknown");
+        assert_eq!(sanitize_kind("   "), "unknown");
+        assert_eq!(sanitize_kind("...---___"), "unknown");
+
+        let long = "A".repeat(80);
+        let sanitized = sanitize_kind(&long);
+        assert_eq!(sanitized.len(), 64);
+        assert!(sanitized.bytes().all(|b| b == b'a'));
+        assert!(shaped(&sanitized));
+
+        for raw in [
+            "",
+            "   ",
+            "...",
+            "Gemini/4:Live",
+            "café-model",
+            &"Z".repeat(90),
+            "2fa.passed",
+        ] {
+            let kind = sanitize_kind(raw);
+            assert!(shaped(&kind), "{raw:?} -> {kind:?}");
+            assert!(Event::new("call.done").kind(kind).line().is_some());
         }
     }
 }

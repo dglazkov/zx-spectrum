@@ -14,11 +14,93 @@ mod event;
 mod routes;
 
 pub use error::{error, panics, Error};
-pub use event::Event;
+pub use event::{sanitize_kind, Event};
 #[cfg(feature = "routes")]
 pub use routes::{routes, routes_with_hops, BURST, EVENTS, LIMIT, RATE, TRUSTED_HOPS};
 
 use std::io::Write;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+/// Whether a client emits shared nerd telemetry events and errors automatically (`Server`) or
+/// stays quiet for local CLI tools (`Silent`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TelemetryMode {
+    /// Emits `Event` and `Error` lines through the configured [`TelemetrySink`].
+    Server,
+    /// Emits nothing.
+    Silent,
+}
+
+/// Destination for telemetry events and errors emitted in [`TelemetryMode::Server`].
+pub trait TelemetrySink: Send + Sync {
+    fn emit_event(&self, event: &Event);
+    fn emit_error(&self, error: &Error);
+}
+
+/// Default production telemetry sink printing events to stdout and logging errors to stderr.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StdTelemetrySink;
+
+impl TelemetrySink for StdTelemetrySink {
+    fn emit_event(&self, event: &Event) {
+        event.print();
+    }
+
+    fn emit_error(&self, error: &Error) {
+        error.log();
+    }
+}
+
+/// In-memory telemetry sink capturing serialized event and error JSON lines for unit tests.
+#[derive(Clone, Default)]
+pub struct RecordingTelemetrySink {
+    events: Arc<Mutex<Vec<String>>>,
+    errors: Arc<Mutex<Vec<String>>>,
+}
+
+impl RecordingTelemetrySink {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn events(&self) -> Vec<String> {
+        lock_unpoison(&self.events).clone()
+    }
+
+    pub fn errors(&self) -> Vec<String> {
+        lock_unpoison(&self.errors).clone()
+    }
+
+    pub fn clear(&self) {
+        lock_unpoison(&self.events).clear();
+        lock_unpoison(&self.errors).clear();
+    }
+}
+
+fn lock_unpoison<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl std::fmt::Debug for RecordingTelemetrySink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecordingTelemetrySink")
+            .field("events", &self.events().len())
+            .field("errors", &self.errors().len())
+            .finish()
+    }
+}
+
+impl TelemetrySink for RecordingTelemetrySink {
+    fn emit_event(&self, event: &Event) {
+        if let Some(line) = event.line() {
+            lock_unpoison(&self.events).push(line);
+        }
+    }
+
+    fn emit_error(&self, error: &Error) {
+        lock_unpoison(&self.errors).push(error.line());
+    }
+}
 
 /// Writes a line whole, at once, so that no other line is written into the middle of it.
 fn write(mut to: impl Write, line: &str) {
@@ -27,4 +109,63 @@ fn write(mut to: impl Write, line: &str) {
     text.push('\n');
     let _ = to.write_all(text.as_bytes());
     let _ = to.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn recording_sink_captures_valid_events_and_errors_and_clears() {
+        let sink = Arc::new(RecordingTelemetrySink::new());
+        let dyn_sink: Arc<dyn TelemetrySink> = sink.clone();
+
+        dyn_sink.emit_event(
+            &Event::new("live.session")
+                .kind(sanitize_kind("Gemini/4-Live"))
+                .n(3)
+                .ms(45),
+        );
+        // Invalid event names are dropped just like Event::print() does.
+        dyn_sink.emit_event(&Event::new("Invalid Name"));
+        dyn_sink.emit_error(&Error::msg("session failed"));
+
+        let events = sink.events();
+        assert_eq!(events.len(), 1);
+        let ev: Value = serde_json::from_str(&events[0]).unwrap();
+        assert_eq!(ev["nerd"], "event");
+        assert_eq!(ev["name"], "live.session");
+        assert_eq!(ev["kind"], "gemini-4-live");
+        assert_eq!(ev["n"], 3);
+        assert_eq!(ev["ms"], 45);
+
+        let errors = sink.errors();
+        assert_eq!(errors.len(), 1);
+        let err: Value = serde_json::from_str(&errors[0]).unwrap();
+        assert_eq!(err["severity"], "ERROR");
+        assert!(err["message"].as_str().unwrap().contains("session failed"));
+
+        // Cloned sinks share the underlying buffers.
+        let cloned = sink.clone();
+        assert_eq!(cloned.events().len(), 1);
+        assert!(format!("{sink:?}").contains("RecordingTelemetrySink"));
+
+        sink.clear();
+        assert!(sink.events().is_empty());
+        assert!(sink.errors().is_empty());
+        assert!(cloned.events().is_empty());
+    }
+
+    #[test]
+    fn telemetry_mode_and_std_sink_implement_expected_traits() {
+        assert_ne!(TelemetryMode::Server, TelemetryMode::Silent);
+        let std_sink = StdTelemetrySink;
+        assert_eq!(format!("{std_sink:?}"), "StdTelemetrySink");
+        let _dyn_sink: Arc<dyn TelemetrySink> = Arc::new(std_sink);
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<StdTelemetrySink>();
+        assert_send_sync::<RecordingTelemetrySink>();
+        assert_send_sync::<TelemetryMode>();
+    }
 }
