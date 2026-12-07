@@ -5,13 +5,16 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders } from "node:http";
+import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, suite, test as one, type TestContext } from "node:test";
 import { skipFor } from "./touches.mts";
 import { setTimeout as sleep } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { chromeProcess, hide, launch, type Options, readerAgent } from "./launch.ts";
 
 // What uses the environment goes first, by `one`, with nothing beside it; the rest are held as the file is read, and run side by side at its end: node:test goes one at a time but in a suite that says otherwise.
@@ -179,13 +182,57 @@ test("closed, nothing of Chrome is left, its profile with it", async (t) => {
 // Under node's test runner, a child's test would report to it, not print.
 const { NODE_TEST_CONTEXT: _, ...env } = process.env;
 const dies = join(import.meta.dirname, "dies.mts");
+const scratch = mkdtempSync(join(tmpdir(), "crux-launch-"));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+/** Precompiles `dies.mts` and `launch.ts` once so child `death` runs skip `tsx` startup. */
+let diesLoader: string | undefined;
+function compiledDiesLoader(): string {
+  if (diesLoader) return diesLoader;
+  const esbuild = createRequire(import.meta.url)("./node_modules/esbuild");
+  const outDir = join(scratch, "ts");
+  mkdirSync(outDir, { recursive: true });
+  const mapped: Record<string, string> = {};
+  for (const file of ["dies.mts", "launch.ts"]) {
+    const srcPath = join(import.meta.dirname, file);
+    const outPath = join(outDir, `${file}.mjs`);
+    const { code } = esbuild.transformSync(readFileSync(srcPath, "utf8"), {
+      loader: "ts",
+      format: "esm",
+      target: "node22",
+      sourcefile: srcPath,
+    });
+    writeFileSync(outPath, code);
+    mapped[pathToFileURL(srcPath).href] = outPath;
+  }
+  const hookPath = join(outDir, "hook.mjs");
+  writeFileSync(
+    hookPath,
+    [
+      'import { readFileSync } from "node:fs";',
+      `const MAP = ${JSON.stringify(mapped)};`,
+      "export async function load(url, context, nextLoad) {",
+      "  const file = MAP[url];",
+      '  if (file) return { format: "module", source: readFileSync(file, "utf8"), shortCircuit: true };',
+      "  return nextLoad(url, context);",
+      "}",
+    ].join("\n"),
+  );
+  const regPath = join(outDir, "register.mjs");
+  writeFileSync(
+    regPath,
+    `import { register } from "node:module";\nregister(${JSON.stringify(pathToFileURL(hookPath).href)});\n`,
+  );
+  diesLoader = pathToFileURL(regPath).href;
+  return diesLoader;
+}
 
 /** A test of its own that opens Chrome, in a temporary directory of its own, and dies by `how`: what it threw, or
  * `signal`, sent once Chrome is open. Every process of Chrome is gone; and it gives what asks what is left of the rest. */
 async function death(t: TestContext, as: string, how: string, signal?: NodeJS.Signals) {
   // In /tmp, not under the temporary directory nerd gives a test: Chrome's socket under it would be too long for a path.
   const tmp = mkdtempSync("/tmp/crux-chrome-dies-");
-  const child = spawn(process.execPath, [...process.execArgv, dies, as, how], {
+  const child = spawn(process.execPath, ["--import", compiledDiesLoader(), dies, as, how], {
     env: { ...env, TMPDIR: tmp },
     stdio: ["ignore", "pipe", "pipe"],
   });

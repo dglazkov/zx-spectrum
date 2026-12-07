@@ -47,7 +47,7 @@ RUN cd web && npm run build -- --sourcemap false
 FROM wasm AS server
 RUN cargo build --profile server --locked -p app
 COPY src src
-RUN touch src/main.rs && cargo build --profile server --locked -p app && cp target/server/app /app && rm -rf target
+RUN touch src/main.rs && cargo build --profile server --locked -p app && cp target/server/app /app && rm -rf target /usr/local/cargo/registry/cache
 
 # What runs: the server, and the built directory it serves, on the port in PORT.
 FROM gcr.io/distroless/cc-debian12
