@@ -29,8 +29,9 @@
 //
 // - words: only the parts whose group and title have every one of them.
 // - Without words, NERD_CHANGED chooses the parts that cover what changed, each by its group's covers, or by its own where
-//   it says them, and always its file; a change to what every group shares, or to a file no part claims, runs them all,
-//   and those not run are reported skipped. A suite's `granular` fails instead where a file that is there would run too much.
+//   it says them, and always its file; a change to what every group shares, or to an existing file no part claims, runs
+//   them all, and those not run are reported skipped. A deleted file no part covers runs nothing. A suite's `granular`
+//   fails instead where a file that is there would run too much.
 //   A suite's `narrow` says what a change to a file stands for, read against NERD_BASE: a list of imports runs for its lines.
 //   Of the harness's own directory, what every group shares is `runsOn`; the rest, the part's own tests, stands for nothing.
 // - One Chrome for the run. Each group starts on a fresh page in a context of its own, or each part does (`each`). A page
@@ -335,18 +336,25 @@ async function load(name: string, dir: string, root: string, defaults: Options, 
 const short = (list: string[]) => (list.length > 3 ? `${list.slice(0, 3).join(", ")} and ${list.length - 3} more` : list.join(", "));
 
 /** The parts `changed` (the changed files a test covers, as nerd gives them) call for, by group, and why: those that
- * cover one of them; all of them for a file every group shares, or one no part claims, which is said, so that it is given
- * to the parts that test it. Nothing changed: all of them. */
-export function chooseGroups<G extends { name: string; parts: { own: string[] }[] }>(suite: { shared: string[]; groups: G[] }, changed: string[]) {
+ * cover one of them; all of them for a file every group shares, or an existing file (`exists`) no part claims, which is
+ * said, so that it is given to the parts that test it. A deleted file no part covers runs nothing. Nothing changed: all
+ * of them. */
+export function chooseGroups<G extends { name: string; parts: { own: string[] }[] }>(
+  suite: { shared: string[]; groups: G[] },
+  changed: string[],
+  exists: (file: string) => boolean = () => true,
+) {
   const whole = suite.groups.map((group) => ({ group, parts: group.parts as G["parts"] }));
   if (!changed.length) return { chosen: whole, because: "every group" };
   const everyone = changed.filter((p) => covered(suite.shared, p));
-  const nobody = changed.filter((p) => !covered(suite.shared, p) && !suite.groups.some((g) => g.parts.some((part) => covered(part.own, p))));
+  const nobody = changed.filter((p) => exists(p) && !covered(suite.shared, p) && !suite.groups.some((g) => g.parts.some((part) => covered(part.own, p))));
   if (everyone.length) return { chosen: whole, because: `every group, for ${short(everyone)}, which they all share` };
   if (nobody.length) return { chosen: whole, because: `every group, for ${short(nobody)}, which no part covers: give it to the parts that test it (in their covers, or their group's)` };
   const chosen = whole.map((c) => ({ ...c, parts: c.parts.filter((part) => changed.some((p) => covered(part.own, p))) as G["parts"] })).filter((c) => c.parts.length);
+  if (!chosen.length) return { chosen: [], because: `nothing, for ${short(changed)}, which ${changed.length === 1 ? "is" : "are"} gone` };
+  const hit = changed.filter((p) => exists(p) || suite.groups.some((g) => g.parts.some((part) => covered(part.own, p))));
   const said = chosen.map(({ group, parts }) => (parts.length < group.parts.length ? `${group.name} (${parts.length} of its ${group.parts.length})` : group.name));
-  return { chosen, because: `${said.join(", ")}, for ${short(changed)}` };
+  return { chosen, because: `${said.join(", ")}, for ${short(hit)}` };
 }
 
 /** `changed` with each file `narrow` names in place of what it says the file's change stands for, a file it gives null
@@ -828,7 +836,7 @@ function changesFor(suite: Suite, name: string, root: string): { told: string[];
 /** Whether what a change touches is all a granular suite runs: asked before anything starts, as it says what is wrong
  * with the suite, which exits saying so. */
 function holdGranular(suite: Suite & { granular: NonNullable<Options["granular"]> }, name: string, root: string, changes: string[]) {
-  // A file a change removed is claimed by nothing and is no fault: it runs all, as chooseGroups says.
+  // A file a change removed is claimed by nothing and is no fault: chooseGroups skips unclaimed deleted files.
   const changed = changes.filter((file) => existsSync(join(root, file)));
   const wrong = coarse(suite, ranOn([...claimable(root, suite.granular.files), ...changed], suite.part), suite.granular.most);
   if (wrong.length) {
@@ -853,10 +861,10 @@ function choose(suite: Suite, name: string, root: string, words: string[]): { ch
   }
   const { told, changes } = changesFor(suite, name, root);
   if (suite.granular) holdGranular({ ...suite, granular: suite.granular }, name, root, changes);
-  return told.length && !changes.length ? { chosen: [], because: "nothing, for what changed stands for nothing" } : chooseGroups(suite, changes);
+  return told.length && !changes.length ? { chosen: [], because: "nothing, for what changed stands for nothing" } : chooseGroups(suite, changes, (file) => existsSync(join(root, file)));
 }
 
-type Result = { label: string; outcome: ReturnType<typeof verdict>; ms: number; message?: string };
+type Result = { label: string; outcome: ReturnType<typeof verdict>; ms: number; message?: string; where?: string };
 
 /** Tells a wait on the page to wait past where a limit of `seconds` can stretch, as it is told its timeout as it begins,
  * before the machine can be looked at, and cannot be told more of what is kept after: the limit itself ends it, and
@@ -935,7 +943,7 @@ async function ranOut(doing: () => unknown, limit: number, closing: () => Promis
   try {
     return { detail: await within(work, limit, "still going", kept, from), failure: null };
   } catch (e) {
-    const failure = e as Error;
+    const failure = e instanceof Error ? e : new Error(String(e));
     if (failure instanceof Overran) failure.message += await waitedFor(work, calls, closing);
     return { detail: undefined, failure };
   }
@@ -971,22 +979,81 @@ async function leftBy(suite: Suite, group: Group, page: Page | null, start: unkn
   return failure;
 }
 
+/** The first stack frame in a test or project file, skipping Node internals, dependencies, browser eval frames, and
+ * the harness's own runtime files, formatted from `root` when inside it. */
+export function firstFrame(failure: { message?: string; stack?: string }, root = ""): string | null {
+  const { stack, message = "" } = failure;
+  if (!stack) return null;
+  const at = message ? stack.indexOf(message) : -1;
+  const lines = (at >= 0 ? stack.slice(at + message.length) : stack).split("\n");
+  const harnessFiles = new Set(["harness.ts", "launch.ts"].flatMap((f) => [join(import.meta.dirname, f), join(import.meta.dirname, `${f}.mjs`)]));
+  const boundary = new Set(["heard", "leftBy", "ranOut", "opened", "runUnit", "sideways", "run"]);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("at ")) continue;
+    let body = trimmed.slice(3).trim();
+    if (body.startsWith("async ")) body = body.slice(6).trim();
+    let fn = "";
+    let loc = body;
+    if (body.endsWith(")")) {
+      const open = body.lastIndexOf(" (");
+      if (open >= 0) {
+        fn = body.slice(0, open).trim();
+        loc = body.slice(open + 2, -1);
+      }
+    }
+    const pos = loc.match(/^(.+):(\d+):(\d+)$/);
+    if (!pos) continue;
+    const [, rawFile, lineNo, colNo] = pos;
+    let file: string;
+    if (rawFile.startsWith("file://")) {
+      try {
+        file = fileURLToPath(rawFile);
+      } catch {
+        continue;
+      }
+    } else {
+      file = rawFile;
+    }
+    if (!isAbsolute(file) || /\[eval\d*\]$/.test(file) || /(?:^|[\\/])node_modules(?:[\\/]|$)/.test(file)) continue;
+    if (harnessFiles.has(file)) {
+      if (boundary.has(fn)) return null;
+      continue;
+    }
+    const rel = root ? relative(root, file).split("\\").join("/") : "";
+    const shown = rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : file.split("\\").join("/");
+    const anonymous = !fn || fn === "<anonymous>" || fn === "Object.<anonymous>" || fn === "Object.fn";
+    return anonymous ? `at ${shown}:${lineNo}:${colNo}` : `at ${fn} (${shown}:${lineNo}:${colNo})`;
+  }
+  return null;
+}
+
+/** Attaches the first test-file stack frame to a failed part's message when one is present. */
+function failDetail(text: string, failure: Error, root: string): { message: string; where?: string } {
+  const where = firstFrame(failure, root);
+  if (!where) return { message: text };
+  return { message: text ? `${text}\n${where}` : where, where };
+}
+
 /** How a part that ended is reported, and the line that says it: inconclusive where it measured the machine, and how long
  * it took, and what kept it, where it failed or passed. */
-function endOf(label: string, outcome: Result["outcome"], ms: number, waited: number, limit: number, failure: Error | null, detail: unknown, says?: boolean): { result: Result; line: string } {
+function endOf(label: string, outcome: Result["outcome"], ms: number, waited: number, limit: number, failure: Error | null, detail: unknown, says?: boolean, root = ""): { result: Result; line: string } {
   if (outcome === "inconclusive") {
     const kept = failure instanceof RealTime ? `; while it ran, the machine kept it from running ${waited} ms, so this measured the machine` : "";
     const message = `inconclusive: ${failure!.message}${kept}`;
     return { result: { label, outcome, ms, message }, line: `INCONCLUSIVE  ${label}  (${took(ms)})\n      ${message}` };
   }
   const busy = `${waited ? `, kept from running ${waited} ms` : ""}${ms > limit * 1000 ? `: past its ${limit}s limit, stretched as the machine kept it` : ""}`;
-  const line =
-    outcome === "skipped"
-      ? `skip  ${label}: ${failure!.message}`
-      : failure
-        ? `FAIL  ${label}  (${took(ms)}${busy})\n      ${failure.message.split("\n").join("\n      ")}`
-        : `ok    ${label}${detail ? `  — ${detail}` : ""}  (${took(ms)}${busy})`;
-  return { result: { label, outcome, ms, message: failure ? failure.message : says && detail ? `${detail}` : undefined }, line };
+  if (outcome === "skipped") return { result: { label, outcome, ms, message: failure!.message }, line: `skip  ${label}: ${failure!.message}` };
+  if (failure) {
+    const { message, where } = failDetail(failure.message, failure, root);
+    const line = `FAIL  ${label}  (${took(ms)}${busy})\n      ${message.split("\n").join("\n      ")}`;
+    return { result: { label, outcome, ms, message, ...(where ? { where } : {}) }, line };
+  }
+  return {
+    result: { label, outcome, ms, message: says && detail ? `${detail}` : undefined },
+    line: `ok    ${label}${detail ? `  — ${detail}` : ""}  (${took(ms)}${busy})`,
+  };
 }
 
 const asPath = (at: string | URL) => (at instanceof URL || at.startsWith("file:") ? fileURLToPath(at) : at);
@@ -1108,10 +1175,10 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
       for (const [i, p] of parts.entries()) {
         const label = `${group.name} › ${p.title}`;
         if (broken) {
-          const said = `its page did not open: ${(broken as Error).message}`;
-          results.push({ label, outcome: "failed", ms: 0, message: said });
-          part(label, 0, "failed", said);
-          console.log(`FAIL  ${label}\n      ${said}`);
+          const { message, where } = failDetail(`its page did not open: ${(broken as Error).message}`, broken as Error, root);
+          results.push({ label, outcome: "failed", ms: 0, message, ...(where ? { where } : {}) });
+          part(label, 0, "failed", message);
+          console.log(`FAIL  ${label}\n      ${message.split("\n").join("\n      ")}`);
           continue;
         }
         const limit = limitOf(p);
@@ -1127,7 +1194,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
         const waited = Math.round(kept() - kept0);
         failure = heard(failure, errors.splice(0), p.reports);
         failure = await leftBy(suite, group, here.page, start, failure);
-        const { result, line } = endOf(label, verdict(failure, seen, from, to), ms, waited, limit, failure, detail, suite.says);
+        const { result, line } = endOf(label, verdict(failure, seen, from, to), ms, waited, limit, failure, detail, suite.says, root);
         results.push(result);
         part(label, ms / 1000, result.outcome, result.message);
         console.log(line);
@@ -1145,10 +1212,10 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
         await within(Promise.resolve(group.close?.()), 10, "its close was still going");
       } catch (e) {
         const label = `${group.name} › its close`;
-        const message = (e as Error).message;
-        results.push({ label, outcome: "failed", ms: 0, message });
+        const { message, where } = failDetail((e as Error).message, e as Error, root);
+        results.push({ label, outcome: "failed", ms: 0, message, ...(where ? { where } : {}) });
         part(label, 0, "failed", message);
-        console.log(`FAIL  ${label}\n      ${message}`);
+        console.log(`FAIL  ${label}\n      ${message.split("\n").join("\n      ")}`);
       }
     });
   }
@@ -1192,8 +1259,8 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
       await within(Promise.resolve(suite.after({ whole, parts: results.length, passed: ended("passed").length, failed: ended("failed").length, inconclusive: ended("inconclusive").length })), 10, "its after check was still going");
     } catch (e) {
       const label = `${name} › after`;
-      const message = (e as Error).message;
-      results.push({ label, outcome: "failed", ms: 0, message });
+      const { message, where } = failDetail((e as Error).message, e as Error, root);
+      results.push({ label, outcome: "failed", ms: 0, message, ...(where ? { where } : {}) });
       part(label, 0, "failed", message);
     }
   }
@@ -1202,6 +1269,6 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
   console.log(`\nslowest: ${slowest.map((r) => `${took(r.ms)} ${r.label}`).join("\n         ")}`);
   console.log(`${name}: ${ended("passed").length} of ${results.length} passed${inconclusive.length ? `, ${inconclusive.length} inconclusive (the machine kept ${inconclusive.length === 1 ? "it" : "them"} from being judged)` : ""} in ${took(performance.now() - began)}, seed ${seed}`);
   for (const r of inconclusive) console.log(`INCONCLUSIVE  ${r.label}\n      ${r.message!.split("\n")[0]}`);
-  for (const r of failed) console.log(`FAIL  ${r.label}\n      ${r.message!.split("\n")[0]}`);
+  for (const r of failed) console.log(`FAIL  ${r.label}\n      ${r.message!.split("\n")[0]}${r.where ? `\n      ${r.where}` : ""}`);
   process.exit(failed.length ? 1 : 0);
 }

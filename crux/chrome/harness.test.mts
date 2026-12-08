@@ -15,7 +15,7 @@ import { basename, dirname, join } from "node:path";
 import { after, describe, test as one, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { granular as coarseCases, harnessRuns, partFiles, reader, type Shared, told } from "./touches.mts";
-import { cannotTab, chooseGroups, claimable, coarse, counted, covered, FURTHEST, held, Inconclusive, longestFirst, NEAR, ordered, ranOn, reach, RealTime, runsOn, Skip, type Span, STALLED, STRETCH, standsFor, TOGETHER, took, verdict, vite, within, worst } from "./harness.ts";
+import { cannotTab, chooseGroups, claimable, coarse, counted, covered, firstFrame, FURTHEST, held, Inconclusive, longestFirst, NEAR, ordered, ranOn, reach, RealTime, runsOn, Skip, type Span, STALLED, STRETCH, standsFor, TOGETHER, took, verdict, vite, within, worst } from "./harness.ts";
 
 // Held as the file is read, each with what it claims, and run side by side at its end: node:test goes one at a time but in
 // a suite that says otherwise.
@@ -189,11 +189,12 @@ test("a stall does not excuse what is no judgment of real time", ["standin/tests
 let momentsRun: ReturnType<typeof stand> | undefined;
 const momentsOf = () => (momentsRun ??= stand(["moments"]));
 
-test("a judgment that says when it was late is inconclusive only where the machine stalled near each moment", ["standin/tests/moments", "inTime", "RealTime", "verdict", "held", "NEAR", "watch", "seen", "seeing", "sightings"], async () => {
+test("a judgment that says when it was late is inconclusive only where the machine stalled near each moment", ["standin/tests/moments", "inTime", "RealTime", "verdict", "held", "NEAR", "watch", "seen", "seeing", "sightings", "failDetail", "firstFrame"], async () => {
   const { out, one } = await momentsOf();
   assert.equal(one("moments › late as the machine stalled").outcome, "inconclusive", out);
   assert.match(one("moments › late as the machine stalled").said!, /^inconclusive: a late frame; while it ran, the machine kept it from running \d+ ms/);
   assert.equal(one("moments › late where the machine kept nothing").outcome, "failed", out);
+  assert.match(one("moments › late where the machine kept nothing").said!, /at tests\/moments\/moments\.mjs:20:\d+/);
   assert.equal(one("moments › late at no moment it names").outcome, "failed", out);
 });
 
@@ -322,11 +323,13 @@ test("a part past its limit with nothing to wait for says so, and the part after
   assert.equal(one("limits › comes after one").outcome, "passed");
 });
 
-test("a part that leaves its page changed fails, and one on a page a part failed on is on a fresh one", ["standin/tests/pages", "numbers", "shuffled", "hash", "leftBy", "opened"], async () => {
-  const { one, parts } = await whole();
+test("a part that leaves its page changed fails, and one on a page a part failed on is on a fresh one", ["standin/tests/pages", "numbers", "shuffled", "hash", "leftBy", "opened", "failDetail", "firstFrame"], async () => {
+  const { out, one, parts } = await whole();
   assert.equal(one("left › leaves the title").outcome, "failed");
   assert.match(one("left › leaves the title").said!, /it left the stand-in not as it found it: the title is changed/);
   assert.equal(one("left › fails on a page").outcome, "failed");
+  assert.match(one("left › fails on a page").said!, /a part that failed at tests\/pages\/left\.mjs:8:\d+/);
+  assert.match(out, /FAIL\s+left › fails on a page[^\n]*\n\s+a part that failed\n\s+at tests\/pages\/left\.mjs:8:\d+/);
   const left = parts.filter((p) => p.part.startsWith("left ›")).map((p) => p.part);
   assert.equal(left.indexOf("left › finds its page as it should"), 2, `the seed has to put it after them: ${left}`);
   assert.equal(one("left › finds its page as it should").outcome, "passed");
@@ -354,21 +357,22 @@ test("a group's start and neutral override its suite's, leaving other groups on 
   assert.match(one("own › leaves an attribute").said!, /it left the group's page not as it found it: data-mark is left/);
 });
 
-test("a suite's after runs after its parts, fails a whole run when it throws, and knows partial runs from whole", ["standin/tests/after", "run"], async () => {
+test("a suite's after runs after its parts, fails a whole run when it throws, and knows partial runs from whole", ["standin/tests/after", "run", "failDetail"], async () => {
   const wholeRun = await stand(["after"]);
   assert.equal(wholeRun.code, 1);
   assert.equal(wholeRun.one("after › after").outcome, "failed");
   assert.ok(wholeRun.one("after › after").said!.includes("whole run checked 2 parts"));
+  assert.match(wholeRun.one("after › after").said!, /at (?:Object\.)?after \(tests\/after\/suite\.mjs:5:\d+\)/);
   const byWords = await stand(["after", "first"]);
   assert.equal(byWords.code, 0);
   const byChanged = await stand(["after"], { NERD_CHANGED: "standin/tests/after/first.mjs\n" });
   assert.equal(byChanged.code, 0);
 });
 
-test("a group whose page does not open fails each part, saying why", ["standin/tests/pages", "opened"], async () => {
+test("a group whose page does not open fails each part, saying why", ["standin/tests/pages", "opened", "failDetail", "firstFrame"], async () => {
   const { one } = await whole();
   assert.equal(one("unopened › cannot run").outcome, "failed");
-  assert.match(one("unopened › cannot run").said!, /its page did not open: the page would not open/);
+  assert.match(one("unopened › cannot run").said!, /its page did not open: the page would not open at (?:open \()?tests\/pages\/left\.mjs:15:\d+/);
 });
 
 test("pause stops the page's clock, and asks again from a time gone by", ["standin/tests/pages", "pause"], async () => {
@@ -454,7 +458,7 @@ test("a change to what one group covers runs it, and the rest are reported skipp
   assert.deepEqual((await narrow("src/two/b.ts")).outcomes, { "one › runs": "skipped", "two › runs": "passed" });
 });
 
-test("a shared file runs all, as does what no group claims, which is said", ["standin/tests/narrow", "choose", "chooseGroups", "short"], async () => {
+test("a shared file runs all, as does what no group claims, which is said", ["standin/tests/narrow", "standin/src/nobody.ts", "standin/src/one/README.md", "choose", "chooseGroups", "short"], async () => {
   const all = { "one › runs": "passed", "two › runs": "passed" };
   for (const [file, why] of [
     ["src/shared.ts", "which they all share"],
@@ -570,10 +574,17 @@ test("a granular suite fails on a file changed that its files do not name and no
   assert.ok(out.includes("granular/loose.ts is claimed by no part"), out);
 });
 
-test("a granular suite runs all for a file a change removed, as nothing is left to claim", ["standin/tests/granular", "holdGranular", "chooseGroups"], async () => {
-  const { code, outcomes, out } = await granular("granular/**,!granular/loose.ts,!granular/wide.ts", { NERD_CHANGED: "granular/gone.ts\n" });
-  assert.equal(code, 0, out);
-  assert.deepEqual(Object.values(outcomes), ["passed", "passed", "passed", "passed"]);
+test("a granular suite skips unclaimed deleted files instead of running every part", ["standin/tests/granular", "holdGranular", "choose", "chooseGroups"], async () => {
+  const onlyGone = await granular("granular/**,!granular/loose.ts,!granular/wide.ts", { NERD_CHANGED: "granular/gone.ts\n" });
+  assert.equal(onlyGone.code, 0, onlyGone.out);
+  assert.deepEqual(onlyGone.outcomes, { "one › runs": "skipped", "two › runs": "skipped", "three › runs": "skipped", "four › runs": "skipped" });
+  assert.ok(!onlyGone.out.includes("which no part covers"), onlyGone.out);
+  assert.ok(onlyGone.out.includes("0 parts in 0 groups"), onlyGone.out);
+
+  const withChanged = await granular("granular/**,!granular/loose.ts,!granular/wide.ts", { NERD_CHANGED: "granular/gone.ts\ngranular/a.ts\n" });
+  assert.equal(withChanged.code, 0, withChanged.out);
+  assert.deepEqual(withChanged.outcomes, { "one › runs": "passed", "two › runs": "skipped", "three › runs": "skipped", "four › runs": "skipped" });
+  assert.ok(!withChanged.out.includes("which no part covers"), withChanged.out);
 });
 
 test("a granular suite fails on a file that runs more than its share, but for one it shares, or what it says it may", ["standin/tests/granular", "standin/granular", "holdGranular", "coarse"], async () => {
@@ -650,7 +661,7 @@ test("a change to what a part says runs that part of its group, and the group's 
   assert.ok((await apart("src/wide/a.ts")).out.includes("wide, for src/wide/a.ts"), "a group all of whose parts run is named alone");
 });
 
-test("a part's file is its own too: a change to it runs every part in it and no other, and what all share runs all", ["standin/tests/apart", "chooseGroups"], async () => {
+test("a part's file is its own too: a change to it runs every part in it and no other, and what all share runs all", ["standin/tests/apart", "standin/src/nobody.ts", "standin/src/more/README.md", "standin/src/wide/b.ts", "chooseGroups"], async () => {
   const all = ofApart(Object.keys(ofApart([])));
   assert.deepEqual((await apart("tests/apart/parts.mjs")).outcomes, ofApart(["apart › says one file", "apart › says more", "apart › says none", "wide › says its own"]));
   assert.deepEqual((await apart("tests/apart/other.mjs")).outcomes, ofApart(["other › says its own"]));
@@ -797,6 +808,13 @@ test("chooseGroups: the harness's own files are shared, and patterns read as ner
   assert.deepEqual(names(["src/two.ts"]), ["one", "two"], "taken back by !, it is claimed by no group");
   assert.deepEqual(names([]), ["one", "two"]);
   assert.deepEqual(names(["src/one/a.ts", "src/three.ts"]), ["one", "two"]);
+  const gone = chooseGroups(suite, ["src/gone.ts"], () => false);
+  assert.deepEqual(gone.chosen, [], "a deleted unclaimed file runs nothing");
+  assert.match(gone.because, /^nothing, for src\/gone\.ts/);
+  const mixed = chooseGroups(suite, ["src/gone.ts", "src/three.ts"], (f) => f !== "src/gone.ts");
+  assert.deepEqual(mixed.chosen.map((c) => c.group.name), ["two"]);
+  assert.equal(mixed.because, "two, for src/three.ts");
+  assert.deepEqual(chooseGroups(suite, ["src/one/gone.ts"], () => false).chosen.map((c) => c.group.name), ["one"], "a deleted file still claimed runs its group");
 });
 
 test("ranOn: of the part's directory, only what a suite runs on; the rest of the root as it was", [], () => {
@@ -1004,6 +1022,60 @@ test("vite: on a port it chooses, watching nothing and reloading nothing, whatev
   assert.equal(closed, true);
 });
 
+test("firstFrame: the first test-file frame, skipping harness, dependencies, internals, and browser frames", [], () => {
+  const root = join(here, "standin");
+  const testFile = join(root, "tests/pages/left.mjs");
+  const harnessFile = join(here, "harness.ts");
+  const launchFile = join(here, "launch.ts");
+  assert.equal(
+    firstFrame(
+      {
+        message: "boom",
+        stack: [
+          "Error: boom",
+          `    at inTime (${harnessFile}:457:20)`,
+          `    at launch (${launchFile}:10:5)`,
+          "    at Locator.click (/app/node_modules/playwright-core/lib/client/locator.js:12:3)",
+          "    at node:internal/timers:585:17",
+          "    at eval (eval at evaluate (:370:30), <anonymous>:2:11)",
+          "    at UtilityScript.evaluate (<anonymous>:372:16)",
+          `    at file://${testFile}:8:9`,
+          `    at async ${harnessFile}:934:54`,
+        ].join("\n"),
+      },
+      root,
+    ),
+    "at tests/pages/left.mjs:8:9",
+  );
+  assert.equal(
+    firstFrame({ message: "bad", stack: `Error: bad\n    at check (${join(root, "tests/pages/helper.mjs")}:14:3)` }, root),
+    "at check (tests/pages/helper.mjs:14:3)",
+  );
+  assert.equal(
+    firstFrame(
+      {
+        message: "page.evaluate: Error: in page\n    at http://127.0.0.1:4123/app.js:4:2\n    at /not/used/fake.mjs:1:1",
+        stack: `page.evaluate: Error: in page\n    at http://127.0.0.1:4123/app.js:4:2\n    at /not/used/fake.mjs:1:1\n    at ${testFile}:27:5`,
+      },
+      root,
+    ),
+    "at tests/pages/left.mjs:27:5",
+  );
+  assert.equal(firstFrame({ message: "outside", stack: "Error: outside\n    at /opt/other/helper.mjs:9:4" }, root), "at /opt/other/helper.mjs:9:4");
+  assert.equal(
+    firstFrame(
+      {
+        message: "the page reported: pageerror",
+        stack: `Error: the page reported: pageerror\n    at heard (${harnessFile}:951:20)\n    at async runUnit (${harnessFile}:1128:19)\n    at async ${join(root, "tests/run.mjs")}:4:1`,
+      },
+      root,
+    ),
+    null,
+  );
+  assert.equal(firstFrame({ message: "harness only", stack: `Error: harness only\n    at inTime (${harnessFile}:457:20)\n    at node:internal/process:1:1` }, root), null);
+  assert.equal(firstFrame({ message: "no stack" }, root), null);
+});
+
 // What every case runs on, so that a change to one runs them all: the stand-in's runner and pages, what the harness reads a
 // suite and runs a part by, and what this file starts a stand-in's run by.
 const SHARED: Shared = {
@@ -1019,7 +1091,31 @@ const { run: touched, because } = harnessRuns(claimed, SHARED, told(), reader())
 console.log(`harness.test.mts runs ${touched.size} of its ${cases.length} cases: ${because}.`);
 if (wrong.length) one("granular", () => assert.fail(`the test runs more than a change touches:\n${wrong.map((line) => `  ${line}`).join("\n")}`));
 
-// As many as there are, as many wait on one run: `stand` counts what runs.
-describe("side by side", { concurrency: cases.length }, () => {
-  for (const [name, , fn] of cases) one(name, wrong.length ? { skip: "granular failed" } : touched.has(name) ? {} : { skip: "what changed touches nothing it tests" }, fn);
+// Run short standalone Chrome cases ahead of multi-second stall/waits/tabs suites so queue waits do not pad their timings.
+const EARLY = new Set([
+  "a suite that says its Chrome is a reader's has one",
+  "recordings answer a group's tab, what none answers fails its part, and tabs alone go one at a time",
+  "what a page asks of other servers is answered from recordings, and what none answers fails the part",
+]);
+const LATE = new Set([
+  "an error thrown or written in a reader's tab fails the part it came in, saying it",
+  "a tab is held to its limit, and neither it nor what it leaves is found by the next",
+  "tabs go one at a time, each shown, and a group that says otherwise is on a page of its own beside them",
+  "parts and a group's page in order of their own are not held back by what fails; neither is stopped at its limit before the other runs",
+  "about four side by side on one Chrome, each on a page of its own, what goes alone first, the longest first",
+  "parts side by side take Chrome's one trace in turn, each whole, and one a part left going or detached from is ended for the next (crux#211)",
+]);
+const waves = [
+  cases.filter(([name]) => EARLY.has(name)),
+  cases.filter(([name]) => !EARLY.has(name) && !LATE.has(name)),
+  cases.filter(([name]) => LATE.has(name)),
+];
+const addCase = ([name, , fn]: (typeof cases)[number]) =>
+  one(name, wrong.length ? { skip: "granular failed" } : touched.has(name) ? {} : { skip: "what changed touches nothing it tests" }, fn);
+describe("side by side", () => {
+  for (const [i, wave] of waves.entries()) {
+    describe(`wave ${i + 1}`, { concurrency: wave.length }, () => {
+      for (const entry of wave) addCase(entry);
+    });
+  }
 });
