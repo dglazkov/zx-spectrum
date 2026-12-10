@@ -1091,24 +1091,31 @@ const { run: touched, because } = harnessRuns(claimed, SHARED, told(), reader())
 console.log(`harness.test.mts runs ${touched.size} of its ${cases.length} cases: ${because}.`);
 if (wrong.length) one("granular", () => assert.fail(`the test runs more than a change touches:\n${wrong.map((line) => `  ${line}`).join("\n")}`));
 
-// Run short standalone Chrome cases ahead of multi-second stall/waits/tabs suites so queue waits do not pad their timings.
+// Run short standalone Chrome cases ahead of the main wave so queue waits do not pad their timings, then start the
+// longest Chrome suites first in wave 2 so no multi-second suite waits behind a wave barrier.
 const EARLY = new Set([
   "a suite that says its Chrome is a reader's has one",
   "recordings answer a group's tab, what none answers fails its part, and tabs alone go one at a time",
   "what a page asks of other servers is answered from recordings, and what none answers fails the part",
 ]);
-const LATE = new Set([
+const FIRST_IN_WAVE_2 = new Set([
   "an error thrown or written in a reader's tab fails the part it came in, saying it",
   "a tab is held to its limit, and neither it nor what it leaves is found by the next",
   "tabs go one at a time, each shown, and a group that says otherwise is on a page of its own beside them",
-  "parts and a group's page in order of their own are not held back by what fails; neither is stopped at its limit before the other runs",
   "about four side by side on one Chrome, each on a page of its own, what goes alone first, the longest first",
   "parts side by side take Chrome's one trace in turn, each whole, and one a part left going or detached from is ended for the next (crux#211)",
+  "every kind of wait a part's limit ends says what it waited for",
+  "a wait as a page opens is not held to less than the opening is, and a hung opening says what it waited for",
+  "a wait begun on a machine that kept the run is not held to less than the part is",
+  "a hang the machine kept to the end of its limit's reach is ended by that limit, not by the wait's own timeout",
+  "a stall made on purpose reports inconclusive, and fails nothing",
+  "a judgment that says when it was late is inconclusive only where the machine stalled near each moment",
+  "an error thrown in the page fails the part it came in, saying it",
 ]);
+const rest = cases.filter(([name]) => !EARLY.has(name));
 const waves = [
   cases.filter(([name]) => EARLY.has(name)),
-  cases.filter(([name]) => !EARLY.has(name) && !LATE.has(name)),
-  cases.filter(([name]) => LATE.has(name)),
+  [...rest.filter(([name]) => FIRST_IN_WAVE_2.has(name)), ...rest.filter(([name]) => !FIRST_IN_WAVE_2.has(name))],
 ];
 const addCase = ([name, , fn]: (typeof cases)[number]) =>
   one(name, wrong.length ? { skip: "granular failed" } : touched.has(name) ? {} : { skip: "what changed touches nothing it tests" }, fn);
