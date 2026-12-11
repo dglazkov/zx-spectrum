@@ -833,9 +833,28 @@ function changesFor(suite: Suite, name: string, root: string): { told: string[];
   return { told, changes };
 }
 
+/** Exits after draining stdout and stderr so piped output over 64 KB (such as `--list`) is not truncated. */
+async function exit(code: number): Promise<never> {
+  await Promise.all(
+    [process.stdout, process.stderr].map(
+      (stream) =>
+        new Promise<void>((resolve) => {
+          if (stream.destroyed || !stream.writable || stream.writableEnded) return resolve();
+          const done = () => {
+            stream.off("close", done);
+            resolve();
+          };
+          stream.once("close", done);
+          stream.write("", done);
+        }),
+    ),
+  );
+  process.exit(code);
+}
+
 /** Whether what a change touches is all a granular suite runs: asked before anything starts, as it says what is wrong
  * with the suite, which exits saying so. */
-function holdGranular(suite: Suite & { granular: NonNullable<Options["granular"]> }, name: string, root: string, changes: string[]) {
+async function holdGranular(suite: Suite & { granular: NonNullable<Options["granular"]> }, name: string, root: string, changes: string[]) {
   // A file a change removed is claimed by nothing and is no fault: chooseGroups skips unclaimed deleted files.
   const changed = changes.filter((file) => existsSync(join(root, file)));
   const wrong = coarse(suite, ranOn([...claimable(root, suite.granular.files), ...changed], suite.part), suite.granular.most);
@@ -843,24 +862,24 @@ function holdGranular(suite: Suite & { granular: NonNullable<Options["granular"]
     const said = `${name} runs more than a change touches:\n${wrong.map((line) => `  ${line}`).join("\n")}`;
     if (process.env.NERD_REPORT) writeFileSync(process.env.NERD_REPORT, `${JSON.stringify({ part: "granular", seconds: 0, outcome: "failed", said: wrong.join("; ") })}\n`);
     console.error(said);
-    process.exit(1);
+    await exit(1);
   }
 }
 
 /** The parts a run is for, by group, and why: those with every one of `words`, or else those what changed touches. Exits
  * where no part has the words. */
-function choose(suite: Suite, name: string, root: string, words: string[]): { chosen: Unit[]; because: string } {
+async function choose(suite: Suite, name: string, root: string, words: string[]): Promise<{ chosen: Unit[]; because: string }> {
   if (words.length) {
     const has = (g: Group, p: Part) => words.every((w) => `${g.name} ${p.title}`.toLowerCase().includes(w.toLowerCase()));
     const chosen = suite.groups.map((group) => ({ group, parts: group.parts.filter((p) => has(group, p)) })).filter((c) => c.parts.length);
     if (!chosen.length) {
       console.log(`No part of ${name} has the words "${words.join(" ")}". Its groups: ${suite.groups.map((g) => g.name).join(", ")}.`);
-      process.exit(1);
+      return await exit(1);
     }
     return { chosen, because: `the parts with "${words.join(" ")}"` };
   }
   const { told, changes } = changesFor(suite, name, root);
-  if (suite.granular) holdGranular({ ...suite, granular: suite.granular }, name, root, changes);
+  if (suite.granular) await holdGranular({ ...suite, granular: suite.granular }, name, root, changes);
   return told.length && !changes.length ? { chosen: [], because: "nothing, for what changed stands for nothing" } : chooseGroups(suite, changes, (file) => existsSync(join(root, file)));
 }
 
@@ -1074,11 +1093,11 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
   const [name, ...words] = args;
   if (!name) {
     console.error("tests/run.mjs SUITE [words…] [--seed N] [--list]: run through nerd test");
-    process.exit(2);
+    return await exit(2);
   }
   if (!listing && !process.env.NERD_TEST) {
     console.error(`Tests run through nerd: \`nerd test ${name}\`. It holds them to their limits and keeps their times.`);
-    process.exit(2);
+    return await exit(2);
   }
 
   const suite = await load(name, join(asPath(tests), name), root, defaults, runner);
@@ -1092,10 +1111,10 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
       console.log(`\n${g.name}  (covers ${g.own.join(", ")})`);
       for (const p of g.parts) console.log(`  ${p.title}\n      why: ${p.why}${p.limit ? `; limit ${p.limit}s` : ""}${p.covers ? `; covers ${p.own.join(", ")}` : ""}`);
     }
-    process.exit(0);
+    return await exit(0);
   }
 
-  const { chosen, because } = choose(suite, name, root, words);
+  const { chosen, because } = await choose(suite, name, root, words);
   const total = suite.groups.reduce((n, g) => n + g.parts.length, 0);
 
   // In what order, and in what units: a group that shares a page goes as one, and one that does not, part by part.
@@ -1116,7 +1135,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
   const whole = !words.length && count === total;
   const alone = units.filter((u) => u.group.alone).map((u) => u.group.name);
   console.log(`${name}: ${count} parts in ${chosen.length} groups${sideBySide > 1 ? `, ${sideBySide} at a time${alone.length ? ` (${alone.join(", ")} first, alone)` : ""}${tabs.length ? ", one of them a reader's tab" : ""}` : ""}: ${because}. Seed ${seed} (\`nerd test ${process.env.NERD_TEST ?? name} -- --seed ${seed}\` runs each group's parts in this order again).`);
-  if (!count) process.exit(0);
+  if (!count) return await exit(0);
 
   // A part stopped at its limit may fail later, on its own, on a page closed by then.
   process.on("unhandledRejection", () => undefined);
@@ -1270,5 +1289,5 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
   console.log(`${name}: ${ended("passed").length} of ${results.length} passed${inconclusive.length ? `, ${inconclusive.length} inconclusive (the machine kept ${inconclusive.length === 1 ? "it" : "them"} from being judged)` : ""} in ${took(performance.now() - began)}, seed ${seed}`);
   for (const r of inconclusive) console.log(`INCONCLUSIVE  ${r.label}\n      ${r.message!.split("\n")[0]}`);
   for (const r of failed) console.log(`FAIL  ${r.label}\n      ${r.message!.split("\n")[0]}${r.where ? `\n      ${r.where}` : ""}`);
-  process.exit(failed.length ? 1 : 0);
+  return await exit(failed.length ? 1 : 0);
 }

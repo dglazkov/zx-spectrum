@@ -768,7 +768,7 @@ test("a wait as a page opens is not held to less than the opening is, and a hung
   }
 });
 
-test("run outside nerd, it says so; --list needs no nerd", ["standin/tests/narrow", "standin/tests/apart"], async () => {
+test("run outside nerd, it says so; --list needs no nerd", ["standin/tests/narrow", "standin/tests/apart", "exit"], async () => {
   const { NERD_TEST: _, ...outside } = env;
   const run = (args: string[]) =>
     new Promise<{ code: number; out: string }>((resolve) => {
@@ -788,6 +788,47 @@ test("run outside nerd, it says so; --list needs no nerd", ["standin/tests/narro
   const each = await run(["apart", "--list"]);
   assert.match(each.out, /says one file\n\s+why: a stand-in's; covers src\/mine\.ts, tests\/apart\/parts\.mjs\n/);
   assert.match(each.out, /says none\n\s+why: a stand-in's\n/);
+});
+
+test("--list drains stdout over 64 KB when piped to a slow reader", ["exit"], async () => {
+  const [{ mkdirSync }, { pathToFileURL }] = await Promise.all([import("node:fs"), import("node:url")]);
+  const root = join(scratch, "big-list");
+  const suiteDir = join(root, "tests/big");
+  mkdirSync(suiteDir, { recursive: true });
+  const harnessUrl = pathToFileURL(join(here, "harness.ts")).href;
+  writeFileSync(join(root, "tests/run.mjs"), `import { run } from ${JSON.stringify(harnessUrl)};\nawait run({ root: new URL("..", import.meta.url), tests: new URL(".", import.meta.url) });\n`);
+  writeFileSync(join(suiteDir, "suite.mjs"), "export default { browser: false };\n");
+  writeFileSync(
+    join(suiteDir, "groups.mjs"),
+    [
+      `import { group } from ${JSON.stringify(harnessUrl)};`,
+      'for (let g = 0; g < 60; g++) {',
+      '  const test = group(`group-${g}`, { covers: [`src/group-${g}/**`], why: "x".repeat(80) });',
+      '  for (let p = 0; p < 25; p++) test(`part-${p}`, () => {});',
+      "}",
+    ].join("\n"),
+  );
+  const loaderUrl = await compiledLoader();
+  const { NERD_TEST: _, ...outside } = env;
+  const { code, out, err } = await new Promise<{ code: number; out: string; err: string }>((resolve) => {
+    const child = spawn(process.execPath, ["--import", loaderUrl, join(root, "tests/run.mjs"), "big", "--list"], {
+      env: outside,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => {
+      out += d;
+      child.stdout.pause();
+      setTimeout(() => child.stdout.resume(), 1);
+    });
+    child.stderr.on("data", (d) => (err += d));
+    child.on("close", (code) => resolve({ code: code!, out, err }));
+  });
+  assert.equal(code, 0, err);
+  assert.ok(Buffer.byteLength(out, "utf8") > 128 * 1024, `expected >128 KB output, got ${Buffer.byteLength(out, "utf8")}`);
+  assert.match(out, /^big: 60 groups, 1500 parts;/);
+  assert.match(out, /\ngroup-59\s+\(covers src\/group-59\/\*\*, tests\/big\/groups\.mjs\)\n[\s\S]*\n  part-24\n/);
 });
 
 // What takes no run to judge.
