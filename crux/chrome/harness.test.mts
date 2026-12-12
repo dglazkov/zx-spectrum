@@ -495,6 +495,22 @@ test("the part's own tests and stand-ins run none of a product's parts, though i
   assert.deepEqual(beside.outcomes, { "one › runs": "passed", "two › runs": "passed" }, "beside one it runs on, all run");
 });
 
+test("a run's refusal and its words that choose nothing each say the whole form and the words' rule (crux#490)", ["standin/tests/narrow", "run", "choose", "howToRun"], async () => {
+  const rule = "Every word must be in one part's group and title, so two parts take two calls";
+  const bare = await stand(["narrow"], { NERD_TEST: "" });
+  assert.equal(bare.code, 2, bare.out);
+  assert.ok(bare.out.includes("Tests run through nerd") && bare.out.includes("Run it as `nerd test narrow [WORDS]`."), bare.out);
+  assert.ok(bare.out.includes(rule), bare.out);
+  const worded = await stand(["narrow", "two", "pinned instant"], { NERD_TEST: "" });
+  assert.equal(worded.code, 2, worded.out);
+  assert.ok(worded.out.includes("Run it as `nerd test narrow two 'pinned instant'`, as `nerd test narrow [WORDS]` says."), worded.out);
+  assert.ok(worded.out.includes(rule), worded.out);
+  const none = await stand(["narrow", "one", "two"]);
+  assert.equal(none.code, 1, none.out);
+  assert.ok(none.out.includes('No part of narrow has the words "one two".'), none.out);
+  assert.ok(none.out.includes("Run it as `nerd test narrow one two`, as `nerd test narrow [WORDS]` says.") && none.out.includes(rule), none.out);
+});
+
 test("nothing changed runs all, and words run the parts that have them", ["standin/tests/narrow", "choose"], async () => {
   const all = await stand(["narrow"], { NERD_CHANGED: "" });
   assert.deepEqual(all.outcomes, { "one › runs": "passed", "two › runs": "passed" });
@@ -780,7 +796,7 @@ test("run outside nerd, it says so; --list needs no nerd", ["standin/tests/narro
     });
   const refused = await run(["narrow"]);
   assert.equal(refused.code, 2);
-  assert.match(refused.out, /`nerd test narrow`/);
+  assert.match(refused.out, /`nerd test narrow \[WORDS\]`/);
   const listed = await run(["narrow", "--list"]);
   assert.equal(listed.code, 0);
   assert.match(listed.out, /narrow: 2 groups, 2 parts/);

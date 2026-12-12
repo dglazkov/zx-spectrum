@@ -866,6 +866,16 @@ async function holdGranular(suite: Suite & { granular: NonNullable<Options["gran
   }
 }
 
+/** How a suite's parts are run, the whole form, with `words` carried over, each quoted where it holds a space, and what
+ * words choose: said where a run is refused or its words choose nothing, as an agent meets the rule there first
+ * (crux#490). */
+function howToRun(name: string, words: string[]): string {
+  const given = words.map((w) => (/[\s"'$`\\]/.test(w) ? `'${w.replaceAll("'", `'\\''`)}'` : w));
+  const form = `nerd test ${name} [WORDS]`;
+  const asked = words.length ? `\`${["nerd test", name, ...given].join(" ")}\`, as \`${form}\` says` : `\`${form}\``;
+  return `Run it as ${asked}. Every word must be in one part's group and title, so two parts take two calls; quote words that go together, as "pinned instant".`;
+}
+
 /** The parts a run is for, by group, and why: those with every one of `words`, or else those what changed touches. Exits
  * where no part has the words. */
 async function choose(suite: Suite, name: string, root: string, words: string[]): Promise<{ chosen: Unit[]; because: string }> {
@@ -874,6 +884,7 @@ async function choose(suite: Suite, name: string, root: string, words: string[])
     const chosen = suite.groups.map((group) => ({ group, parts: group.parts.filter((p) => has(group, p)) })).filter((c) => c.parts.length);
     if (!chosen.length) {
       console.log(`No part of ${name} has the words "${words.join(" ")}". Its groups: ${suite.groups.map((g) => g.name).join(", ")}.`);
+      console.log(howToRun(name, words));
       return await exit(1);
     }
     return { chosen, because: `the parts with "${words.join(" ")}"` };
@@ -1096,7 +1107,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
     return await exit(2);
   }
   if (!listing && !process.env.NERD_TEST) {
-    console.error(`Tests run through nerd: \`nerd test ${name}\`. It holds them to their limits and keeps their times.`);
+    console.error(`Tests run through nerd, which holds them to their limits and keeps their times. ${howToRun(name, words)}`);
     return await exit(2);
   }
 
