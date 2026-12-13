@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
-import { bytesWorst, framed, framesOf, headerBlock, idealsFrom, marksFrom, median, numberNames, pagesFrom, probe, quartiles, report, steadied, subresources, timeMarks, valueBytes, weigh, withoutNoise } from './speed.ts';
+import { bytesWorst, framed, framesOf, headerBlock, idealsFrom, isEventStream, isFirestoreChannel, marksFrom, median, numberNames, pagesFrom, probe, quartiles, report, steadied, subresources, timeMarks, valueBytes, weigh, withoutNoise } from './speed.ts';
 import type { Clock, Mark, Measured, Page } from './speed.ts';
 
 const icon = '<link rel="icon" href="data:image/svg+xml,x">';
@@ -572,6 +572,124 @@ test('each page is weighed as a first visit, on connections of its own: none the
     // Each page, the same but for its name, weighs the same whatever was weighed before it.
     assert.equal(new Set(weighed.map((w) => w.bytes)).size, 1);
   } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('open Firestore listener channels and event streams do not block weighing once finite requests finish', async () => {
+  // Stream classifiers: only GET WebChannel back-channels and text/event-stream responses count as open streams.
+  assert.equal(isFirestoreChannel('https://firestore.googleapis.com/google.firestore.v1.Firestore/Listen/channel?VER=8&RID=rpc&SID=a', 'GET'), true);
+  assert.equal(isFirestoreChannel('http://127.0.0.1:8080/google.firestore.v1.Firestore/Write/channel?VER=8&RID=rpc&SID=a', 'GET'), true);
+  assert.equal(isFirestoreChannel('https://firestore.googleapis.com/google.firestore.v1.Firestore/Listen/channel?VER=8&SID=a', 'POST'), false);
+  assert.equal(isFirestoreChannel('http://127.0.0.1/api/items', 'GET'), false);
+  assert.equal(isEventStream({ 'Content-Type': 'text/event-stream; charset=utf-8' }), true);
+  assert.equal(isEventStream({ 'content-type': 'application/json' }), false);
+
+  const firestoreHtml = `<!doctype html>${icon}<script>
+    (async () => {
+      const sid = await (await fetch('/google.firestore.v1.Firestore/Listen/channel?VER=8&database=p', { method: 'POST', body: 'x' })).text();
+      const back = fetch('/google.firestore.v1.Firestore/Listen/channel?VER=8&database=p&RID=rpc&SID=' + sid);
+      await fetch('/google.firestore.v1.Firestore/Listen/channel?VER=8&database=p&RID=1&SID=' + sid, { method: 'POST', body: 'add' });
+      const reader = (await back).body.getReader();
+      await reader.read();
+      await fetch('/after.txt');
+      // Idle long-poll back-channel held without response headers must not hang either.
+      fetch('/google.firestore.v1.Firestore/Listen/channel?VER=8&database=p&RID=rpc&CI=1&SID=' + sid);
+    })();
+  </script>`;
+  const eventsHtml = `<!doctype html>${icon}<script>
+    new EventSource('/events');
+    fetch('/sse');
+    fetch('/slow.txt');
+  </script>`;
+
+  const snapshot = JSON.stringify({ document: 'projects/p/databases/(default)/documents/tracks/1', body: 'z'.repeat(1200) });
+  const afterBody = 'a'.repeat(1000);
+  const slowBody = 's'.repeat(1500);
+  const wrote = new Map<string, number>();
+  const timers: NodeJS.Timeout[] = [];
+  let pushSnapshot: (() => void) | undefined;
+  let snapshotPending = false;
+
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const before = req.socket.bytesWritten;
+    const record = () => wrote.set(u.pathname, (wrote.get(u.pathname) ?? 0) + (req.socket.bytesWritten - before));
+    if (u.pathname === '/firestore') {
+      res.on('finish', record);
+      res.writeHead(200, { 'content-type': 'text/html', 'content-length': Buffer.byteLength(firestoreHtml) });
+      res.end(firestoreHtml);
+    } else if (u.pathname === '/google.firestore.v1.Firestore/Listen/channel' && req.method === 'POST' && !u.searchParams.has('SID')) {
+      res.on('finish', record);
+      res.writeHead(200, { 'content-type': 'text/plain', 'content-length': 3 });
+      res.end('s12');
+    } else if (u.pathname === '/google.firestore.v1.Firestore/Listen/channel' && req.method === 'POST') {
+      res.on('finish', record);
+      res.writeHead(200, { 'content-type': 'text/plain', 'content-length': 2 });
+      res.end('ok');
+      if (pushSnapshot) pushSnapshot();
+      else snapshotPending = true;
+    } else if (u.pathname === '/google.firestore.v1.Firestore/Listen/channel' && req.method === 'GET' && u.searchParams.get('CI') === '1') {
+      // Never sends headers or ends while the page is weighed.
+    } else if (u.pathname === '/google.firestore.v1.Firestore/Listen/channel' && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+      res.flushHeaders();
+      const send = () => res.write(`${snapshot.length}\n${snapshot}`);
+      if (snapshotPending) { snapshotPending = false; send(); }
+      else pushSnapshot = send;
+    } else if (u.pathname === '/after.txt') {
+      res.on('finish', record);
+      res.writeHead(200, { 'content-type': 'text/plain', 'content-length': afterBody.length });
+      res.end(afterBody);
+    } else if (u.pathname === '/events-page') {
+      res.on('finish', record);
+      res.writeHead(200, { 'content-type': 'text/html', 'content-length': Buffer.byteLength(eventsHtml) });
+      res.end(eventsHtml);
+    } else if (u.pathname === '/events') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+      res.write('data: start\n\n');
+      timers.push(setInterval(() => { if (!res.destroyed) res.write('data: tick\n\n'); }, 100));
+    } else if (u.pathname === '/sse') {
+      res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+      res.write(`data: ${'b'.repeat(400)}\n\n`);
+    } else if (u.pathname === '/slow.txt') {
+      res.on('finish', record);
+      timers.push(setTimeout(() => {
+        res.writeHead(200, { 'content-type': 'text/plain', 'content-length': slowBody.length });
+        res.end(slowBody);
+      }, 450));
+    } else {
+      res.writeHead(404);
+      res.end();
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  try {
+    const weighed = await weigh(`http://127.0.0.1:${port}`, [
+      { name: 'firestore', path: '/firestore' },
+      { name: 'events', path: '/events-page' },
+    ], { quiet: 300, deadline: 30000 });
+    assert.equal(weighed.length, 2);
+    const [fs, ev] = weighed;
+    // Finite requests on the Firestore page—including /after.txt triggered by initial stream data—completed with exact bytes.
+    const after = fs.fetched.find((f) => new URL(f.url).pathname === '/after.txt');
+    assert.ok(after && !after.failed, 'follow-up fetch after initial Firestore snapshot must complete');
+    assert.equal(after.bytes, wrote.get('/after.txt'));
+    const listen = fs.fetched.find((f) => f.url.includes('Listen/channel') && f.url.includes('RID=rpc') && !f.url.includes('CI=1'));
+    assert.ok(listen && listen.bytes > snapshot.length, `open Listen/channel should count initial snapshot bytes, got ${listen?.bytes}`);
+
+    // Slow finite fetch (> quiet) still completes even with ticking EventSource and open fetch SSE stream.
+    const slow = ev.fetched.find((f) => new URL(f.url).pathname === '/slow.txt');
+    assert.ok(slow && !slow.failed, 'finite request slower than quiet must still complete');
+    assert.equal(slow.bytes, wrote.get('/slow.txt'));
+    const es = ev.fetched.find((f) => new URL(f.url).pathname === '/events');
+    const sse = ev.fetched.find((f) => new URL(f.url).pathname === '/sse');
+    assert.ok(es && es.bytes > 0, `EventSource should count received bytes, got ${es?.bytes}`);
+    assert.ok(sse && sse.bytes > 400, `fetch text/event-stream should count received bytes, got ${sse?.bytes}`);
+  } finally {
+    for (const t of timers) clearTimeout(t);
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   }

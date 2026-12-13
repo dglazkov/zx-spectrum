@@ -48,7 +48,7 @@ Each weight is measured once, after the times, in Chrome ($CHROME, or google-chr
 profile of its own, as a phone (412 CSS pixels wide, 915 high, 2x, touch), its cache off, each page
 a first visit, on connections of its own: the page loaded, its frames from then on running none of
 its script (a page that draws every frame holds Chrome for seconds a frame), scrolled to its end a
-screen at a time, and weighed once nothing has been fetched for two seconds. The headers whose value changes from one
+screen at a time, and weighed once finite requests finish and nothing has been fetched for two seconds, without waiting on open Firestore listener channels or event streams. The headers whose value changes from one
 answer to the next whatever the product sends, the time and Cloud Run's x-cloud-trace-context and
 traceparent, are counted as though each were sent with a value fixed for it; and each body over HTTP/2 as though it
 came in frames of 16384 B, however many its front end split it into, and without the padding it
@@ -732,12 +732,31 @@ export function framesOf(events: any[]): Map<string, Stream[]> {
   })]));
 }
 
-/** A body's length, as its content-length says it, where it says one. */
-function bodyLength(headers: Record<string, string> | undefined): number | undefined {
+/** A header's value, matched by name without case. */
+function header(headers: Record<string, string> | undefined, target: string): string | undefined {
+  const lower = target.toLowerCase();
   for (const [name, value] of Object.entries(headers ?? {})) {
-    if (name.toLowerCase() === 'content-length' && /^\d+$/.test(String(value).trim())) return Number(String(value).trim());
+    if (name.toLowerCase() === lower) return String(value);
   }
   return undefined;
+}
+
+/** A body's length, as its content-length says it, where it says one. */
+function bodyLength(headers: Record<string, string> | undefined): number | undefined {
+  const value = header(headers, 'content-length')?.trim();
+  return value && /^\d+$/.test(value) ? Number(value) : undefined;
+}
+
+/** Whether a response declares a Server-Sent Events stream. */
+export function isEventStream(headers: Record<string, string> | undefined): boolean {
+  return header(headers, 'content-type')?.split(';')[0].trim().toLowerCase() === 'text/event-stream';
+}
+
+/** Whether a request is an open Firestore WebChannel listener or writer back-channel. */
+export function isFirestoreChannel(url: string, method: string): boolean {
+  if (method.toUpperCase() !== 'GET') return false;
+  const parsed = URL.parse(url);
+  return !!parsed && /\/google\.firestore\.v1\.Firestore\/(?:Listen|Write)\/channel$/.test(parsed.pathname);
 }
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -765,9 +784,13 @@ async function weighOne(chrome: Chrome, href: string, quiet: number, stop: { now
   const { sessionId } = await chrome.send('Target.attachToTarget', { targetId, flatten: true });
   const s = (method: string, params = {}) => chrome.send(method, params, sessionId);
   // Of each request: what steadies its headers (by), and over HTTP/2, what frames its body (head, body, protocol,
-  // and the connection whose frames in Chrome's net log are its); and whether Chrome told of its end on a session
-  // other than the one that asked for it (apart).
-  type Request = Weighed['fetched'][number] & { done: boolean; by: number; head: number; body?: number; protocol: string; connection?: string; asked?: string; apart?: boolean; status?: number; headers?: Record<string, string> };
+  // and the connection whose frames in Chrome's net log are its); whether Chrome told of its end on a session
+  // other than the one that asked for it (apart); and whether it is a persistent background stream (stream).
+  type Request = Weighed['fetched'][number] & {
+    done: boolean; stream: boolean; gotData: boolean; enc: number; raw: number;
+    by: number; head: number; body?: number; protocol: string; connection?: string;
+    asked?: string; apart?: boolean; status?: number; headers?: Record<string, string>;
+  };
   const requests = new Map<string, Request>();
   // A redirect's answer is given the same id as where it leads: its bytes are kept here as it is followed.
   const redirected: Weighed['fetched'] = [];
@@ -804,7 +827,12 @@ async function weighOne(chrome: Chrome, href: string, quiet: number, stop: { now
         const r = p.redirectResponse;
         redirected.push({ url: before.url, type: before.type, bytes: (r.encodedDataLength ?? 0) + steadied(r.headers, r.protocol ?? '') });
       }
-      requests.set(p.requestId, { url: p.request.url, type: p.type ?? 'Other', bytes: 0, done: false, by: 0, head: 0, protocol: '', asked: m.sessionId });
+      const type = p.type ?? 'Other';
+      const stream = type === 'EventSource' || isFirestoreChannel(p.request.url, p.request.method ?? 'GET');
+      requests.set(p.requestId, {
+        url: p.request.url, type, bytes: 0, done: false, stream, gotData: false, enc: 0, raw: 0,
+        by: 0, head: 0, protocol: '', asked: m.sessionId,
+      });
       last = Date.now();
     } else if (m.method === 'Network.responseReceived') {
       if (p.type === 'Document' && p.frameId === targetId) status = p.response.status;
@@ -813,12 +841,29 @@ async function weighOne(chrome: Chrome, href: string, quiet: number, stop: { now
       if (r) {
         r.by = steadied(p.response.headers, p.response.protocol ?? '');
         r.head = p.response.encodedDataLength ?? 0;
+        r.enc = r.head;
+        r.raw = r.head;
+        r.bytes = r.head;
         r.protocol = p.response.protocol ?? '';
         // An answer from the network: one from a service worker or a cache came on no stream of the page's.
         if (!p.response.fromServiceWorker && !p.response.fromDiskCache && !p.response.fromPrefetchCache) r.connection = String(p.response.connectionId);
         r.body = bodyLength(p.response.headers);
         r.status = p.response.status;
         r.headers = p.response.headers;
+        if (isEventStream(p.response.headers)) r.stream = true;
+        if (r.stream) last = Date.now();
+      }
+    } else if (m.method === 'Network.dataReceived') {
+      const r = requests.get(p.requestId);
+      if (r && !r.done) {
+        r.enc += p.encodedDataLength ?? 0;
+        r.raw += p.dataLength ?? 0;
+        r.bytes = !header(r.headers, 'content-encoding') ? Math.max(r.enc, r.raw) : (r.enc > r.head ? r.enc : r.raw);
+        // Let initial stream data settle without letting continuous background ticks keep the page unquiet forever.
+        if (r.stream && !r.gotData) {
+          r.gotData = true;
+          last = Date.now();
+        }
       }
     } else if (m.method === 'Network.loadingFinished' || m.method === 'Network.loadingFailed') {
       const r = requests.get(p.requestId);
@@ -855,7 +900,7 @@ async function weighOne(chrome: Chrome, href: string, quiet: number, stop: { now
       await wait();
       if (result.value) break;
     }
-    const pending = () => [...requests.values()].some((r) => !r.done);
+    const pending = () => [...requests.values()].some((r) => !r.done && !r.stream);
     while (Date.now() - last < quiet || pending()) await wait();
     tracing = false;
     await chrome.send('Tracing.end');
@@ -877,11 +922,15 @@ async function weighOne(chrome: Chrome, href: string, quiet: number, stop: { now
     // (apart): its head, and the frames of its stream Chrome had not yet had when it told of its answer, which it
     // counted with its head (crux#51), or as long as its headers say, where its stream is not known. Only there: an
     // answer whose head Chrome counted its whole body with, as it may (crux#47), is as long as Chrome counted it.
-    const whole = (r: Request, stream?: Stream) => {
-      if (!r.apart || r.head <= 0 || r.bytes > r.head) return r.bytes;
-      if (stream === undefined) return r.body === undefined ? r.bytes : r.head + r.body;
+    const restBytes = (r: Request, stream: Stream) => {
       const rest = stream.frames.slice(stream.told);
       return r.head + rest.reduce((a, b) => a + b, 0) + FRAME_HEAD * rest.length;
+    };
+    const whole = (r: Request, stream?: Stream) => {
+      if (!r.done && stream !== undefined) return Math.max(r.bytes, restBytes(r, stream));
+      if (!r.apart || r.head <= 0 || r.bytes > r.head) return r.bytes;
+      if (stream === undefined) return r.body === undefined ? r.bytes : r.head + r.body;
+      return restBytes(r, stream);
     };
     // A third party's answer over HTTP/2, whose stream is known, is its header block as headerBlock counts it, after
     // those before it on its connection in the order of their URLs, and its body's data in frames of FRAME (crux#52).
@@ -896,11 +945,16 @@ async function weighOne(chrome: Chrome, href: string, quiet: number, stop: { now
       others.set(r, headerBlock(r.status ?? 0, r.headers ?? {}, sent.get(r.connection!)!) + data + FRAME_HEAD * Math.ceil(data / FRAME));
     }
     const fetched = [...redirected, ...[...requests.values()].map((request) => {
-      const { done, by, head, body, protocol, connection, asked, apart, status, headers, ...r } = request;
+      const r: Weighed['fetched'][number] = {
+        url: request.url,
+        type: request.type,
+        bytes: request.bytes,
+        ...(request.failed !== undefined && { failed: request.failed }),
+      };
       if (r.failed) return r;
       if (others.has(request)) return { ...r, bytes: others.get(request)! };
       const stream = streamOf.get(request);
-      return { ...r, bytes: framed(whole(request, stream), stream?.frames, protocol) + by };
+      return { ...r, bytes: framed(whole(request, stream), stream?.frames, request.protocol) + request.by };
     })];
     return { bytes: fetched.reduce((a, r) => a + r.bytes, 0), fetched };
   } finally {
