@@ -25,7 +25,7 @@
 //   export default { chrome: { reader: true }, tab: true, each: true, open: (page, base) => page.goto(base) };
 //   test("its load is sent as it is hidden", async ({ page }) => { const over = await hide(page); ... }); // launch's hide
 //
-//   tests/run.mjs SUITE [words…] [--seed N] [--list]
+//   tests/run.mjs SUITE [words…] [--seed N] [--list] [--chosen]
 //
 // - words: only the parts whose group and title have every one of them.
 // - Without words, NERD_CHANGED chooses the parts that cover what changed, each by its group's covers, or by its own where
@@ -1100,13 +1100,14 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
     return args.splice(i, value ? 2 : 1)[value ? 1 : 0];
   };
   const listing = take("--list", false) !== undefined;
+  const choosing = take("--chosen", false) !== undefined;
   const given = take("--seed", true);
   const [name, ...words] = args;
   if (!name) {
-    console.error("tests/run.mjs SUITE [words…] [--seed N] [--list]: run through nerd test");
+    console.error("tests/run.mjs SUITE [words…] [--seed N] [--list] [--chosen]: run through nerd test");
     return await exit(2);
   }
-  if (!listing && !process.env.NERD_TEST) {
+  if (!listing && !choosing && !process.env.NERD_TEST) {
     console.error(`Tests run through nerd, which holds them to their limits and keeps their times. ${howToRun(name, words)}`);
     return await exit(2);
   }
@@ -1126,14 +1127,27 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
   }
 
   const { chosen, because } = await choose(suite, name, root, words);
+  const summarize = (list: Unit[]) => {
+    const units = list.flatMap((c) => ((c.group.each ?? suite.each) ? c.parts.map((p) => ({ group: c.group, parts: [p] })) : [c]));
+    const tabs = units.filter((u) => (u.group.tab ?? suite.tab) && !u.group.alone);
+    const free = units.filter((u) => !tabs.includes(u));
+    const sideBySide = Math.min(parallel, free.length + Math.min(tabs.length, 1));
+    const count = units.reduce((n, u) => n + u.parts.length, 0);
+    const alone = units.filter((u) => u.group.alone).map((u) => u.group.name);
+    const line = `${name}: ${count} parts in ${chosen.length} groups${sideBySide > 1 ? `, ${sideBySide} at a time${alone.length ? ` (${alone.join(", ")} first, alone)` : ""}${tabs.length ? ", one of them a reader's tab" : ""}` : ""}: ${because}`;
+    return { units, tabs, free, sideBySide, count, line };
+  };
+  if (choosing) {
+    console.log(summarize(chosen).line);
+    for (const { group, parts } of chosen) for (const p of parts) console.log(`  ${group.name} › ${p.title}`);
+    return await exit(0);
+  }
+
   const total = suite.groups.reduce((n, g) => n + g.parts.length, 0);
 
   // In what order, and in what units: a group that shares a page goes as one, and one that does not, part by part.
   const seed = given !== undefined ? Number(given) : Math.floor(Math.random() * 100000);
-  const units = ordered(chosen, seed).flatMap((c) => ((c.group.each ?? suite.each) ? c.parts.map((p) => ({ group: c.group, parts: [p] })) : [c]));
-  const tabs = units.filter((u) => (u.group.tab ?? suite.tab) && !u.group.alone);
-  const free = units.filter((u) => !tabs.includes(u));
-  const sideBySide = Math.min(parallel, free.length + Math.min(tabs.length, 1));
+  const { units, tabs, free, sideBySide, count, line } = summarize(ordered(chosen, seed));
 
   const report = process.env.NERD_REPORT;
   const part = (label: string, seconds: number, outcome: string, said?: string) => {
@@ -1142,10 +1156,8 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
   };
   if (report) writeFileSync(report, "");
   for (const g of suite.groups) for (const p of g.parts) if (!units.some((u) => u.parts.includes(p))) part(`${g.name} › ${p.title}`, 0, "skipped");
-  const count = units.reduce((n, u) => n + u.parts.length, 0);
   const whole = !words.length && count === total;
-  const alone = units.filter((u) => u.group.alone).map((u) => u.group.name);
-  console.log(`${name}: ${count} parts in ${chosen.length} groups${sideBySide > 1 ? `, ${sideBySide} at a time${alone.length ? ` (${alone.join(", ")} first, alone)` : ""}${tabs.length ? ", one of them a reader's tab" : ""}` : ""}: ${because}. Seed ${seed} (\`nerd test ${process.env.NERD_TEST ?? name} -- --seed ${seed}\` runs each group's parts in this order again).`);
+  console.log(`${line}. Seed ${seed} (\`nerd test ${process.env.NERD_TEST ?? name} -- --seed ${seed}\` runs each group's parts in this order again).`);
   if (!count) return await exit(0);
 
   // A part stopped at its limit may fail later, on its own, on a page closed by then.

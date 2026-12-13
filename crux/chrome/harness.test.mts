@@ -19,8 +19,9 @@ import { cannotTab, chooseGroups, claimable, coarse, counted, covered, firstFram
 
 // Held as the file is read, each with what it claims, and run side by side at its end: node:test goes one at a time but in
 // a suite that says otherwise.
-const cases: [string, string[], (t: TestContext) => void | Promise<void>][] = [];
-const test = (name: string, claims: string[], fn: (t: TestContext) => void | Promise<void>) => void cases.push([name, claims, fn]);
+type Wave = "early" | "first";
+const cases: [string, string[], (t: TestContext) => void | Promise<void>, Wave?][] = [];
+const test = (name: string, claims: string[], fn: (t: TestContext) => void | Promise<void>, wave?: Wave) => void cases.push([name, claims, fn, wave]);
 
 const here = import.meta.dirname;
 const scratch = mkdtempSync(join(tmpdir(), "crux-harness-"));
@@ -134,7 +135,7 @@ test("a stall made on purpose reports inconclusive, and fails nothing", ["standi
   const part = one("stalled › judges real time");
   assert.equal(part.outcome, "inconclusive", out);
   assert.match(part.said!, /the ticks came late.*kept it from running \d+ ms, so this measured the machine/);
-});
+}, "first");
 
 test("a stall that has only just ended is counted", ["standin/tests/stalls", "RealTime", "inTime", "verdict", "counted", "watch", "overslept", "seen", "sightings", "kept", "endOf"], async () => {
   const { out, parts } = await stalled();
@@ -156,7 +157,7 @@ test("a part the machine kept past three times its limit passes", ["standin/test
 test("a wait begun on a machine that kept the run is not held to less than the part is", ["standin/tests/stalls-waits", "within", "FURTHEST", "watch", "kept", "waitsPast", "ranOut"], async () => {
   const { out, one } = await stalledWaits();
   assert.equal(one("stalled › waits through a stall").outcome, "passed", out);
-});
+}, "first");
 
 test("a wait begun before the machine is looked at is not held to less than the part is", ["standin/tests/stalls-waits", "within", "FURTHEST", "watch", "kept", "waitsPast", "ranOut"], async () => {
   const { out, one } = await stalledWaits();
@@ -177,7 +178,7 @@ test("a hang the machine kept to the end of its limit's reach is ended by that l
   const part = one("stalled › hangs through a long stall");
   assert.equal(part.outcome, "failed", out);
   assert.match(part.said!, /^still going after [\d.]+s: its 1s limit, stretched as the machine kept it from running [\d.]+s, waiting for locator\('#never'\)/);
-});
+}, "first");
 
 test("a stall does not excuse what is no judgment of real time", ["standin/tests/stalls", "RealTime", "verdict", "endOf"], async () => {
   const { code, one } = await stalled();
@@ -196,7 +197,7 @@ test("a judgment that says when it was late is inconclusive only where the machi
   assert.equal(one("moments › late where the machine kept nothing").outcome, "failed", out);
   assert.match(one("moments › late where the machine kept nothing").said!, /at tests\/moments\/moments\.mjs:20:\d+/);
   assert.equal(one("moments › late at no moment it names").outcome, "failed", out);
-});
+}, "first");
 
 test("a suite asks which late moments the machine delayed, and what a part that passed returned is reported where the suite says", ["standin/tests/pages", "standin/tests/moments", "delayed", "held", "sightings", "endOf"], async () => {
   const { out, one } = await momentsOf();
@@ -223,7 +224,7 @@ test("an error thrown in the page fails the part it came in, saying it", ["stand
   const { one } = await whole();
   assert.equal(one("errors › throws in its page").outcome, "failed");
   assert.match(one("errors › throws in its page").said!, /pageerror: thrown in the page/);
-});
+}, "first");
 
 test("an error written to the console fails the part it came in, saying it", ["standin/tests/pages", "hear", "heard"], async () => {
   const { one } = await whole();
@@ -312,7 +313,7 @@ test("every kind of wait a part's limit ends says what it waited for", ["standin
     assert.doesNotMatch(part.said!, /mouse\.move|no button/, out);
   }
   assert.match(one("opened › a wait begun as it opened").said!, /waiting for locator\('#never'\) to be visible$/, out);
-});
+}, "first");
 
 test("a part past its limit with nothing to wait for says so, and the part after one is on a fresh page", ["standin/tests/pages", "within", "Overran", "numbers", "shuffled", "hash", "ranOut", "leftBy"], async () => {
   const { one, parts } = await whole();
@@ -391,7 +392,7 @@ test("a part that cannot run says so, and a part may say its context", ["standin
 test("a suite that says its Chrome is a reader's has one", ["standin/tests/reader"], async () => {
   const { outcomes, out } = await stand(["reader"]);
   assert.deepEqual(outcomes, { "reader › a reader's says no webdriver": "passed" }, out);
-});
+}, "early");
 
 // The stand-in's suite of a reader's tabs, run once: each case reads it. `open` fails any part whose tab finds another
 // tab, or ears, left by the one before.
@@ -405,7 +406,7 @@ test("an error thrown or written in a reader's tab fails the part it came in, sa
   assert.match(one("tabs › writes a console error").said!, /^the page reported: console error: written to the console$/);
   assert.equal(one("tabs › makes its page throw on purpose").outcome, "passed", one("tabs › makes its page throw on purpose").said);
   assert.match(one("tabs › opens a popup that throws, and leaves it").said!, /^the page reported: pageerror: thrown in the page$/);
-});
+}, "first");
 
 test("a tab is held to its limit, and neither it nor what it leaves is found by the next", ["standin/tests/tabs", "numbers", "shuffled", "hash", "contextFor", "leftBy"], async () => {
   const { one, parts } = await tabbed();
@@ -415,21 +416,21 @@ test("a tab is held to its limit, and neither it nor what it leaves is found by 
   const order = parts.map((p) => p.part);
   assert.ok(order.indexOf("tabs › leaves a route on its context") < order.indexOf("tabs › meets no route left"), `the seed has to put it after: ${order}`);
   assert.equal(one("tabs › meets no route left").outcome, "passed", one("tabs › meets no route left").said);
-});
+}, "first");
 
 test("tabs go one at a time, each shown, and a group that says otherwise is on a page of its own beside them", ["standin/tests/tabs", "contextFor"], async () => {
   const { one, out } = await tabbed();
   for (const name of ["a", "b", "c", "d", "e"]) assert.equal(one(`one at a time › tab ${name}`).outcome, "passed", one(`one at a time › tab ${name}`).said);
   for (const part of ["not a tab › is on a page of its own", "nor this › takes the other's turn", "beside › meets a group not on a tab"]) assert.equal(one(part).outcome, "passed", one(part).said);
   assert.match(out, /2 at a time, one of them a reader's tab/);
-});
+}, "first");
 
 test("recordings answer a group's tab, what none answers fails its part, and tabs alone go one at a time", ["standin/tests/tabrecorded", "answerFrom", "contextFor"], async () => {
   const { one, out } = await stand(["tabrecorded", "--seed", "1"]);
   assert.equal(one("answers › answers from recordings").outcome, "passed", one("answers › answers from recordings").said);
   assert.match(one("answers › asks what none answers").said!, /it asked https:\/\/unrecorded\.example\/x, which no recording answers/);
   assert.match(out, /2 parts in 1 groups: every group\./);
-});
+}, "early");
 
 test("a suite that says a tab with no reader's Chrome is refused, not run on a page", ["standin/tests/tabplain", "cannotTab"], async () => {
   const { code, out, parts } = await stand(["tabplain"]);
@@ -445,7 +446,7 @@ test("what a page asks of other servers is answered from recordings, and what no
   assert.equal(one("answers › answers some itself").outcome, "passed", out);
   assert.equal(one("answers › asks what none answers").outcome, "failed");
   assert.match(one("answers › asks what none answers").said!, /it asked https:\/\/unrecorded\.example\/x, which no recording answers/);
-});
+}, "early");
 
 const narrow = (changed: string) => stand(["narrow"], { NERD_CHANGED: `${changed}\n` });
 
@@ -751,7 +752,7 @@ test("about four side by side on one Chrome, each on a page of its own, what goe
   writeFileSync(usual, last.map((name, i) => `${JSON.stringify({ part: `${name} › meets`, seconds: 100 - i })}\n`).join(""));
   const longest = await sides("longest", { NERD_USUAL: usual });
   assert.deepEqual(longest.slice(2, 6).map((b) => b.name).filter((name) => last.includes(name)).sort(), [...last].sort(), "the longest first");
-});
+}, "first");
 
 test("parts side by side take Chrome's one trace in turn, each whole, and one a part left going or detached from is ended for the next (crux#211)", ["standin/tests/traces", "lastTrace", "takeTrace", "tracesOf", "tracesHeld", "oneTrace", "tracing", "tracesInTurn", "endTraces"], async () => {
   const log = join(scratch, "traces");
@@ -765,7 +766,7 @@ test("parts side by side take Chrome's one trace in turn, each whole, and one a 
   assert.equal(traces.length, 12, JSON.stringify(traces));
   assert.deepEqual(traces.slice(0, 4).map((t) => t.name).sort(), ["detached", "detached", "left", "left"], "the two alone first");
   for (let i = 0; i < traces.length; i += 2) assert.deepEqual([traces[i].trace, traces[i + 1].trace, traces[i + 1].name], ["from", "to", traces[i].name], JSON.stringify(traces));
-});
+}, "first");
 
 test("a wait as a page opens is not held to less than the opening is, and a hung opening says what it waited for", ["standin/tests/opening", "within", "Overran", "waitedFor", "FURTHEST", "opened", "waitsPast"], async () => {
   const { code, out, one } = await stand(["opening"]);
@@ -782,7 +783,7 @@ test("a wait as a page opens is not held to less than the opening is, and a hung
     assert.match(part.said!, hung, out);
     assert.match(part.said!, waited, out);
   }
-});
+}, "first");
 
 test("run outside nerd, it says so; --list needs no nerd", ["standin/tests/narrow", "standin/tests/apart", "exit"], async () => {
   const { NERD_TEST: _, ...outside } = env;
@@ -845,6 +846,99 @@ test("--list drains stdout over 64 KB when piped to a slow reader", ["exit"], as
   assert.ok(Buffer.byteLength(out, "utf8") > 128 * 1024, `expected >128 KB output, got ${Buffer.byteLength(out, "utf8")}`);
   assert.match(out, /^big: 60 groups, 1500 parts;/);
   assert.match(out, /\ngroup-59\s+\(covers src\/group-59\/\*\*, tests\/big\/groups\.mjs\)\n[\s\S]*\n  part-24\n/);
+});
+
+test("--chosen prints chosen parts without NERD_TEST, serve, or Chrome, and checks words and granular", ["standin/tests/narrow", "standin/tests/apart", "standin/tests/granular", "standin/granular", "choose", "holdGranular", "exit"], async () => {
+  const [{ mkdirSync }, { pathToFileURL }] = await Promise.all([import("node:fs"), import("node:url")]);
+  const loaderUrl = await compiledLoader();
+  const { NERD_TEST: _, ...outside } = env;
+  const run = (runner: string, args: string[], given: Record<string, string> = {}) =>
+    new Promise<{ code: number; out: string }>((resolve) => {
+      const child = spawn(process.execPath, ["--import", loaderUrl, runner, ...args], {
+        env: { ...outside, CHROME: "/bin/false", ...given },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let out = "";
+      child.stdout.on("data", (d) => (out += d));
+      child.stderr.on("data", (d) => (out += d));
+      child.on("close", (code) => resolve({ code: code!, out }));
+    });
+  const standinRun = join(here, "standin/tests/run.mjs");
+
+  const usage = await run(standinRun, ["--chosen"]);
+  assert.equal(usage.code, 2, usage.out);
+  assert.match(usage.out, /\[--list\] \[--chosen\]/);
+
+  const changed = await run(standinRun, ["narrow", "--chosen"], { NERD_CHANGED: "src/one/a.ts\n" });
+  assert.equal(changed.code, 0, changed.out);
+  assert.match(changed.out, /^narrow: 1 parts in 1 groups: one, for src\/one\/a\.ts\n  one › runs\n$/);
+
+  const head = execFileSync("git", ["-C", join(here, "standin"), "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const narrowed = await run(standinRun, ["narrow", "--chosen"], { NERD_CHANGED: "serve.mjs\n", NERD_BASE: head });
+  assert.equal(narrowed.code, 0, narrowed.out);
+  assert.match(narrowed.out, /what changed stands for src\/two\/b\.ts, of serve\.mjs/);
+  assert.match(narrowed.out, /narrow: 1 parts in 1 groups: two, for src\/two\/b\.ts\n  two › runs\n/);
+
+  const empty = await run(standinRun, ["narrow", "--chosen"], { NERD_CHANGED: "src/nothing.ts\n", NERD_BASE: head });
+  assert.equal(empty.code, 0, empty.out);
+  assert.match(empty.out, /narrow: 0 parts in 0 groups: nothing, for what changed stands for nothing/);
+
+  const worded = await run(standinRun, ["apart", "--chosen", "one", "file"]);
+  assert.equal(worded.code, 0, worded.out);
+  assert.match(worded.out, /^apart: 1 parts in 1 groups: the parts with "one file"\n  apart › says one file\n$/);
+
+  const missingWord = await run(standinRun, ["narrow", "--chosen", "nothing-has-this"]);
+  assert.equal(missingWord.code, 1, missingWord.out);
+  assert.match(missingWord.out, /No part of narrow has the words "nothing-has-this"/);
+
+  const coarseRun = await run(standinRun, ["granular", "--chosen"], { STANDIN_GRANULAR: "granular/**,!granular/wide.ts" });
+  assert.equal(coarseRun.code, 1, coarseRun.out);
+  assert.match(coarseRun.out, /granular\/loose\.ts is claimed by no part/);
+
+  // A suite whose serve() throws and whose browser is Chrome (CHROME=/bin/false) never starts either under --chosen.
+  const root = join(scratch, "chosen-no-launch");
+  const suiteDir = join(root, "tests/dry");
+  mkdirSync(suiteDir, { recursive: true });
+  const harnessUrl = pathToFileURL(join(here, "harness.ts")).href;
+  writeFileSync(join(root, "tests/run.mjs"), `import { run } from ${JSON.stringify(harnessUrl)};\nawait run({ root: new URL("..", import.meta.url), tests: new URL(".", import.meta.url) });\n`);
+  writeFileSync(join(suiteDir, "suite.mjs"), 'export default { serve() { throw new Error("serve must not run"); } };\n');
+  writeFileSync(
+    join(suiteDir, "groups.mjs"),
+    [
+      `import { group } from ${JSON.stringify(harnessUrl)};`,
+      'const alpha = group("alpha", { covers: ["src/alpha/**"], why: "dry-run" });',
+      'alpha("first", () => { throw new Error("part must not run"); });',
+      'const beta = group("beta", { covers: ["src/beta/**"], why: "dry-run" });',
+      'beta("second", () => { throw new Error("part must not run"); });',
+    ].join("\n"),
+  );
+  const dryRun = join(root, "tests/run.mjs");
+  const wholeDry = await run(dryRun, ["dry", "--chosen"]);
+  assert.equal(wholeDry.code, 0, wholeDry.out);
+  assert.match(wholeDry.out, /^dry: 2 parts in 2 groups, 2 at a time: every group\n  alpha › first\n  beta › second\n$/);
+  const oneDry = await run(dryRun, ["dry", "--chosen"], { NERD_CHANGED: "src/beta/file.ts\n" });
+  assert.equal(oneDry.code, 0, oneDry.out);
+  assert.match(oneDry.out, /^dry: 1 parts in 1 groups: beta, for src\/beta\/file\.ts\n  beta › second\n$/);
+});
+
+test("planWaves: places early cases in wave 1 and first cases ahead of the rest in wave 2", [], () => {
+  const sample: [string, string[], () => void, Wave?][] = [
+    ["regular a", [], () => {}],
+    ["early a", [], () => {}, "early"],
+    ["first a", [], () => {}, "first"],
+    ["regular b", [], () => {}],
+  ];
+  const [w1, w2] = planWaves(sample);
+  assert.deepEqual(w1.map(([n]) => n), ["early a"]);
+  assert.deepEqual(w2.map(([n]) => n), ["first a", "regular a", "regular b"]);
+  const renamed = sample.map(([n, c, f, w]) => [n === "early a" ? "early renamed" : n, c, f, w] as (typeof sample)[number]);
+  assert.deepEqual(planWaves(renamed)[0].map(([n]) => n), ["early renamed"]);
+  const [allEarly, allWave2] = planWaves(cases);
+  assert.ok(allEarly.length > 0 && allEarly.every(([, , , w]) => w === "early"));
+  const firstUntagged = allWave2.findIndex(([, , , w]) => !w);
+  assert.ok(firstUntagged > 0 && allWave2.slice(0, firstUntagged).every(([, , , w]) => w === "first"));
+  assert.ok(allWave2.slice(firstUntagged).every(([, , , w]) => !w));
+  assert.equal(allEarly.length + allWave2.length, cases.length);
 });
 
 // What takes no run to judge.
@@ -1150,30 +1244,12 @@ if (wrong.length) one("granular", () => assert.fail(`the test runs more than a c
 
 // Run short standalone Chrome cases ahead of the main wave so queue waits do not pad their timings, then start the
 // longest Chrome suites first in wave 2 so no multi-second suite waits behind a wave barrier.
-const EARLY = new Set([
-  "a suite that says its Chrome is a reader's has one",
-  "recordings answer a group's tab, what none answers fails its part, and tabs alone go one at a time",
-  "what a page asks of other servers is answered from recordings, and what none answers fails the part",
-]);
-const FIRST_IN_WAVE_2 = new Set([
-  "an error thrown or written in a reader's tab fails the part it came in, saying it",
-  "a tab is held to its limit, and neither it nor what it leaves is found by the next",
-  "tabs go one at a time, each shown, and a group that says otherwise is on a page of its own beside them",
-  "about four side by side on one Chrome, each on a page of its own, what goes alone first, the longest first",
-  "parts side by side take Chrome's one trace in turn, each whole, and one a part left going or detached from is ended for the next (crux#211)",
-  "every kind of wait a part's limit ends says what it waited for",
-  "a wait as a page opens is not held to less than the opening is, and a hung opening says what it waited for",
-  "a wait begun on a machine that kept the run is not held to less than the part is",
-  "a hang the machine kept to the end of its limit's reach is ended by that limit, not by the wait's own timeout",
-  "a stall made on purpose reports inconclusive, and fails nothing",
-  "a judgment that says when it was late is inconclusive only where the machine stalled near each moment",
-  "an error thrown in the page fails the part it came in, saying it",
-]);
-const rest = cases.filter(([name]) => !EARLY.has(name));
-const waves = [
-  cases.filter(([name]) => EARLY.has(name)),
-  [...rest.filter(([name]) => FIRST_IN_WAVE_2.has(name)), ...rest.filter(([name]) => !FIRST_IN_WAVE_2.has(name))],
-];
+function planWaves<T extends readonly [string, unknown, unknown, Wave?]>(entries: T[]): [T[], T[]] {
+  const early = entries.filter(([, , , wave]) => wave === "early");
+  const rest = entries.filter(([, , , wave]) => wave !== "early");
+  return [early, [...rest.filter(([, , , wave]) => wave === "first"), ...rest.filter(([, , , wave]) => !wave)]];
+}
+const waves = planWaves(cases);
 const addCase = ([name, , fn]: (typeof cases)[number]) =>
   one(name, wrong.length ? { skip: "granular failed" } : touched.has(name) ? {} : { skip: "what changed touches nothing it tests" }, fn);
 describe("side by side", () => {
