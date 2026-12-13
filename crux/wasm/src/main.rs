@@ -117,9 +117,19 @@ struct Crate {
     shared: bool,
 }
 
+/// Builds a `cargo` command, ignoring an empty `CARGO_BUILD_BUILD_DIR` that `nerd test` sets
+/// for its cargo wrapper so direct `$CARGO` invocations do not fail on an empty build-dir (crux#531).
+fn cargo_command(cargo: &str) -> Command {
+    let mut cmd = Command::new(cargo);
+    if std::env::var_os("CARGO_BUILD_BUILD_DIR").is_some_and(|v| v.is_empty()) {
+        cmd.env_remove("CARGO_BUILD_BUILD_DIR");
+    }
+    cmd
+}
+
 /// The workspace's root and target directory, and the crate in it.
 fn workspace(cargo: &str, krate: &str) -> Result<(Metadata, Crate), String> {
-    let out = Command::new(cargo)
+    let out = cargo_command(cargo)
         .args(["metadata", "--format-version", "1", "--no-deps", "--locked"])
         .stderr(Stdio::inherit())
         .output()
@@ -261,7 +271,10 @@ fn build(a: &Ask) -> Result<serde_json::Value, String> {
             ));
         }
     }
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let cargo = std::env::var("CARGO")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "cargo".into());
     let (m, c) = workspace(&cargo, &a.krate)?;
     // Found before the build, so that a build asked to be optimised fails at once where it cannot be.
     let opt = match a.opt {
@@ -274,7 +287,7 @@ fn build(a: &Ask) -> Result<serde_json::Value, String> {
         .iter()
         .map(|f| serde_json::to_string(f).unwrap())
         .collect();
-    let mut cmd = Command::new(&cargo);
+    let mut cmd = cargo_command(&cargo);
     cmd.args([
         "rustc",
         "-q",

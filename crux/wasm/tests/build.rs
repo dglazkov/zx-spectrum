@@ -453,3 +453,20 @@ fn rustflags_are_refused() {
     assert!(String::from_utf8_lossy(&said.stderr).contains("RUSTFLAGS is set"));
     assert!(!dir.join("out").exists());
 }
+
+/// crux#531: `nerd test` sets `CARGO_BUILD_BUILD_DIR=""` for its cargo wrapper; when `$CARGO`
+/// points directly to the underlying cargo binary, `wasm` must drop empty `CARGO_BUILD_BUILD_DIR`
+/// before calling `cargo metadata` and `cargo rustc`.
+#[test]
+fn empty_cargo_build_build_dir_is_ignored() {
+    let dir = fixture("empty-build-dir");
+    let out = ok({
+        let mut c = wasm(
+            &dir,
+            &["fixture-engine", "--out", "../out/engine.wasm", "--json"],
+        );
+        c.env("CARGO_BUILD_BUILD_DIR", "");
+        c
+    });
+    assert!(built(&out).starts_with(b"\0asm"));
+}
