@@ -872,8 +872,10 @@ async function weighOne(chrome: Chrome, href: string, quiet: number, stop: { now
         if (m.method === 'Network.loadingFinished') {
           r.bytes = p.encodedDataLength ?? 0;
           r.apart = m.sessionId !== r.asked;
+        } else {
+          r.bytes = 0;
+          r.failed = p.errorText ?? '';
         }
-        else r.failed = p.errorText;
       }
       last = Date.now();
     } else if (m.method === 'Page.loadEventFired') loaded = true;
@@ -911,7 +913,7 @@ async function weighOne(chrome: Chrome, href: string, quiet: number, stop: { now
     // found, its bytes are as Chrome counted them, so that the page is weighed all the same.
     const streams = framesOf(traced);
     const streamOf = new Map<Request, Stream | undefined>();
-    const h2 = [...requests.values()].filter((r) => r.protocol === 'h2' && r.connection !== undefined && !r.failed);
+    const h2 = [...requests.values()].filter((r) => r.protocol === 'h2' && r.connection !== undefined && r.failed === undefined);
     for (const r of [...h2.filter((r) => r.connection !== '0'), ...h2.filter((r) => r.connection === '0')]) {
       const url = new URL(r.url);
       const at = ` ${url.host}${url.pathname}${url.search}`;
@@ -948,10 +950,10 @@ async function weighOne(chrome: Chrome, href: string, quiet: number, stop: { now
       const r: Weighed['fetched'][number] = {
         url: request.url,
         type: request.type,
-        bytes: request.bytes,
+        bytes: request.failed !== undefined ? 0 : request.bytes,
         ...(request.failed !== undefined && { failed: request.failed }),
       };
-      if (r.failed) return r;
+      if (r.failed !== undefined) return r;
       if (others.has(request)) return { ...r, bytes: others.get(request)! };
       const stream = streamOf.get(request);
       return { ...r, bytes: framed(whole(request, stream), stream?.frames, request.protocol) + request.by };

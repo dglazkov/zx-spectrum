@@ -844,14 +844,20 @@ test('each stream\'s frames are found in Chrome\'s net log by its socket, its au
  * as a busy machine had it now and then. Every other worker's script is sent at once, so that its whole body has come
  * before Chrome tells of it, as a busy machine has it however it is sent (crux#137).
  */
+async function selfSignedCert(): Promise<{ key: Buffer; cert: Buffer }> {
+  const dir = mkdtempSync(join(tmpdir(), 'crux-cert-'));
+  try {
+    await new Promise<void>((resolve, reject) => execFile('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
+      '-nodes', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'), '-days', '1', '-subj', '/CN=127.0.0.1'],
+    (e) => (e ? reject(e) : resolve())));
+    return { key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem')) };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function frontEnd(early = false): Promise<{ url: string; answers: string[]; dates: string[]; parents: string[]; worker: number; close(): Promise<void> }> {
-  const dir = mkdtempSync(join(tmpdir(), 'crux-front-'));
-  await new Promise<void>((resolve, reject) => execFile('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
-    '-nodes', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'), '-days', '1', '-subj', '/CN=127.0.0.1'],
-  (e) => (e ? reject(e) : resolve())));
-  const key = readFileSync(join(dir, 'key.pem'));
-  const cert = readFileSync(join(dir, 'cert.pem'));
-  rmSync(dir, { recursive: true, force: true });
+  const { key, cert } = await selfSignedCert();
   const answers: string[] = [];
   const dates: string[] = [];
   const parents: string[] = [];
@@ -958,6 +964,60 @@ async function visits(early: boolean) {
   }
 }
 
+test('failed requests that received response headers before failing contribute 0 B to page weight', async () => {
+  const { key, cert } = await selfSignedCert();
+  let n = 0;
+  const html = `<!doctype html>${icon}<p>keepalive and aborted fetches</p><script>
+    fetch('/event', { method: 'POST', keepalive: true, body: '[{"name":"load.ready"}]' }).catch(() => {});
+    const ac = new AbortController();
+    fetch('/aborted', { signal: ac.signal }).then(() => ac.abort()).catch(() => {});
+  </script>`;
+  const server = http2.createSecureServer({ key, cert }, (req, res) => {
+    n++;
+    const head = {
+      'x-cloud-trace-context': `${(n * 2654435761).toString(16).padStart(32, '7')}/${String(n).repeat((n % 10) + 1)}`,
+      date: new Date(Date.UTC(2026, 11, 14, 0, 0, n)).toUTCString(),
+    };
+    if (req.url?.startsWith('/?')) {
+      res.writeHead(200, { ...head, 'content-type': 'text/html', 'content-length': String(Buffer.byteLength(html)) });
+      res.end(html);
+    } else if (req.url === '/event') {
+      res.writeHead(204, head);
+      res.end();
+    } else if (req.url === '/aborted') {
+      req.on('close', () => { if (!res.writableEnded) res.end(); });
+      res.writeHead(200, { ...head, 'content-type': 'text/plain' });
+      res.write('partial');
+    } else {
+      res.writeHead(404, head);
+      res.end();
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  try {
+    const weighed = await weigh(`https://127.0.0.1:${port}`, [
+      { name: 'one', path: '/?one' },
+      { name: 'two', path: '/?two' },
+    ], { quiet: 300, flags: ['--ignore-certificate-errors'] });
+    assert.equal(weighed.length, 2);
+    for (const w of weighed) {
+      const doc = w.fetched.find((f) => f.type === 'Document');
+      const aborted = w.fetched.find((f) => f.url.endsWith('/aborted'));
+      const event = w.fetched.find((f) => f.url.endsWith('/event'));
+      assert.ok(doc && !doc.failed && doc.bytes > 0);
+      assert.ok(aborted && aborted.failed, 'aborted fetch after response headers should be recorded as failed');
+      assert.equal(aborted.bytes, 0, `aborted fetch must contribute 0 B, got ${aborted.bytes}`);
+      assert.ok(event && event.failed, 'keepalive 204 fetch that emits loadingFailed should be recorded as failed');
+      assert.equal(event.bytes, 0, `failed keepalive fetch must contribute 0 B, got ${event.bytes}`);
+      assert.equal(w.bytes, doc.bytes, 'failed requests must not add unsteadied header bytes to page weight');
+    }
+    assert.equal(weighed[0].bytes, weighed[1].bytes);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 /**
  * A third party's answers, over HTTP/2, as Google Fonts sends its stylesheets (crux#52): each frame of a body padded,
  * as Google's are, and each body in frames of a number of its own; and the times of the visit's two answers, its date,
@@ -965,13 +1025,7 @@ async function visits(early: boolean) {
  * to the first's, and seconds of their own on the next, so that it sends them whole, and its age of a length of its own.
  */
 async function thirdParty(): Promise<{ url: string; asked: string[]; close(): Promise<void> }> {
-  const dir = mkdtempSync(join(tmpdir(), 'crux-third-'));
-  await new Promise<void>((resolve, reject) => execFile('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
-    '-nodes', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'), '-days', '1', '-subj', '/CN=127.0.0.1'],
-  (e) => (e ? reject(e) : resolve())));
-  const key = readFileSync(join(dir, 'key.pem'));
-  const cert = readFileSync(join(dir, 'cert.pem'));
-  rmSync(dir, { recursive: true, force: true });
+  const { key, cert } = await selfSignedCert();
   const asked: string[] = [];
   const css = zlib.gzipSync(Array.from({ length: 400 }, (_, i) => `.c${((i * 2654435761) >>> 9).toString(36)}{color:#${(i * 77777).toString(16).slice(-6).padStart(6, '0')}}`).join('\n'));
   let n = 0;
