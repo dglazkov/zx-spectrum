@@ -43,8 +43,8 @@ fn passes_the_archives_game_files_and_the_zxdbs_own() {
 
 #[test]
 fn passes_the_zxinfo_searches_and_entries_the_page_asks_for_with_their_queries() {
-    assert_eq!(url_of("/zxinfo/v3/search?query=saboteur&mode=compact").as_deref(), Some("https://api.zxinfo.dk/v3/search?query=saboteur&mode=compact"));
-    assert_eq!(url_of("/zxinfo/v3/games/0004293?mode=compact").as_deref(), Some("https://api.zxinfo.dk/v3/games/0004293?mode=compact"));
+    assert_eq!(url_of("/zxinfo/v5/search/saboteur?mode=compact").as_deref(), Some("https://api.zxinfo.dk/v5/search/saboteur?mode=compact"));
+    assert_eq!(url_of("/zxinfo/v5/entries/0004293?mode=compact").as_deref(), Some("https://api.zxinfo.dk/v5/entries/0004293?mode=compact"));
 }
 
 #[test]
@@ -58,7 +58,10 @@ fn refuses_anything_else_however_it_is_spelled() {
         // The route's own pattern would take these: the segments alone refuse them.
         "/archive/pub/sinclair/games/../../../etc/x.zip",
         "/archive/pub/sinclair/games/%2e%2e/%2E%2E/screens/x.png",
-        "/zxinfo/v3/suggest/..",
+        "/zxinfo/v5/suggest/..",
+        "/zxinfo/v5/search/..",
+        "/zxinfo/v5/search/a/b",
+        "/zxinfo/v5/search/",
         "/archive/pub/sinclair/games//x.zip",
         "/archive/pub/sinclair/games/a%5cb.zip",
         "/archive/pub/sinclair/games/a%00b.zip",
@@ -69,9 +72,9 @@ fn refuses_anything_else_however_it_is_spelled() {
         "/archive/pub/sinclair/magazines/Crash/Issue01.zip",
         "/archive/pub/sinclair/games/s/Saboteur.exe",
         "/archive/pub/sinclair/games/s/",
-        "/zxinfo/v3/admin",
-        "/zxinfo/v3/games/../search",
-        "/zxinfo/v2/search",
+        "/zxinfo/v5/admin",
+        "/zxinfo/v5/entries/../search",
+        "/zxinfo/v3/search",
     ] {
         assert_eq!(url_of(path), None, "{path}");
     }
@@ -155,7 +158,7 @@ async fn origin(state: Arc<Origin>) -> SocketAddr {
                 }
                 // As api.zxinfo.dk answered every path on Oct 18: its nginx up, what is behind it not.
                 "/pub/sinclair/down.tap" => answer(502, &[("content-type", "text/html")], NGINX_502),
-                p if p.starts_with("/v3/") => match state.mode.load(Ordering::SeqCst) {
+                p if p.starts_with("/v5/") => match state.mode.load(Ordering::SeqCst) {
                     0 => answer(502, &[("server", "nginx"), ("content-type", "text/html")], NGINX_502),
                     1 => std::future::pending().await,
                     _ => answer(200, &[("content-type", "application/json")], r#"{"hits":{"total":{"value":1},"hits":[{"_id":"0000001","_source":{"title":"From ZXInfo"}}]}}"#),
@@ -500,9 +503,9 @@ async fn zxinfo_down() -> Down {
     let index = Arc::new(Zxdb::of(INDEX));
     let route = |prefix: &str, at: &str| Route {
         prefix: prefix.into(),
-        origin: format!("http://{at}/v3"),
+        origin: format!("http://{at}/v5"),
         hosts: vec![at.into()],
-        allow: Regex::new(r"^/(search|games/[0-9]{1,7}|suggest/[^/]{1,80})$").unwrap(),
+        allow: Regex::new(r"^/(search(/[^/]{1,200})?|entries/[0-9]{1,7}|suggest/[^/]{1,80})$").unwrap(),
         max_bytes: 1 << 20,
         timeout: Duration::from_secs(10),
         query: true,
@@ -512,7 +515,7 @@ async fn zxinfo_down() -> Down {
     let clock = Arc::new(AtomicU64::new(0));
     let now = clock.clone();
     let heard = Heard::default();
-    let routes = vec![route("/zxinfo/v3", &at), route("/dead/v3", &dead)];
+    let routes = vec![route("/zxinfo/v5", &at), route("/dead/v5", &dead)];
     let timers = Timers::default();
     let base = front(routes, None, Arc::new(move || now.load(Ordering::SeqCst)), timers.timer(), heard.say()).await;
     Down { base, state, clock, heard, timers }
@@ -520,7 +523,7 @@ async fn zxinfo_down() -> Down {
 
 impl Down {
     async fn search(&self, prefix: &str) -> reqwest::Response {
-        get(format!("{}{prefix}/search?query=Saboteur&mode=compact&size=24&offset=0&sort=rel_desc&contenttype=SOFTWARE&machinetype=ZXSPECTRUM&availability=Available", self.base)).await
+        get(format!("{}{prefix}/search/Saboteur?mode=compact&size=24&offset=0&sort=rel_desc&contenttype=SOFTWARE&machinetype=ZXSPECTRUM&availability=Available", self.base)).await
     }
 
     fn warnings(&self, said: &[Said]) -> Vec<String> {
@@ -539,7 +542,7 @@ async fn json(res: reqwest::Response) -> serde_json::Value {
 #[tokio::test]
 async fn answers_a_search_from_the_index_where_zxinfo_answers_502_and_says_so_once_as_a_warning_the_visitor_is_answered() {
     let down = zxinfo_down().await;
-    let res = down.search("/zxinfo/v3").await;
+    let res = down.search("/zxinfo/v5").await;
     assert_eq!(res.status(), 200);
     assert_eq!(res.headers()["x-answered-by"], "zxdb-index");
     assert_eq!(res.headers()["cache-control"], "no-store");
@@ -549,25 +552,25 @@ async fn answers_a_search_from_the_index_where_zxinfo_answers_502_and_says_so_on
     assert_eq!(down.errors(&said), Vec::<String>::new());
     let warnings = down.warnings(&said);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(Regex::new(r"^/zxinfo/v3: 127\.0\.0\.1:\d+ answered 502; answered from the ZXDB index for 60 s$").unwrap().is_match(&warnings[0]), "{warnings:?}");
+    assert!(Regex::new(r"^/zxinfo/v5: 127\.0\.0\.1:\d+ answered 502; answered from the ZXDB index for 60 s$").unwrap().is_match(&warnings[0]), "{warnings:?}");
 }
 
 #[tokio::test]
 async fn then_answers_from_the_index_for_a_minute_without_asking_zxinfo_an_entry_by_its_id_among_it_then_asks_again() {
     let down = zxinfo_down().await;
-    down.search("/zxinfo/v3").await;
+    down.search("/zxinfo/v5").await;
     down.heard.take();
     down.clock.store(1_000, Ordering::SeqCst);
     down.state.mode.store(2, Ordering::SeqCst);
     down.state.asked.store(0, Ordering::SeqCst);
-    let game = get(format!("{}/zxinfo/v3/games/0002514?mode=compact", down.base)).await;
+    let game = get(format!("{}/zxinfo/v5/entries/0002514?mode=compact", down.base)).await;
     assert_eq!(game.headers()["x-answered-by"], "zxdb-index");
     assert_eq!(json(game).await["_source"]["title"], "International Match Day");
-    assert_eq!(get(format!("{}/zxinfo/v3/games/0999999?mode=compact", down.base)).await.status(), 404);
+    assert_eq!(get(format!("{}/zxinfo/v5/entries/0999999?mode=compact", down.base)).await.status(), 404);
     assert_eq!(down.state.asked.load(Ordering::SeqCst), 0);
     assert_eq!(down.errors(&down.heard.take()), Vec::<String>::new());
     down.clock.store(61_001, Ordering::SeqCst);
-    let res = down.search("/zxinfo/v3").await;
+    let res = down.search("/zxinfo/v5").await;
     assert!(res.headers().get("x-answered-by").is_none());
     assert_eq!(json(res).await["hits"]["hits"][0]["_source"]["title"], "From ZXInfo");
     assert_eq!(down.state.asked.load(Ordering::SeqCst), 1);
@@ -578,7 +581,7 @@ async fn answers_from_the_index_where_zxinfo_gives_no_answer_in_time() {
     let down = zxinfo_down().await;
     down.state.mode.store(1, Ordering::SeqCst);
     // ZXInfo hangs, and its 10 s never end: the 300 ms, ended here, are all that can answer, where the server keeps them.
-    let answered = tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(down.search("/zxinfo/v3"), down.timers.due(Duration::from_millis(300))).0 });
+    let answered = tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(down.search("/zxinfo/v5"), down.timers.due(Duration::from_millis(300))).0 });
     let res = answered.await.expect("no answer once its 300 ms were up");
     assert_eq!(res.headers()["x-answered-by"], "zxdb-index");
     assert_eq!(json(res).await["hits"]["hits"][0]["_id"], "0004293");
@@ -590,7 +593,7 @@ async fn answers_from_the_index_where_zxinfo_gives_no_answer_in_time() {
 #[tokio::test]
 async fn answers_from_the_index_where_zxinfo_cannot_be_reached_at_all() {
     let down = zxinfo_down().await;
-    let res = down.search("/dead/v3").await;
+    let res = down.search("/dead/v5").await;
     assert_eq!(res.headers()["x-answered-by"], "zxdb-index");
     assert_eq!(json(res).await["hits"]["hits"][0]["_id"], "0004293");
     let said = down.heard.take();
@@ -603,13 +606,13 @@ async fn answers_from_the_index_where_zxinfo_cannot_be_reached_at_all() {
 #[tokio::test]
 async fn says_zxinfo_is_down_where_the_index_has_no_answer_for_the_path_the_servers_error_once_with_its_stack() {
     let down = zxinfo_down().await;
-    let res = get(format!("{}/zxinfo/v3/suggest/sabot", down.base)).await;
+    let res = get(format!("{}/zxinfo/v5/suggest/sabot", down.base)).await;
     assert_eq!(res.status(), 502);
     assert!(res.text().await.unwrap().contains("answered 502"));
     let said = down.heard.take();
     assert_eq!(down.warnings(&said), Vec::<String>::new());
     let errors = down.errors(&said);
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(Regex::new(r"^/zxinfo/v3: 127\.0\.0\.1:\d+ answered 502\n").unwrap().is_match(&errors[0]), "{errors:?}");
+    assert!(Regex::new(r"^/zxinfo/v5: 127\.0\.0\.1:\d+ answered 502\n").unwrap().is_match(&errors[0]), "{errors:?}");
     assert!(errors[0].contains("\n    at "), "no stack: {errors:?}");
 }

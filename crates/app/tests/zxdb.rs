@@ -81,7 +81,17 @@ fn keeps_to_what_is_available_where_asked_and_counts_the_rest_where_not() {
 fn pages_by_size_and_offset_and_finds_nothing_for_nothing() {
     let index = index();
     let all = ids(&index, "query=saboteur&size=24");
-    assert_eq!(ids(&index, "query=saboteur&size=2&offset=1"), all[1..3]);
+    assert_eq!(ids(&index, "query=saboteur&size=2&offset=1"), all[2..4]);
+    let zxdb = Zxdb::of(INDEX);
+    let (status, json) = zxdb.answer("/search/saboteur", "size=2&offset=1").unwrap();
+    assert_eq!(status, 200);
+    let page1: Vec<String> = serde_json::from_slice::<Value>(&json).unwrap()["hits"]["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["_id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(page1, all[2..4]);
     let none = search(&index, "query=saboteur&size=0");
     assert_eq!(none["hits"], serde_json::json!({ "total": { "value": all.len(), "relation": "eq" }, "hits": [] }));
     assert_eq!(ids(&index, "query=%20%21"), Vec::<String>::new());
@@ -90,20 +100,20 @@ fn pages_by_size_and_offset_and_finds_nothing_for_nothing() {
 #[test]
 fn answers_an_entry_by_its_id_however_it_is_padded_and_says_what_it_has_not() {
     let zxdb = Zxdb::of(INDEX);
-    for path in ["/games/0004293", "/games/4293", "/games/04293"] {
+    for path in ["/entries/0004293", "/entries/4293", "/entries/04293"] {
         let (status, json) = zxdb.answer(path, "mode=compact").unwrap();
         let entry: Value = serde_json::from_slice(&json).unwrap();
         assert_eq!((status, entry["_id"].as_str(), entry["found"].as_bool()), (200, Some("0004293"), Some(true)), "{path}");
         assert_eq!(entry["_source"]["title"], "Saboteur!");
     }
-    let (status, json) = zxdb.answer("/games/0999999", "").unwrap();
+    let (status, json) = zxdb.answer("/entries/0999999", "").unwrap();
     assert_eq!(status, 404);
     assert_eq!(serde_json::from_slice::<Value>(&json).unwrap()["found"], false);
     assert_eq!(zxdb.answer("/suggest/sabot", ""), None);
     // Gzipped, as the image has it, the same.
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     std::io::Write::write_all(&mut gz, INDEX).unwrap();
-    assert_eq!(Zxdb::of(gz.finish().unwrap()).answer("/games/4293", ""), zxdb.answer("/games/4293", ""));
+    assert_eq!(Zxdb::of(gz.finish().unwrap()).answer("/entries/4293", ""), zxdb.answer("/entries/4293", ""));
     // And no index, no answer.
-    assert_eq!(Zxdb::at("/nonexistent/zxdb-index.txt.gz").answer("/search", "query=saboteur"), None);
+    assert_eq!(Zxdb::at("/nonexistent/zxdb-index.txt.gz").answer("/search/saboteur", ""), None);
 }

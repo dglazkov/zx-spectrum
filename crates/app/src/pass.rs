@@ -5,12 +5,12 @@
 //!                      utilities...) and the ZXDB's entries; not its books or magazines. The archive's files come
 //!                      without cross-origin headers, so the page cannot fetch them itself. Up to 16 MB, a minute for
 //!                      the whole of it; nothing is kept on disk.
-//!   /zxinfo/v3/<path>  https://api.zxinfo.dk/v3/<path>, for /search, /games/<id> and /suggest/<term> only: the API's
-//!                      answers carry Access-Control-Allow-Origin twice, which browsers refuse (docs/web.md), and it
-//!                      asks its clients to say who they are, which a browser cannot. Where the API answers 5xx, cannot
-//!                      be reached, or has not answered within 5 s, /search and /games/<id> are answered from the
-//!                      ZXDB's own index instead ([`crate::zxdb`], built from the ZXDB's dump into the image), and for
-//!                      a minute after without asking the API; the API stays the first choice.
+//!   /zxinfo/v5/<path>  https://api.zxinfo.dk/v5/<path>, for /search/<term>, /entries/<id> and /suggest/<term> only:
+//!                      the API's answers carry Access-Control-Allow-Origin twice, which browsers refuse (docs/web.md),
+//!                      and it asks its clients to say who they are, which a browser cannot. Where the API answers 5xx,
+//!                      cannot be reached, or has not answered within 5 s, /search/<term> and /entries/<id> are answered
+//!                      from the ZXDB's own index instead ([`crate::zxdb`], built from the ZXDB's dump into the image),
+//!                      and for a minute after without asking the API; the API stays the first choice.
 //!
 //! What goes wrong is said once, where it is met ([`Said`]): what the server cannot mend (the origin not reached, a
 //! 5xx with nothing to answer in its place) an error with its stack, as crux's telemetry logs one; what is not the
@@ -76,7 +76,7 @@ pub struct Fallback {
 pub fn routes(zxinfo: Option<&str>, index: Arc<Zxdb>) -> Vec<Route> {
     let (origin, hosts) = match zxinfo {
         Some(o) => (o.to_string(), vec![host(&Url::parse(o).expect("ZXINFO_ORIGIN is a URL"))]),
-        None => ("https://api.zxinfo.dk/v3".into(), vec!["api.zxinfo.dk".into(), "internal.zxinfo.dk".into()]),
+        None => ("https://api.zxinfo.dk/v5".into(), vec!["api.zxinfo.dk".into(), "internal.zxinfo.dk".into()]),
     };
     vec![
         Route {
@@ -92,10 +92,10 @@ pub fn routes(zxinfo: Option<&str>, index: Arc<Zxdb>) -> Vec<Route> {
             fallback: None,
         },
         Route {
-            prefix: "/zxinfo/v3".into(),
+            prefix: "/zxinfo/v5".into(),
             origin,
             hosts,
-            allow: Regex::new(r"^/(search|games/[0-9]{1,7}|suggest/[^/]{1,80})$").unwrap(),
+            allow: Regex::new(r"^/(search(/[^/]{1,200})?|entries/[0-9]{1,7}|suggest/[^/]{1,80})$").unwrap(),
             max_bytes: 4 * 1024 * 1024,
             timeout: Duration::from_secs(15),
             query: true,

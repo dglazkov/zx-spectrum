@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import featured from './featured.json';
 import { choose, machineFor, Unloadable } from './choose';
-import { entryOf, searchQuery, type ZxHit } from './zxinfo';
+import { entryOf, searchPath, searchQuery, type ZxHit } from './zxinfo';
 
 // The ZXInfo API's own answers, recorded by tools/featured.mjs.
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`../../tests/fixtures/zxinfo/${name}.json`, import.meta.url), 'utf8'));
@@ -97,13 +97,17 @@ describe('reading the API’s answers', () => {
   });
 
   it('asks for software for the Spectrum family that is available', () => {
-    const q = new URLSearchParams(searchQuery('jet set willy'));
-    expect(q.get('query')).toBe('jet set willy');
+    const path = searchPath('jet set willy');
+    expect(path).toMatch(/^\/v5\/search\/jet%20set%20willy\?/);
+    const q = new URLSearchParams(path!.split('?')[1]);
     expect(q.get('contenttype')).toBe('SOFTWARE');
     expect(q.get('machinetype')).toBe('ZXSPECTRUM');
     expect(q.get('availability')).toBe('Available');
     expect(q.get('mode')).toBe('compact');
-    expect(new URLSearchParams(searchQuery('x', { availableOnly: false })).has('availability')).toBe(false);
+    expect(q.get('offset')).toBe('0');
+    expect(new URLSearchParams(searchQuery({ availableOnly: false })).has('availability')).toBe(false);
+    expect(searchPath('48/128')).toMatch(/^\/v5\/search\/48%20128\?/);
+    expect(searchPath('..')).toBeNull();
   });
 });
 

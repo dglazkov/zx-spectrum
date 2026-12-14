@@ -8,7 +8,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const API = 'https://api.zxinfo.dk/v3';
+const API = 'https://api.zxinfo.dk/v5';
 const AGENT = 'zx-spectrum-emulator (https://zx-spectrum.lab.glazkov.ai)';
 
 /** ZXDB ids, in the shelf's order. */
@@ -56,7 +56,7 @@ const check = process.argv.includes('--check');
 const shelf = [];
 let missing = 0;
 for (const [id, name] of SHELF) {
-  const hit = await get(`/games/${id}?mode=compact`);
+  const hit = await get(`/entries/${id}?mode=compact`);
   const s = hit._source;
   if (s.availability !== 'Available') {
     console.log(`left off: ${name} (${id}) is ${s.availability}`);
@@ -87,7 +87,7 @@ if (check) process.exit(missing ? 1 : 0);
 
 writeFileSync(here('../src/library/featured.json'), `${JSON.stringify({ checked: new Date().toISOString().slice(0, 10), entries: shelf }, null, 1)}\n`);
 mkdirSync(here('../tests/fixtures/zxinfo'), { recursive: true });
-for (const id of FIXTURES) writeFileSync(here(`../tests/fixtures/zxinfo/game-${id}.json`), `${JSON.stringify(await get(`/games/${id}?mode=compact`), null, 1)}\n`);
-const search = await get('/search?query=saboteur&mode=compact&size=6&offset=0&sort=rel_desc&contenttype=SOFTWARE&machinetype=ZXSPECTRUM&availability=Available');
+for (const id of FIXTURES) writeFileSync(here(`../tests/fixtures/zxinfo/game-${id}.json`), `${JSON.stringify(await get(`/entries/${id}?mode=compact`), null, 1)}\n`);
+const search = await get('/search/saboteur?mode=compact&size=6&offset=0&sort=rel_desc&contenttype=SOFTWARE&machinetype=ZXSPECTRUM&availability=Available');
 writeFileSync(here('../tests/fixtures/zxinfo/search-saboteur.json'), `${JSON.stringify(search, null, 1)}\n`);
 console.log(`${shelf.length} on the shelf; fixtures recorded`);

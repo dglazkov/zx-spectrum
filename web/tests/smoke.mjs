@@ -79,7 +79,7 @@ export async function smoke(url, { network = true, log = console.log, only = () 
   });
 
   if (network) await check('the ZXDB comes through /zxinfo', async () => {
-    const res = await fetch(`${url}/zxinfo/v3/search?query=saboteur&mode=tiny&size=1&availability=Available`);
+    const res = await fetch(`${url}/zxinfo/v5/search/saboteur?mode=tiny&size=1&availability=Available`);
     // Not ok, the server says why in a line (ZXInfo down: "api.zxinfo.dk answered 502"). Read only then: the body is
     // read once.
     if (!res.ok) assert(false, `${res.status}: ${(await res.text()).trim().slice(0, 200)}`);

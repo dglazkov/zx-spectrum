@@ -6,7 +6,7 @@
 //! - nerd's feedback widget in the table (`widget`), which `index.html` loads first in its `<head>` itself;
 //! - each load of a page measured (`load`), its tag at the end of each page's `<head>`: `home` and `how`;
 //! - nerd's `/nerd/event` and `/nerd/feedback` (`telemetry`), merged into the router;
-//! - `/archive` and `/zxinfo/v3`, passed through to the archive and the ZXInfo API ([`pass`]), answering from the
+//! - `/archive` and `/zxinfo/v5`, passed through to the archive and the ZXInfo API ([`pass`]), answering from the
 //!   ZXDB's own index where ZXInfo cannot ([`zxdb`]), a client that stops reading let go of once the time is up (crux's
 //!   `server::Peer`).
 

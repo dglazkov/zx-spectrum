@@ -60,7 +60,8 @@ export function createLibrary(onPick: (entry: ZxEntry, from: 'shelf' | 'search')
   const form = h('form', { class: 'search-form', role: 'search' }, icon('search'), input);
 
   let query = '';
-  let offset = 0;
+  let page = 0;
+  let shown = 0;
   let controller: AbortController | null = null;
 
   const showShelf = () => {
@@ -75,7 +76,8 @@ export function createLibrary(onPick: (entry: ZxEntry, from: 'shelf' | 'search')
     controller?.abort();
     controller = new AbortController();
     if (!append) {
-      offset = 0;
+      page = 0;
+      shown = 0;
       heading.textContent = `“${text}”`;
       status.replaceChildren(textOf(m('Searching…')));
       grid.classList.add('waiting');
@@ -83,10 +85,11 @@ export function createLibrary(onPick: (entry: ZxEntry, from: 'shelf' | 'search')
     const signal = controller.signal;
     try {
       // The games the archive may hand out; and, beside them, how many more the ZXDB knows that it may not.
-      const [result, all] = await Promise.all([search(text, { offset, size: 24, signal }), append ? null : search(text, { size: 0, availableOnly: false, signal }).catch(() => null)]);
+      const [result, all] = await Promise.all([search(text, { offset: page, size: 24, signal }), append ? null : search(text, { size: 1, availableOnly: false, signal }).catch(() => null)]);
       if (!append) grid.replaceChildren();
       grid.append(...result.entries.map((e) => card(e, 'search')));
-      offset += result.entries.length;
+      page += 1;
+      shown += result.entries.length;
       const hidden = all ? all.total - result.total : 0;
       status.classList.remove('error');
       status.replaceChildren(
@@ -102,7 +105,7 @@ export function createLibrary(onPick: (entry: ZxEntry, from: 'shelf' | 'search')
             )
           : '',
       );
-      more.hidden = offset >= result.total;
+      more.hidden = shown >= result.total || result.entries.length === 0;
     } catch (e) {
       if ((e as Error).name === 'AbortError') return;
       if (!append) grid.replaceChildren();

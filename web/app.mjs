@@ -1,5 +1,5 @@
 // The deployed server (crates/app, Rust, on crux's parts), built and started for what runs it here: the dev server
-// (vite.config.ts), which passes /archive, /zxinfo/v3 and nerd's paths through to it, and the production build's test
+// (vite.config.ts), which passes /archive, /zxinfo/v5 and nerd's paths through to it, and the production build's test
 // (tests/build.mjs), which serves the build with it. Built with cargo into target/app, so that it waits on no other
 // build's lock (cargo is incremental: a moment when nothing changed).
 //

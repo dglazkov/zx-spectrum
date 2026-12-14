@@ -1,7 +1,7 @@
 //! zx-spectrum's server (lib.rs says what it serves).
 //!
 //!   app [DIR]                  serves DIR (web/dist where none is given) on the port in PORT (8080 if unset)
-//!   app zxdb INDEX PATH        what the ZXDB's index at INDEX answers for an API path, as /search?query=saboteur
+//!   app zxdb INDEX PATH        what the ZXDB's index at INDEX answers for an API path, as /search/saboteur
 //!
 //! ZXINFO_ORIGIN puts a stand-in in the ZXInfo API's place, for a test (web/tests/page/harness.mjs); ZXDB_INDEX says
 //! where the ZXDB's index is, where it is not beside the server, as the image puts it.

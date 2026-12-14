@@ -114,7 +114,7 @@ but that is damaged or encrypted is an error, not quietly missing.
   sets (appendix D).
 - **TR-DOS images**: "TR-DOS flat-file disk image", <https://formats.kaitai.io/tr_dos_image>: the system sector's
   identifier 10h at E7h and disk types 16h–19h at E3h.
-- **The archive**: the ZXInfo API over ZXDB, <https://api.zxinfo.dk/v3/>, to find games listed as Available whose
+- **The archive**: the ZXInfo API over ZXDB, <https://api.zxinfo.dk/v5/>, to find games listed as Available whose
   files are snapshots, and the files themselves from <https://spectrumcomputing.co.uk/pub/sinclair/> and
   `/zxdb/sinclair/`.
 

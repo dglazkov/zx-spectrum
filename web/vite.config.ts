@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineConfig, type Plugin, type ProxyOptions } from 'vite';
 // The deployed server (crates/app), started beside the dev server, which passes it what is the server's: the
-// pass-through (/archive to the archive, /zxinfo/v3 to the ZXInfo API, and the ZXDB's own index where ZXInfo cannot
+// pass-through (/archive to the archive, /zxinfo/v5 to the ZXInfo API, and the ZXDB's own index where ZXInfo cannot
 // answer), nerd's /nerd/event and /nerd/feedback (their lines printed here), and nerd's widget, /nerd-feedback.js.
 // So the page sees in both the one server, not a copy of it. ZXINFO_ORIGIN and ZXDB_INDEX go to it from here, as a
 // test sets them (tests/page/harness.mjs).

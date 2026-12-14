@@ -543,18 +543,18 @@ download it as a .tap; it stays offered across a reset until another SAVE replac
 
 ## The library
 
-**The ZXDB through ZXInfo** (`library/zxinfo.ts`). Searches go to `/v3/search` with `mode=compact`, `size=24`,
+**The ZXDB through ZXInfo** (`library/zxinfo.ts`). Searches go to `/v5/search/<term>` with `mode=compact`, `size=24`,
 `sort=rel_desc`, `contenttype=SOFTWARE`, `machinetype=ZXSPECTRUM` (all the Spectrum's variants) and
-`availability=Available`, paged by `offset` ("More"). A card shows the entry's loading screen (else a running
+`availability=Available`, paged by `offset` (zero-based page number, "More"). A card shows the entry's loading screen (else a running
 screen) from its `screens`: ZXInfo's own `/zxscreens/...` pictures are at `https://zxinfo.dk/media` + url (not at
 spectrumcomputing.co.uk, which answers 404 for them), the archive's `/pub/...` ones at
 `https://spectrumcomputing.co.uk` + url. Its title, year, publisher and machine.
 
-- ZXInfo API v3: https://api.zxinfo.dk/v3/ (Swagger: https://api.zxinfo.dk/v3/swagger_v3.yaml; wiki:
-  https://github.com/thomasheckmann/zxinfo-api-v3/wiki/ZXInfo-API-v3-documentation)
+- ZXInfo API v5: https://api.zxinfo.dk/v5/ (OpenAPI: https://zxinfo-api.github.io/zxinfo-api-v5/swagger.yml; docs:
+  https://zxinfo-api.github.io/zxinfo-api-v5/)
 - The archive: https://spectrumcomputing.co.uk
 
-**Deviation from docs/architecture.md: the page asks ZXInfo through its own server**, at `/zxinfo/v3/...`, not
+**Deviation from docs/architecture.md: the page asks ZXInfo through its own server**, at `/zxinfo/v5/...`, not
 cross-origin. Measured in Chrome (October 2026): `https://api.zxinfo.dk/v3/...` answers with a 301 to
 `internal.zxinfo.dk` that carries no Access-Control-Allow-Origin, and `internal.zxinfo.dk`'s answers carry the
 header twice ("*, *"), which Chrome refuses ("contains multiple values '*, *', but only one is allowed"). The
@@ -691,7 +691,7 @@ prefixes through, streamed, nothing kept on disk:
 | Prefix | To | Paths | Cap | Timeout | Cache |
 |---|---|---|---|---|---|
 | `/archive/` | `https://spectrumcomputing.co.uk/` | the software's directories under `/pub/sinclair/` (games, games-info, games-inlays, games-maps, screens, demos, utils, tools, educational, compilations, slt) and the ZXDB's `/zxdb/sinclair/entries/` and `pokes/`; Spectrum files, text and pictures only (zip tap tzx csw pzx z80 sna szx slt scr txt pok jpg gif png): not the books or the magazines | 16 MB | 60 s, the whole exchange | a day |
-| `/zxinfo/v3/` | `https://api.zxinfo.dk/v3/` (query passed) | `/search`, `/games/<id>`, `/suggest/<term>` only | 4 MB | 15 s | 10 min |
+| `/zxinfo/v5/` | `https://api.zxinfo.dk/v5/` (query passed) | `/search`, `/search/<term>`, `/entries/<id>`, `/suggest/<term>` only | 4 MB | 15 s | 10 min |
 
 A path is decoded once, refused with any `.` or `..` or empty segment, backslash or control character, checked
 against the route, and each segment re-encoded, so that what reaches the archive is exactly what was checked.
@@ -712,7 +712,7 @@ answered 502 for every path for hours, its nginx up and what is behind it not, a
 from the ZXDB's own MySQL dump (https://github.com/zxdb/ZXDB, the commit and the SHA-256 pinned in
 `tools/zxdb-index.mjs`): 36,539 entries, each its `_source` as the API's compact mode gives it (title, year, machine,
 availability, genre, publisher, each release's tapes, snapshots and disks with their type, format and origin; the
-inlay, the instructions and the screens), 2.4 MB gzipped. Where `/search` or `/games/<id>` answers 5xx, cannot be
+inlay, the instructions and the screens), 2.4 MB gzipped. Where `/search/<term>` or `/entries/<id>` answers 5xx, cannot be
 reached, or has not begun to answer in 5 s, the server answers from the index instead, in the API's shape (and with
 `X-Answered-By: zxdb-index`, `Cache-Control: no-store`), and goes on answering from it for a minute without asking the
 API; then it asks the API again, which stays the first choice. The origin's failure is still logged at ERROR, and the

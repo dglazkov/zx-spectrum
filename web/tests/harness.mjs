@@ -96,7 +96,7 @@ function fixtureFile(name) {
 const recording = (name) => readFileSync(new URL(`./fixtures/zxinfo/${name}.json`, import.meta.url));
 /** An entry's recorded answer, by its id in the address; Saboteur's for one with none recorded. */
 const entryRecording = (url) => {
-  const id = (/\/games\/(\d+)/.exec(url)?.[1] ?? '4293').padStart(7, '0');
+  const id = (/\/entries\/(\d+)/.exec(url)?.[1] ?? '4293').padStart(7, '0');
   return existsSync(new URL(`./fixtures/zxinfo/game-${id}.json`, import.meta.url)) ? recording(`game-${id}`) : recording('game-0004293');
 };
 /** A manual for a game with no card, set out as manuals are: a heading, then keys and what they do. */
@@ -124,7 +124,7 @@ const zxinfoDown = createHttpServer((req, res) => {
 async function startStandIns() {
   await new Promise((r) => zxinfoDown.listen(0, '127.0.0.1', r));
   zxinfoDown.unref();
-  process.env.ZXINFO_ORIGIN = `http://127.0.0.1:${zxinfoDown.address().port}/v3`;
+  process.env.ZXINFO_ORIGIN = `http://127.0.0.1:${zxinfoDown.address().port}/v5`;
   process.env.ZXDB_INDEX = join(mkdtempSync(join(tmpdir(), 'zx-page-zxdb-')), 'zxdb-index.txt.gz');
   await buildFile(fileURLToPath(new URL('./fixtures/zxdb/excerpt.sql', import.meta.url)), process.env.ZXDB_INDEX, 'the excerpt');
 }
@@ -141,8 +141,8 @@ const recordings = [
       return { status: 204 };
     },
   },
-  { url: '**/zxinfo/v3/search?**', contentType: 'application/json', body: recording('search-saboteur') },
-  { url: '**/zxinfo/v3/games/**', answer: (request) => ({ contentType: 'application/json', body: entryRecording(request.url()) }) },
+  { url: '**/zxinfo/v5/search/**', contentType: 'application/json', body: recording('search-saboteur') },
+  { url: '**/zxinfo/v5/entries/**', answer: (request) => ({ contentType: 'application/json', body: entryRecording(request.url()) }) },
   {
     url: '**/archive/**',
     answer: (request) => {

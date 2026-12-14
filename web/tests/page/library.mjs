@@ -116,13 +116,13 @@ test('the controls over the screen go by themselves after their few seconds; F3 
 
 test('with ZXInfo down (its nginx’s 502 for every path), Saboteur is found in the ZXDB’s own index and loads, and a link to a game not on the shelf (?game=2514) opens from it', { covers: [...LIBRARY, 'web/zxdb.mjs', 'web/tools/zxdb-index.mjs', 'crates/app', 'crux/server', 'crux/telemetry', 'crux/load'] }, async ({ page, context }) => {
   // The page's ZXDB requests go to the server, as they do when deployed; its ZXInfo is the harness's stand-in.
-  const through = (page) => page.route('**/zxinfo/v3/**', (r) => r.continue());
+  const through = (page) => page.route('**/zxinfo/v5/**', (r) => r.continue());
   const asked = zxinfo.asked.length;
   await through(page);
   await open(page, { storage: { loading: 'accelerated' } });
   await wait(page, 500);
   const answers = [];
-  page.on('response', (r) => r.url().includes('/zxinfo/v3/') && answers.push(`${r.status()} ${r.headers()['x-answered-by'] ?? 'zxinfo'}`));
+  page.on('response', (r) => r.url().includes('/zxinfo/v5/') && answers.push(`${r.status()} ${r.headers()['x-answered-by'] ?? 'zxinfo'}`));
   await page.fill('.search', 'Saboteur');
   await page.press('.search', 'Enter');
   await page.waitForFunction(() => /found|could not/.test(document.querySelector('.library-status')?.textContent ?? ''));

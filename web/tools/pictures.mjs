@@ -47,7 +47,7 @@ async function open(phone, query, viewport = { width: 390, height: 844 }) {
     problems++;
     console.log('console error:', m.text());
   });
-  await page.route('**/zxinfo/v3/games/**', (r) => r.fulfill({ contentType: 'application/json', body: recording('game-0004293') }));
+  await page.route('**/zxinfo/v5/entries/**', (r) => r.fulfill({ contentType: 'application/json', body: recording('game-0004293') }));
   await page.route('**/archive/**', (r) => {
     const path = new URL(r.request().url()).pathname;
     if (path.endsWith('.txt')) return r.fulfill({ contentType: 'text/plain', body: manual });

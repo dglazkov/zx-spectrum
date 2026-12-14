@@ -1,7 +1,7 @@
-// The ZXDB, through the ZXInfo API (https://api.zxinfo.dk/v3/, documented by its Swagger file swagger_v3.yaml and
-// the project's wiki). The page asks it through its own server, at /zxinfo/: the API's answers carry its
-// Access-Control-Allow-Origin header twice ("*, *"), which a browser refuses, and its redirect to internal.zxinfo.dk
-// carries none (docs/web.md). The server also says who is asking, as the API asks its clients to.
+// The ZXDB, through the ZXInfo API (https://api.zxinfo.dk/v5/, documented at
+// https://zxinfo-api.github.io/zxinfo-api-v5/). The page asks it through its own server, at /zxinfo/v5/: the API's
+// answers carry its Access-Control-Allow-Origin header twice ("*, *"), which a browser refuses, and its redirect to
+// internal.zxinfo.dk carries none (docs/web.md). The server also says who is asking, as the API asks its clients to.
 //
 // The archive's files come through the server too, at /archive/<path>, as they come without cross-origin headers.
 // Pictures are shown straight from where they are.
@@ -122,6 +122,7 @@ export interface SearchResult {
 }
 
 export interface SearchOptions {
+  /** Zero-based page number (each page holds `size` entries). */
   readonly offset?: number;
   readonly size?: number;
   /** Only what ZXDB lists as Available: what the archive may hand out (the default). */
@@ -132,16 +133,26 @@ export interface SearchOptions {
  * The query string for a search of software for the Spectrum family (machinetype ZXSPECTRUM covers its variants,
  * contenttype SOFTWARE leaves out hardware and books), the most relevant first.
  */
-export function searchQuery(text: string, { offset = 0, size = 24, availableOnly = true }: SearchOptions = {}): string {
-  const q = new URLSearchParams({ query: text, mode: 'compact', size: String(size), offset: String(offset), sort: 'rel_desc', contenttype: 'SOFTWARE', machinetype: 'ZXSPECTRUM' });
+export function searchQuery({ offset = 0, size = 24, availableOnly = true }: SearchOptions = {}): string {
+  const q = new URLSearchParams({ mode: 'compact', size: String(size), offset: String(offset), sort: 'rel_desc', contenttype: 'SOFTWARE', machinetype: 'ZXSPECTRUM' });
   if (availableOnly) q.set('availability', 'Available');
   return q.toString();
+}
+
+/** The path and query under `/zxinfo` for a search, or null when the term cannot form a search segment. */
+export function searchPath(text: string, options: SearchOptions = {}): string | null {
+  // Slashes in a search term become spaces so the path stays one segment through the server's pass-through.
+  const term = text.replace(/\//g, ' ').trim();
+  if (!term || term === '.' || term === '..') return null;
+  return `/v5/search/${encodeURIComponent(term)}?${searchQuery(options)}`;
 }
 
 /** Searches the ZXDB through the page's server. */
 export async function search(text: string, options: SearchOptions & { signal?: AbortSignal; base?: string } = {}): Promise<SearchResult> {
   const base = options.base ?? '/zxinfo';
-  const res = await fetch(`${base}/v3/search?${searchQuery(text, options)}`, { signal: options.signal });
+  const path = searchPath(text, options);
+  if (!path) return { total: 0, entries: [] };
+  const res = await fetch(`${base}${path}`, { signal: options.signal });
   if (!res.ok) throw new Error(t('the ZXDB search failed ({status})', { status: res.status }));
   const body = (await res.json()) as { hits?: { total?: { value?: number } | number; hits?: ZxHit[] } };
   const total = typeof body.hits?.total === 'number' ? body.hits.total : (body.hits?.total?.value ?? 0);
@@ -151,7 +162,7 @@ export async function search(text: string, options: SearchOptions & { signal?: A
 /** One entry, afresh. */
 export async function fetchEntry(id: string, options: { signal?: AbortSignal; base?: string } = {}): Promise<ZxEntry> {
   const base = options.base ?? '/zxinfo';
-  const res = await fetch(`${base}/v3/games/${encodeURIComponent(id)}?mode=compact`, { signal: options.signal });
+  const res = await fetch(`${base}/v5/entries/${encodeURIComponent(id)}?mode=compact`, { signal: options.signal });
   if (!res.ok) throw new Error(t('the ZXDB has no entry {id} ({status})', { id, status: res.status }));
   return entryOf((await res.json()) as ZxHit);
 }

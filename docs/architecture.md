@@ -149,7 +149,7 @@ Spectrum's keys and joysticks.
 
 ### Files from the archive
 
-The page searches the ZXDB through the ZXInfo API, by way of its own server at `/zxinfo/v3/` (the API's answers
+The page searches the ZXDB through the ZXInfo API, by way of its own server at `/zxinfo/v5/` (the API's answers
 carry their cross-origin header twice, which browsers refuse: docs/web.md), and shows its screenshots straight from
 zxinfo.dk and spectrumcomputing.co.uk. A game's inlay and its instructions (as text) come through `/archive` with its
 files. The archive's files themselves come

@@ -1,8 +1,8 @@
 //! The ZXDB's own index (built by `web/tools/zxdb-index.mjs` from the ZXDB's dump, and put beside the server in the
 //! image), answering as the ZXInfo API answers the page, for the paths the page asks (`web/src/library/zxinfo.ts`):
 //!
-//!   /search?query=…&size=…&offset=…&availability=Available   by title (and other titles) and publisher, the closest first
-//!   /games/<id>                                              one entry, by its ZXDB id
+//!   /search/<term>?size=…&offset=…&availability=Available   by title (and other titles) and publisher, the closest first (offset is a 0-based page number)
+//!   /entries/<id>                                            one entry, by its ZXDB id
 //!
 //! The pass-through answers from it where the API cannot ([`crate::pass`]): ZXInfo stays the first choice. Its answers
 //! carry `"answeredBy": "zxdb-index"` and the dump's `source`.
@@ -93,15 +93,19 @@ impl Index {
         format!("\"answeredBy\":\"zxdb-index\",\"source\":{}", self.source)
     }
 
-    /// A search, as the API's /search answers it (hits.total.value, and hits.hits of {_id, _source}), as JSON in
+    /// A search, as the API's /search/<term> answers it (hits.total.value, and hits.hits of {_id, _source}), as JSON in
     /// UTF-8, from its query string.
     pub fn search(&self, raw_query: &str) -> Vec<u8> {
+        self.search_for(None, raw_query)
+    }
+
+    fn search_for(&self, term: Option<&str>, raw_query: &str) -> Vec<u8> {
         let params: Vec<(String, String)> = form_urlencoded::parse(raw_query.as_bytes()).into_owned().collect();
         let get = |name: &str| params.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
-        let query = normalise(get("query").unwrap_or(""));
+        let query = normalise(term.or_else(|| get("query")).unwrap_or(""));
         let words: Vec<&str> = query.split(' ').filter(|w| !w.is_empty()).collect();
         let size = number(get("size"), 25.0).clamp(0.0, 100.0);
-        let offset = number(get("offset"), 0.0).max(0.0);
+        let page = number(get("offset"), 0.0).max(0.0);
         let available = get("availability").filter(|a| !a.is_empty());
         let mut found: Vec<(u8, &Key)> = Vec::new();
         if !words.is_empty() {
@@ -120,8 +124,8 @@ impl Index {
         found.sort_by(|(ca, a), (cb, b)| {
             ca.cmp(cb).then(b.releases.cmp(&a.releases)).then(length(a).cmp(&length(b))).then(a.id.cmp(&b.id))
         });
-        let start = (offset.trunc() as usize).min(found.len());
-        let end = ((offset + size).trunc() as usize).clamp(start, found.len());
+        let start = ((page * size).trunc() as usize).min(found.len());
+        let end = start.saturating_add(size.trunc() as usize).min(found.len());
         let mut out = format!("{{{},\"hits\":{{\"total\":{{\"value\":{},\"relation\":\"eq\"}},\"hits\":[", self.head(), found.len())
             .into_bytes();
         for (i, (_, key)) in found[start..end].iter().enumerate() {
@@ -133,7 +137,7 @@ impl Index {
         out
     }
 
-    /// One entry, as the API's /games/<id> answers it, as JSON in UTF-8; none where the index has none.
+    /// One entry, as the API's /entries/<id> answers it, as JSON in UTF-8; none where the index has none.
     pub fn entry(&self, id: &str) -> Option<Vec<u8>> {
         let id = format!("{:0>7}", id.trim_start_matches('0'));
         let key = &self.keys[*self.by_id.get(&id)?];
@@ -143,14 +147,17 @@ impl Index {
         Some(out)
     }
 
-    /// What it answers for an API path (as the pass-through passes it: "/search", "/games/0004293") and its query
-    /// string: a status and JSON, or none for a path it does not answer (the API's /suggest).
+    /// What it answers for an API path (as the pass-through passes it: "/search/saboteur", "/entries/0004293") and its
+    /// query string: a status and JSON, or none for a path it does not answer (the API's /suggest).
     pub fn answer(&self, api_path: &str, raw_query: &str) -> Option<(u16, Vec<u8>)> {
-        static GAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/games/([0-9]{1,7})$").unwrap());
+        static ENTRY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/entries/([0-9]{1,7})$").unwrap());
         if api_path == "/search" {
-            return Some((200, self.search(raw_query)));
+            return Some((200, self.search_for(None, raw_query)));
         }
-        let id = GAME.captures(api_path)?.get(1)?.as_str();
+        if let Some(term) = api_path.strip_prefix("/search/").filter(|t| !t.is_empty() && !t.contains('/')) {
+            return Some((200, self.search_for(Some(term), raw_query)));
+        }
+        let id = ENTRY.captures(api_path)?.get(1)?.as_str();
         Some(match self.entry(id) {
             Some(json) => (200, json),
             None => (404, format!("{{{},\"found\":false}}", self.head()).into_bytes()),
