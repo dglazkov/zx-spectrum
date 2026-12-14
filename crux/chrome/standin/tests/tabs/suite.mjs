@@ -9,6 +9,7 @@ export default {
   each: true,
   parallel: 2,
   limit: 20,
+  recordings: [{ url: "https://api.example/first", body: "the first", headers: { "access-control-allow-origin": "*" } }],
   open: async (page, base) => {
     const context = page.context();
     const found = { tabs: context.pages().length, thrown: context.listenerCount("weberror"), written: context.listenerCount("console") };

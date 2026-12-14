@@ -14,3 +14,15 @@ test("finds its page as it should", async ({ page }) => {
 
 const given = group("unopened", { why: "a page that does not open", open: () => Promise.reject(new Error("the page would not open")) });
 given("cannot run", () => undefined);
+
+const own = group("own", {
+  why: "a group overriding the suite's neutral",
+  start: (page) => page.evaluate(() => document.documentElement.getAttribute("data-mark") ?? ""),
+  neutral: async (page, was) => {
+    const now = await page.evaluate(() => document.documentElement.getAttribute("data-mark") ?? "");
+    return now === was ? [] : [`data-mark is ${now}`];
+  },
+  neutralName: "the group's page",
+});
+own("leaves the title", ({ page }) => page.evaluate(`document.title = "changed"`));
+own("leaves an attribute", ({ page }) => page.evaluate(() => document.documentElement.setAttribute("data-mark", "left")));

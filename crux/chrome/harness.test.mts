@@ -25,7 +25,13 @@ const test = (name: string, claims: string[], fn: (t: TestContext) => void | Pro
 
 const here = import.meta.dirname;
 const scratch = mkdtempSync(join(tmpdir(), "crux-harness-"));
-after(() => rmSync(scratch, { recursive: true, force: true }));
+let chromeLaunches = 0;
+after(() => {
+  rmSync(scratch, { recursive: true, force: true });
+  if (!wrong.length && touched.size === cases.length) {
+    assert.ok(chromeLaunches <= 12, `expected <= 12 Chrome launches across stand(), got ${chromeLaunches}`);
+  }
+});
 
 // Under node's test runner, a child's test would report to it, not print.
 const { NODE_TEST_CONTEXT: _, NERD_CHANGED: _c, NERD_BASE: _b, NERD_USUAL: _u, NERD_REPORT: _r, ...env } = process.env;
@@ -89,11 +95,15 @@ async function compiledLoader() {
 /** The stand-in's runner, with these words and environment, as nerd runs it: how it ended, what it printed, and what it
  * reported, in the order it did. */
 async function stand(args: string[], given: Record<string, string> = {}, runner = "tests/run.mjs") {
-  const browserless = new Set(["narrow", "order", "apart", "apartall", "granular", "together", "together-each", "after", "tabplain"]).has(args[0]);
+  const browserless =
+    new Set(["narrow", "order", "apart", "apartall", "granular", "together", "together-each", "after", "tabplain", "nested"]).has(args[0]) ||
+    args.includes("--chosen") ||
+    given.STANDIN_BROWSER === "0";
   if (browserless) {
     if (lightFree-- <= 0) await new Promise<void>((go) => lightWaiting.push(go));
-  } else if (free-- <= 0) {
-    await new Promise<void>((go) => waiting.push(go));
+  } else {
+    chromeLaunches++;
+    if (free-- <= 0) await new Promise<void>((go) => waiting.push(go));
   }
   const report = join(scratch, `report-${++runs}`);
   const loaderUrl = await compiledLoader();
@@ -348,11 +358,11 @@ test("a group may say its own start and neutral, on a suite with none", ["standi
   assert.equal(one("plain › leaves an attribute").outcome, "passed");
 });
 
-test("a group's start and neutral override its suite's, leaving other groups on the suite's", ["standin/tests/neutral-over", "leftBy", "opened"], async () => {
-  const { code, one } = await stand(["neutral-over"]);
+test("a group's start and neutral override its suite's, leaving other groups on the suite's", ["standin/tests/pages", "leftBy", "opened"], async () => {
+  const { code, one } = await whole();
   assert.equal(code, 1);
-  assert.equal(one("inherited › leaves the title").outcome, "failed");
-  assert.match(one("inherited › leaves the title").said!, /it left the suite page not as it found it: the title is changed/);
+  assert.equal(one("left › leaves the title").outcome, "failed");
+  assert.match(one("left › leaves the title").said!, /it left the stand-in not as it found it: the title is changed/);
   assert.equal(one("own › leaves the title").outcome, "passed");
   assert.equal(one("own › leaves an attribute").outcome, "failed");
   assert.match(one("own › leaves an attribute").said!, /it left the group's page not as it found it: data-mark is left/);
@@ -389,10 +399,10 @@ test("a part that cannot run says so, and a part may say its context", ["standin
   assert.equal(code, 1, "what failed fails the run");
 });
 
-test("a suite that says its Chrome is a reader's has one", ["standin/tests/reader"], async () => {
-  const { outcomes, out } = await stand(["reader"]);
-  assert.deepEqual(outcomes, { "reader › a reader's says no webdriver": "passed" }, out);
-}, "early");
+test("a suite that says its Chrome is a reader's has one", ["standin/tests/tabs"], async () => {
+  const { one } = await tabbed();
+  assert.equal(one("reader › a reader's says no webdriver").outcome, "passed", one("reader › a reader's says no webdriver").said);
+}, "first");
 
 // The stand-in's suite of a reader's tabs, run once: each case reads it. `open` fails any part whose tab finds another
 // tab, or ears, left by the one before.
@@ -425,12 +435,14 @@ test("tabs go one at a time, each shown, and a group that says otherwise is on a
   assert.match(out, /2 at a time, one of them a reader's tab/);
 }, "first");
 
-test("recordings answer a group's tab, what none answers fails its part, and tabs alone go one at a time", ["standin/tests/tabrecorded", "answerFrom", "contextFor"], async () => {
-  const { one, out } = await stand(["tabrecorded", "--seed", "1"]);
+test("recordings answer a group's tab, what none answers fails its part, and tabs alone go one at a time", ["standin/tests/tabs", "answerFrom", "contextFor"], async () => {
+  const { one } = await tabbed();
   assert.equal(one("answers › answers from recordings").outcome, "passed", one("answers › answers from recordings").said);
   assert.match(one("answers › asks what none answers").said!, /it asked https:\/\/unrecorded\.example\/x, which no recording answers/);
-  assert.match(out, /2 parts in 1 groups: every group\./);
-}, "early");
+  const chosen = await stand(["tabs", "answers", "--chosen"]);
+  assert.equal(chosen.code, 0, chosen.out);
+  assert.match(chosen.out, /^tabs: 2 parts in 1 groups: /);
+}, "first");
 
 test("a suite that says a tab with no reader's Chrome is refused, not run on a page", ["standin/tests/tabplain", "cannotTab"], async () => {
   const { code, out, parts } = await stand(["tabplain"]);
@@ -520,6 +532,22 @@ test("nothing changed runs all, and words run the parts that have them", ["stand
   const none = await stand(["narrow", "nothing-has-this"]);
   assert.equal(none.code, 1);
   assert.match(none.out, /No part of narrow has the words "nothing-has-this"\. Its groups: one, two/);
+});
+
+test("word filter matches printed group › title labels as a whole, across tokens, or without ›", ["standin/tests/narrow", "standin/tests/apart", "choose"], async () => {
+  for (const args of [["two › runs"], ["two", "›", "runs"], ["two runs"]]) {
+    const got = await stand(["narrow", ...args]);
+    assert.equal(got.code, 0, `${args.join(" ")}: ${got.out}`);
+    assert.deepEqual(got.outcomes, { "one › runs": "skipped", "two › runs": "passed" }, args.join(" "));
+  }
+  for (const args of [["apart › says one file"], ["apart", "›", "says", "one", "file"], ["apart says one file"]]) {
+    const got = await stand(["apart", ...args]);
+    assert.equal(got.code, 0, `${args.join(" ")}: ${got.out}`);
+    assert.deepEqual(got.outcomes, ofApart(["apart › says one file"]), args.join(" "));
+  }
+  const miss = await stand(["narrow", "one › runs two"]);
+  assert.equal(miss.code, 1);
+  assert.match(miss.out, /No part of narrow has the words "one › runs two"/);
 });
 
 test("a file the suite narrows runs for what its change stands for, read from git at NERD_BASE", ["standin/tests/narrow", "changesFor", "standsFor", "atBase", "choose", "short"], async () => {
@@ -630,6 +658,47 @@ test("what granular reads and judges", ["standin/granular"], () => {
   assert.deepEqual(coarse(suite, ["t"], 0.5), [], "exactly its share is allowed");
   assert.equal(coarse(suite, ["t", "t"]).length, 1, "a file said twice is said once");
   assert.equal(coarse(suite, ["nobody"]).length, 1);
+});
+
+test("claimable and holdGranular skip symlinked ignored directories such as node_modules", ["claimable", "holdGranular", "exit"], async () => {
+  const [{ mkdirSync, symlinkSync }, { pathToFileURL }] = await Promise.all([import("node:fs"), import("node:url")]);
+  const external = join(scratch, "symlink-external");
+  mkdirSync(external, { recursive: true });
+  writeFileSync(join(external, "dep.js"), "");
+
+  const root = join(scratch, "symlink-ignored");
+  const suiteDir = join(root, "tests/sym");
+  mkdirSync(suiteDir, { recursive: true });
+  for (const f of ["a.ts", "b.ts", "c.ts", "d.ts"]) writeFileSync(join(root, f), "");
+  for (const ignored of ["node_modules", "target", ".git", "build", ".gradle"]) {
+    symlinkSync(external, join(root, ignored), "dir");
+  }
+  assert.deepEqual(claimable(root, ["**"]).sort(), ["a.ts", "b.ts", "c.ts", "d.ts"]);
+
+  const harnessUrl = pathToFileURL(join(here, "harness.ts")).href;
+  writeFileSync(join(root, "tests/run.mjs"), `import { run } from ${JSON.stringify(harnessUrl)};\nawait run({ root: new URL("..", import.meta.url), tests: new URL(".", import.meta.url) });\n`);
+  writeFileSync(join(suiteDir, "suite.mjs"), 'export default { browser: false, each: true, granular: { files: ["**", "!tests/**"] } };\n');
+  writeFileSync(
+    join(suiteDir, "parts.mjs"),
+    [
+      `import { group } from ${JSON.stringify(harnessUrl)};`,
+      'const g = group("sym", { why: "check symlinks" });',
+      ...["a", "b", "c", "d"].map((n) => `g("${n}", { covers: ["${n}.ts"] }, () => {});`),
+    ].join("\n"),
+  );
+  const loaderUrl = await compiledLoader();
+  const res = await new Promise<{ code: number; out: string }>((resolve) => {
+    const child = spawn(process.execPath, ["--import", loaderUrl, join(root, "tests/run.mjs"), "sym", "--chosen"], {
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (out += d));
+    child.on("close", (code) => resolve({ code: code!, out }));
+  });
+  assert.equal(res.code, 0, res.out);
+  assert.match(res.out, /^sym: 4 parts in 1 groups, 4 at a time: every group\n/);
 });
 
 test("granular makes each pattern once, however many files and parts it judges (crux#204)", ["glob", "made", "compiled"], () => {
@@ -750,7 +819,7 @@ test("about four side by side on one Chrome, each on a page of its own, what goe
   const last = began.slice(-2).map((b) => b.name);
   const usual = join(scratch, "usual");
   writeFileSync(usual, last.map((name, i) => `${JSON.stringify({ part: `${name} › meets`, seconds: 100 - i })}\n`).join(""));
-  const longest = await sides("longest", { NERD_USUAL: usual });
+  const longest = await sides("longest", { NERD_USUAL: usual, STANDIN_BROWSER: "0" });
   assert.deepEqual(longest.slice(2, 6).map((b) => b.name).filter((name) => last.includes(name)).sort(), [...last].sort(), "the longest first");
 }, "first");
 
@@ -919,6 +988,89 @@ test("--chosen prints chosen parts without NERD_TEST, serve, or Chrome, and chec
   const oneDry = await run(dryRun, ["dry", "--chosen"], { NERD_CHANGED: "src/beta/file.ts\n" });
   assert.equal(oneDry.code, 0, oneDry.out);
   assert.match(oneDry.out, /^dry: 1 parts in 1 groups: beta, for src\/beta\/file\.ts\n  beta › second\n$/);
+});
+
+test("group limit applies to its parts and part limit overrides it, in --list and at runtime", ["exit", "within", "Overran"], async () => {
+  const [{ mkdirSync }, { pathToFileURL }] = await Promise.all([import("node:fs"), import("node:url")]);
+  const root = join(scratch, "group-limit");
+  const suiteDir = join(root, "tests/limits");
+  mkdirSync(suiteDir, { recursive: true });
+  const harnessUrl = pathToFileURL(join(here, "harness.ts")).href;
+  writeFileSync(join(root, "tests/run.mjs"), `import { run } from ${JSON.stringify(harnessUrl)};\nawait run({ root: new URL("..", import.meta.url), tests: new URL(".", import.meta.url) });\n`);
+  writeFileSync(join(suiteDir, "suite.mjs"), "export default { browser: false, limit: 0.05, each: true };\n");
+  writeFileSync(
+    join(suiteDir, "groups.mjs"),
+    [
+      `import { group } from ${JSON.stringify(harnessUrl)};`,
+      'const limited = group("limited", { limit: 0.2, why: "group limit" });',
+      'limited("inherits group limit", () => new Promise(() => undefined));',
+      'limited("part overrides group limit", { limit: 0.05 }, () => new Promise(() => undefined));',
+      'const plain = group("plain", { why: "suite limit" });',
+      'plain("uses suite limit", () => new Promise(() => undefined));',
+      'plain("part overrides suite limit", { limit: 0.15 }, () => new Promise(() => undefined));',
+    ].join("\n"),
+  );
+  const loaderUrl = await compiledLoader();
+  const spawnSuite = (args: string[], given: Record<string, string> = {}) =>
+    new Promise<{ code: number; out: string }>((resolve) => {
+      const child = spawn(process.execPath, ["--import", loaderUrl, join(root, "tests/run.mjs"), "limits", ...args], {
+        env: { ...env, ...given },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let out = "";
+      child.stdout.on("data", (d) => (out += d));
+      child.stderr.on("data", (d) => (out += d));
+      child.on("close", (code) => resolve({ code: code!, out }));
+    });
+
+  const listed = await spawnSuite(["--list"]);
+  assert.equal(listed.code, 0, listed.out);
+  assert.match(listed.out, /inherits group limit\n\s+why: group limit; limit 0\.2s\n/);
+  assert.match(listed.out, /part overrides group limit\n\s+why: group limit; limit 0\.05s\n/);
+  assert.match(listed.out, /uses suite limit\n\s+why: suite limit\n/);
+  assert.match(listed.out, /part overrides suite limit\n\s+why: suite limit; limit 0\.15s\n/);
+
+  const report = join(scratch, "group-limit-report");
+  const ran = await spawnSuite([], { NERD_TEST: "stand-in", NERD_REPORT: report });
+  assert.equal(ran.code, 1, ran.out);
+  const parts: Reported[] = readFileSync(report, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  const saidFor = (name: string) => parts.find((p) => p.part === name)?.said ?? "";
+  assert.match(saidFor("limited › inherits group limit"), /after 0\.2s, its limit|its 0\.2s limit/);
+  assert.match(saidFor("limited › part overrides group limit"), /after 0\.05s, its limit|its 0\.05s limit/);
+  assert.match(saidFor("plain › uses suite limit"), /after 0\.05s, its limit|its 0\.05s limit/);
+  assert.match(saidFor("plain › part overrides suite limit"), /after 0\.15s, its limit|its 0\.15s limit/);
+}, "early");
+
+test("group and test reject unknown options when loading a suite", ["GROUP_OPTION_KEYS", "PART_OPTION_KEYS", "checkOptionKeys"], async () => {
+  const [{ mkdirSync }, { pathToFileURL }] = await Promise.all([import("node:fs"), import("node:url")]);
+  const loaderUrl = await compiledLoader();
+  const harnessUrl = pathToFileURL(join(here, "harness.ts")).href;
+  const loadBad = async (name: string, body: string) => {
+    const root = join(scratch, `bad-opt-${name}`);
+    const suiteDir = join(root, "tests/bad");
+    mkdirSync(suiteDir, { recursive: true });
+    writeFileSync(join(root, "tests/run.mjs"), `import { run } from ${JSON.stringify(harnessUrl)};\nawait run({ root: new URL("..", import.meta.url), tests: new URL(".", import.meta.url) });\n`);
+    writeFileSync(join(suiteDir, "suite.mjs"), "export default { browser: false };\n");
+    writeFileSync(join(suiteDir, "groups.mjs"), `import { group } from ${JSON.stringify(harnessUrl)};\n${body}\n`);
+    return await new Promise<{ code: number; out: string }>((resolve) => {
+      const child = spawn(process.execPath, ["--import", loaderUrl, join(root, "tests/run.mjs"), "bad", "--list"], {
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let out = "";
+      child.stdout.on("data", (d) => (out += d));
+      child.stderr.on("data", (d) => (out += d));
+      child.on("close", (code) => resolve({ code: code!, out }));
+    });
+  };
+
+  const badGroup = await loadBad("group", 'group("bad", { why: "check", timeout: 30 });');
+  assert.notEqual(badGroup.code, 0);
+  assert.match(badGroup.out, /group "bad" has unknown option "timeout"/);
+
+  const badPart = await loadBad("part", 'const t = group("ok", { why: "check" });\nt("bad part", { bogus: true }, () => {});');
+  assert.notEqual(badPart.code, 0);
+  assert.match(badPart.out, /"bad part" has unknown option "bogus"/);
 });
 
 test("planWaves: places early cases in wave 1 and first cases ahead of the rest in wave 2", [], () => {
@@ -1232,7 +1384,7 @@ test("firstFrame: the first test-file frame, skipping harness, dependencies, int
 const SHARED: Shared = {
   files: ["standin/tests/run.mjs", "standin/serve.mjs"],
   declarations: ["run", "load", "group", "reading", "registered"],
-  helpers: ["cases", "test", "here", "scratch", "runs", "free", "waiting", "lightFree", "lightWaiting", "standLoader", "compiledLoader", "stand"],
+  helpers: ["cases", "test", "here", "scratch", "runs", "chromeLaunches", "free", "waiting", "lightFree", "lightWaiting", "standLoader", "compiledLoader", "stand"],
 };
 
 // Which cases what changed touches, the rest skipped; none, where the test would run more than that (`granular`).

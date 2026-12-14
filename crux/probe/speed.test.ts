@@ -12,8 +12,38 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
-import { bytesWorst, framed, framesOf, headerBlock, idealsFrom, isEventStream, isFirestoreChannel, marksFrom, median, numberNames, pagesFrom, probe, quartiles, report, steadied, subresources, timeMarks, valueBytes, weigh, withoutNoise } from './speed.ts';
+import { bytesWorst, Chrome, framed, framesOf, headerBlock, idealsFrom, isEventStream, isFirestoreChannel, marksFrom, median, numberNames, pagesFrom, probe, quartiles, QUIET_FLAGS, report, steadied, subresources, timeMarks, valueBytes, weigh, withoutNoise } from './speed.ts';
 import type { Clock, Mark, Measured, Page } from './speed.ts';
+
+let sharedPromise: Promise<Chrome> | undefined;
+const sharedBrowser = () => (sharedPromise ??= Chrome.start(process.env.CHROME ?? 'google-chrome', [...QUIET_FLAGS, '--ignore-certificate-errors']));
+async function closeSharedBrowser() {
+  if (!sharedPromise) return;
+  const p = sharedPromise;
+  sharedPromise = undefined;
+  await (await p).end();
+}
+
+let certPromise: Promise<{ key: Buffer; cert: Buffer }> | undefined;
+let certGenerates = 0;
+
+function trackHttp2(server: http2.Http2SecureServer): () => Promise<void> {
+  const sessions = new Set<http2.ServerHttp2Session>();
+  server.on('session', (session) => {
+    sessions.add(session);
+    session.on('close', () => sessions.delete(session));
+  });
+  return () => new Promise((resolve) => {
+    for (const session of sessions) session.destroy();
+    server.close(() => resolve());
+  });
+}
+
+test.after(async () => {
+  await closeSharedBrowser();
+  assert.ok(Chrome.starts <= 3, `expected <= 3 in-process Chrome.start calls (shared + ENOENT + deadline), got ${Chrome.starts}`);
+  assert.ok(certGenerates <= 1, `expected <= 1 openssl call, got ${certGenerates}`);
+});
 
 const icon = '<link rel="icon" href="data:image/svg+xml,x">';
 
@@ -338,12 +368,13 @@ function cli(dir: string, args: string[], env: Record<string, string> = {}): Pro
 }
 
 test('--json prints what nerd reads, and --write-baseline writes the baseline it is judged against after, making its directory', async () => {
-  const s = await stand(() => ({ html: page }));
+  const cliPage = `<!doctype html>${icon}<link rel="stylesheet" href="/s.css"><script src="/a.js"></script><p>${'words words words '.repeat(50)}</p>`;
+  const s = await stand(() => ({ html: cliPage }));
   const dir = mkdtempSync(join(tmpdir(), 'crux-probe-'));
   try {
     // A new product has no probe/ directory: the baseline is written all the same.
     writeFileSync(join(dir, 'pages.json'), '{"home": "/", "post": "/post"}');
-    const wrote = await cli(dir, ['--pages', 'pages.json', '--tries', '3', '--json', '--write-baseline'], { NERD_URL: s.url });
+    const wrote = await cli(dir, ['--pages', 'pages.json', '--tries', '3', '--quiet', '150', '--json', '--write-baseline'], { NERD_URL: s.url });
     assert.equal(wrote.code, 0, wrote.stderr);
     const out = JSON.parse(wrote.stdout);
     assert.equal(out.main, 'home_ms');
@@ -351,7 +382,7 @@ test('--json prints what nerd reads, and --write-baseline writes the baseline it
     assert.deepEqual(out.numbers.map((n: { name: string }) => n.name),
       ['home_bytes', 'home_requests', 'home_ms', 'home_weight', 'post_bytes', 'post_requests', 'post_ms', 'post_weight']);
     const weight = out.numbers.find((n: { name: string }) => n.name === 'home_weight');
-    assert.ok(weight.value > zlib.brotliCompressSync(Buffer.from(page)).length, `home_weight is ${weight.value}`);
+    assert.ok(weight.value > zlib.brotliCompressSync(Buffer.from(cliPage)).length, `home_weight is ${weight.value}`);
     assert.equal(weight.ideal, 14000);
     for (const n of out.numbers) assert.deepEqual(Object.keys(n).sort(), ['baseline', 'better', 'ideal', 'name', 'noise', 'spread', 'unit', 'value']);
 
@@ -366,7 +397,7 @@ test('--json prints what nerd reads, and --write-baseline writes the baseline it
     // Run again, it is judged against the file's baselines, not its own numbers.
     file.numbers[2].baseline = { value: 1, worst: 2 };
     writeFileSync(join(dir, 'probe/speed.json'), JSON.stringify(file));
-    const judged = await cli(dir, ['--url', s.url + '/', '--page', 'home=/', '--tries', '2', '--json']);
+    const judged = await cli(dir, ['--url', s.url + '/', '--page', 'home=/', '--tries', '2', '--quiet', '150', '--json']);
     assert.equal(judged.code, 0, judged.stderr);
     assert.deepEqual(JSON.parse(judged.stdout).numbers[2].baseline, { value: 1, worst: 2 });
     assert.deepEqual(JSON.parse(readFileSync(join(dir, 'probe/speed.json'), 'utf8')), file);
@@ -379,6 +410,20 @@ test('--json prints what nerd reads, and --write-baseline writes the baseline it
   } finally {
     rmSync(dir, { recursive: true, force: true });
     await s.close();
+  }
+});
+
+// Run before sharedBrowser() starts so two Chrome instances never overlap in memory.
+test('a page that never answers is given up at the deadline, and Chrome with it', async () => {
+  const server = http.createServer(() => {});
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  try {
+    await assert.rejects(weigh(`http://127.0.0.1:${port}`, [{ name: 'home', path: '/' }], { deadline: 800 }),
+      /weighing \/ took longer than 800 ms/);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
   }
 });
 
@@ -414,11 +459,11 @@ async function phonePage(): Promise<{ url: string; wrote: Map<string, number>; c
   const sizes: Record<string, number> = { '/near-1x.png': 3000, '/near-2x.png': 11000, '/far.png': 50000, '/hidden.png': 90000, '/late.png': 7000, '/redirected.png': 5000 };
   const html = `<!doctype html><meta name="viewport" content="width=device-width">${icon}
     <img srcset="/near-1x.png 1x, /near-2x.png 2x" width="300" height="200">
-    <div style="height: 12000px"></div>
+    <div style="height: 3000px"></div>
     <img src="/hidden.png" loading="lazy" width="300" height="200" style="display: none">
     <img src="/far.png" loading="lazy" width="300" height="200" onload="later()" onerror="later()">
     <script>
-      function later() { setTimeout(() => { const i = new Image(); i.src = '/late.png'; document.body.append(i); }, 500); }
+      function later() { setTimeout(() => { const i = new Image(); i.src = '/late.png'; document.body.append(i); }, 100); }
     </script>
     <img src="/moved.png" width="10" height="10">`;
   const wrote = new Map<string, number>();
@@ -453,7 +498,7 @@ async function phonePage(): Promise<{ url: string; wrote: Map<string, number>; c
 test('a page\'s weight is every byte a phone fetched to show it whole, scrolled to its end, and no other', async () => {
   const s = await phonePage();
   try {
-    const [w] = await weigh(s.url, [{ name: 'home', path: '/' }], { quiet: 5000 });
+    const [w] = await weigh(s.url, [{ name: 'home', path: '/' }], { quiet: 600, browser: await sharedBrowser() });
     // What Chrome fetched, as the server saw it: the 2x of the srcset, the lazy picture far down and what came after
     // it, the redirect and where it led; and neither the 1x nor the hidden picture.
     assert.deepEqual([...s.wrote.keys()].sort(), ['/', '/far.png', '/late.png', '/moved.png', '/near-2x.png', '/redirected.png']);
@@ -486,7 +531,7 @@ test('a page that starts a Worker is weighed with the worker\'s script and what 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   try {
-    const weighed = await weigh(`http://127.0.0.1:${port}`, [{ name: 'home', path: '/' }], { quiet: 300, deadline: 60000 })
+    const weighed = await weigh(`http://127.0.0.1:${port}`, [{ name: 'home', path: '/' }], { quiet: 300, deadline: 60000, browser: await sharedBrowser() })
       .catch((e: Error) => e);
     assert.ok(!(weighed instanceof Error), `the page was not weighed: ${weighed instanceof Error ? weighed.message : ''}`);
     const [w] = weighed;
@@ -530,7 +575,7 @@ test('a page that draws every frame is weighed though each frame holds its main 
   const { port } = server.address() as AddressInfo;
   try {
     // Past the 30000 ms a command is waited for, so that a weighing that waits on a frame fails at its evaluate.
-    const weighed = await weigh(`http://127.0.0.1:${port}`, [{ name: 'home', path: '/' }], { quiet: 300, deadline: 45000 })
+    const weighed = await weigh(`http://127.0.0.1:${port}`, [{ name: 'home', path: '/' }], { quiet: 300, deadline: 45000, browser: await sharedBrowser() })
       .catch((e: Error) => e);
     assert.ok(!(weighed instanceof Error), `the page was not weighed: ${weighed instanceof Error ? weighed.message : ''}`);
     const [w] = weighed;
@@ -561,7 +606,7 @@ test('each page is weighed as a first visit, on connections of its own: none the
   const { port } = server.address() as AddressInfo;
   try {
     const pages = ['one', 'two', 'six'].map((name) => ({ name, path: `/?page=${name}` }));
-    const weighed = await weigh(`http://127.0.0.1:${port}`, pages, { quiet: 300 });
+    const weighed = await weigh(`http://127.0.0.1:${port}`, pages, { quiet: 300, browser: await sharedBrowser() });
     assert.equal(weighed.length, 3);
     assert.deepEqual([...sockets.keys()].sort(), ['one', 'six', 'two']);
     for (const [page, mine] of sockets) {
@@ -670,7 +715,7 @@ test('open Firestore listener channels and event streams do not block weighing o
     const weighed = await weigh(`http://127.0.0.1:${port}`, [
       { name: 'firestore', path: '/firestore' },
       { name: 'events', path: '/events-page' },
-    ], { quiet: 300, deadline: 30000 });
+    ], { quiet: 300, deadline: 30000, browser: await sharedBrowser() });
     assert.equal(weighed.length, 2);
     const [fs, ev] = weighed;
     // Finite requests on the Firestore page—including /after.txt triggered by initial stream data—completed with exact bytes.
@@ -844,16 +889,19 @@ test('each stream\'s frames are found in Chrome\'s net log by its socket, its au
  * as a busy machine had it now and then. Every other worker's script is sent at once, so that its whole body has come
  * before Chrome tells of it, as a busy machine has it however it is sent (crux#137).
  */
-async function selfSignedCert(): Promise<{ key: Buffer; cert: Buffer }> {
-  const dir = mkdtempSync(join(tmpdir(), 'crux-cert-'));
-  try {
-    await new Promise<void>((resolve, reject) => execFile('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
-      '-nodes', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'), '-days', '1', '-subj', '/CN=127.0.0.1'],
-    (e) => (e ? reject(e) : resolve())));
-    return { key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem')) };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+function selfSignedCert(): Promise<{ key: Buffer; cert: Buffer }> {
+  return (certPromise ??= (async () => {
+    certGenerates++;
+    const dir = mkdtempSync(join(tmpdir(), 'crux-cert-'));
+    try {
+      await new Promise<void>((resolve, reject) => execFile('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
+        '-nodes', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'), '-days', '1', '-subj', '/CN=127.0.0.1'],
+      (e) => (e ? reject(e) : resolve())));
+      return { key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem')) };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  })());
 }
 
 async function frontEnd(early = false): Promise<{ url: string; answers: string[]; dates: string[]; parents: string[]; worker: number; close(): Promise<void> }> {
@@ -871,7 +919,7 @@ async function frontEnd(early = false): Promise<{ url: string; answers: string[]
   const picture = png(20000);
   // Words that brotli cannot make much smaller, so that the page too is long enough to split.
   const words = Array.from({ length: 1500 }, (_, i) => ((i * 2654435761) >>> 7).toString(36)).join(' ');
-  const page = zlib.brotliCompressSync(`<!doctype html>${icon}<p>the same page</p><img src="/a.png" width="10" height="10"><link rel="stylesheet" href="/a.css"><p>${words}</p><script>new Worker('/w.js', { type: 'module' })</script>`);
+  const page = zlib.brotliCompressSync(`<!doctype html>${icon}<style>p{font-size:1px}</style><p>the same page</p><img src="/a.png" width="10" height="10"><link rel="stylesheet" href="/a.css"><p>${words}</p><script>new Worker('/w.js', { type: 'module' })</script>`);
   // A dedicated worker's script, as Dawn's home page starts one, compressed as the page is: Chrome tells of its answer
   // on the worker's session with no connection, so that its frames are known by what it asked for alone (crux#51).
   const worker = zlib.brotliCompressSync(`postMessage(${JSON.stringify(words)});\n// ${words}`);
@@ -917,6 +965,7 @@ async function frontEnd(early = false): Promise<{ url: string; answers: string[]
       res.end();
     }
   });
+  const close = trackHttp2(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   return {
@@ -925,7 +974,7 @@ async function frontEnd(early = false): Promise<{ url: string; answers: string[]
     dates,
     parents,
     worker: worker.length,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
+    close,
   };
 }
 
@@ -940,7 +989,7 @@ async function visits(early: boolean) {
     // The first warms Chrome: its first handshake can be slow enough that Chrome opens a second connection beside it,
     // whose own first frames it counts to whatever it asks there (30 B, now and then), which is no header's.
     const pages = ['wrm', 'one', 'two', 'six', 'ten'].map((name) => ({ name, path: `/?${name}` }));
-    const weighed = (await weigh(s.url, pages, { quiet: 300, flags: ['--ignore-certificate-errors'] })).slice(1);
+    const weighed = (await weigh(s.url, pages, { quiet: 300, flags: ['--ignore-certificate-errors'], browser: await sharedBrowser() })).slice(1);
     // Four answers a visit, the page, its picture, its stylesheet and its worker's script, each of a trace of its own,
     // of lengths that are not all the same.
     assert.equal(s.answers.length, 20);
@@ -993,13 +1042,14 @@ test('failed requests that received response headers before failing contribute 0
       res.end();
     }
   });
+  const close = trackHttp2(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   try {
     const weighed = await weigh(`https://127.0.0.1:${port}`, [
       { name: 'one', path: '/?one' },
       { name: 'two', path: '/?two' },
-    ], { quiet: 300, flags: ['--ignore-certificate-errors'] });
+    ], { quiet: 300, flags: ['--ignore-certificate-errors'], browser: await sharedBrowser() });
     assert.equal(weighed.length, 2);
     for (const w of weighed) {
       const doc = w.fetched.find((f) => f.type === 'Document');
@@ -1014,7 +1064,7 @@ test('failed requests that received response headers before failing contribute 0
     }
     assert.equal(weighed[0].bytes, weighed[1].bytes);
   } finally {
-    await new Promise((resolve) => server.close(resolve));
+    await close();
   }
 });
 
@@ -1052,9 +1102,10 @@ async function thirdParty(): Promise<{ url: string; asked: string[]; close(): Pr
       res.end();
     })();
   });
+  const close = trackHttp2(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
-  return { url: `https://127.0.0.1:${port}`, asked, close: () => new Promise((resolve) => server.close(() => resolve())) };
+  return { url: `https://127.0.0.1:${port}`, asked, close };
 }
 
 test('a page weighs the same from one visit to the next though a third party pads its frames, splits its bodies its own way, and sends its times whole or as references', async () => {
@@ -1068,7 +1119,7 @@ test('a page weighs the same from one visit to the next though a third party pad
   const { port } = server.address() as AddressInfo;
   try {
     const pages = ['wrm', 'one', 'two', 'six', 'ten'].map((name) => ({ name, path: `/?${name}` }));
-    const weighed = (await weigh(`http://127.0.0.1:${port}`, pages, { quiet: 300, flags: ['--ignore-certificate-errors'] })).slice(1);
+    const weighed = (await weigh(`http://127.0.0.1:${port}`, pages, { quiet: 300, flags: ['--ignore-certificate-errors'], browser: await sharedBrowser() })).slice(1);
     assert.equal(fonts.asked.length, 10);
     assert.ok(weighed.every((w) => w.fetched.length === 3 && w.fetched.every((f) => f.bytes > 0)));
     assert.deepEqual(weighed.map((w) => w.bytes), weighed.map(() => weighed[0].bytes), weighed.map((w) => w.fetched.map((f) => f.bytes).join('+')).join(', '));
@@ -1082,23 +1133,10 @@ test('a page weighs the same from one visit to the next though a third party pad
 test('a page not 200 to Chrome fails its weighing, and so does a Chrome that is not there', async () => {
   const s = await phonePage();
   try {
-    await assert.rejects(weigh(s.url, [{ name: 'gone', path: '/gone' }]), /\/gone answered 404 to Chrome/);
+    await assert.rejects(weigh(s.url, [{ name: 'gone', path: '/gone' }], { browser: await sharedBrowser() }), /\/gone answered 404 to Chrome/);
     await assert.rejects(weigh(s.url, [{ name: 'home', path: '/' }], { chrome: '/no/such/chrome' }), /Chrome \(\/no\/such\/chrome\) could not start/);
   } finally {
     await s.close();
-  }
-});
-
-test('a page that never answers is given up at the deadline, and Chrome with it', async () => {
-  const server = http.createServer(() => {});
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-  try {
-    await assert.rejects(weigh(`http://127.0.0.1:${port}`, [{ name: 'home', path: '/' }], { deadline: 3000 }),
-      /weighing \/ took longer than 3000 ms/);
-  } finally {
-    server.closeAllConnections();
-    await new Promise((resolve) => server.close(resolve));
   }
 });
 
@@ -1213,7 +1251,7 @@ test('a page\'s marks are timed in Chrome from navigation, a first visit each lo
     const pages = [{ name: 'home', path: '/' }, { name: 'plain', path: '/nothing' }, { name: 'again', path: '/again' }];
     const marks: Mark[] = [{ name: 'instruments' }, { name: 'ready', selector: 'body[data-ready]' }];
     const began = performance.now();
-    const timed = await timeMarks(s.url, pages, marks.map((m) => ({ ...m, page: 'home' })).concat([{ name: 'ready', page: 'again', selector: 'body[data-ready]' }]), { loads: 3 });
+    const timed = await timeMarks(s.url, pages, marks.map((m) => ({ ...m, page: 'home' })).concat([{ name: 'ready', page: 'again', selector: 'body[data-ready]' }]), { loads: 3, browser: await sharedBrowser() });
     const took = performance.now() - began;
     assert.equal(timed.length, 3);
     assert.deepEqual(timed[1], {});
@@ -1246,12 +1284,12 @@ test('a page that never sets its mark is given up at the deadline, saying what i
     // only as the probe asks the page for what it did before it gives up.
     let read = 0;
     const clock = () => s.asked.includes('/thrown') ? (read++, 20001) : 0;
-    await assert.rejects(timeMarks(s.url, [{ name: 'bad', path: '/bad' }], [{ name: 'instruments' }], { loads: 1, deadline: 20000, clock }),
+    await assert.rejects(timeMarks(s.url, [{ name: 'bad', path: '/bad' }], [{ name: 'instruments' }], { loads: 1, deadline: 20000, clock, browser: await sharedBrowser() }),
       /\/bad had no instruments in 20000 ms \(the page threw: Error: no instruments\)/);
     assert.ok(read > 0, 'the deadline was not counted on the clock given');
-    await assert.rejects(timeMarks(s.url, [{ name: 'gone', path: '/gone' }], [{ name: 'ready', selector: 'body' }], { loads: 1 }),
+    await assert.rejects(timeMarks(s.url, [{ name: 'gone', path: '/gone' }], [{ name: 'ready', selector: 'body' }], { loads: 1, browser: await sharedBrowser() }),
       /\/gone answered 404 to Chrome/);
-    await assert.rejects(timeMarks(s.url, [{ name: 'home', path: '/' }], [{ name: 'ready', selector: 'body[' }], { loads: 1 }),
+    await assert.rejects(timeMarks(s.url, [{ name: 'home', path: '/' }], [{ name: 'ready', selector: 'body[' }], { loads: 1, browser: await sharedBrowser() }),
       /the selector of ready: SyntaxError/);
   } finally {
     await s.close();
@@ -1259,10 +1297,11 @@ test('a page that never sets its mark is given up at the deadline, saying what i
 });
 
 test('--mark, --ideal and --main as a product\'s intuition gives them: its marks among what nerd reads, judged as it says', async () => {
+  await closeSharedBrowser();
   const s = await workingPage(100);
   const dir = mkdtempSync(join(tmpdir(), 'crux-probe-'));
   try {
-    const args = ['--url', s.url, '--page', 'home=/', '--tries', '2', '--loads', '2', '--mark', 'instruments', '--ready', 'body[data-ready]',
+    const args = ['--url', s.url, '--page', 'home=/', '--tries', '2', '--loads', '2', '--quiet', '150', '--mark', 'instruments', '--ready', 'body[data-ready]',
       '--ideal', 'home_ready_ms=800', '--main', 'home_ready_ms', '--json'];
     const run = await cli(dir, args);
     assert.equal(run.code, 0, run.stderr);

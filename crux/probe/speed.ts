@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HELP = `speed.ts [--url URL] [--page NAME=PATH]... [--pages FILE] [--baseline FILE] [--tries N]
-         [--mark [PAGE:]NAME[=SELECTOR]]... [--ready SELECTOR] [--loads N]
+         [--mark [PAGE:]NAME[=SELECTOR]]... [--ready SELECTOR] [--loads N] [--quiet MS]
          [--ideal NUMBER=VALUE]... [--main NUMBER] [--json] [--write-baseline]
 
 Measures, against the product at --url (or $NERD_URL), for each page it is given:
@@ -140,6 +140,12 @@ export interface ProbeOptions {
   marks?: Mark[];
   /** How many times each page that has a mark is loaded to time it. */
   loads?: number;
+  /** How long nothing is fetched before weighing stops, in milliseconds: 2000 unless said. */
+  quiet?: number;
+  /** Chrome instance to reuse across timeMarks and weigh; caller keeps ownership and closes it. */
+  browser?: Chrome;
+  /** More of Chrome's flags when probe starts Chrome itself. */
+  flags?: string[];
   /** What times the marks: Chrome, as timeMarks() does, unless a test gives its own. */
   time?: (url: string, pages: Page[], marks: Mark[]) => Promise<Record<string, number[]>[]>;
 }
@@ -153,6 +159,8 @@ export interface Weighed {
 export interface WeighOptions {
   /** Chrome's binary: $CHROME, or google-chrome. */
   chrome?: string;
+  /** Existing Chrome instance to reuse instead of starting a fresh process; caller closes it. */
+  browser?: Chrome;
   /** How long each page may take to be weighed, in milliseconds. */
   deadline?: number;
   /** How long nothing is fetched before the page is taken as whole, in milliseconds. */
@@ -164,6 +172,8 @@ export interface WeighOptions {
 export interface MarkOptions {
   /** Chrome's binary: $CHROME, or google-chrome. */
   chrome?: string;
+  /** Existing Chrome instance to reuse instead of starting a fresh process; caller closes it. */
+  browser?: Chrome;
   /** How many times each page is loaded. */
   loads?: number;
   /** How long each load may take to have its marks, in milliseconds. */
@@ -350,21 +360,28 @@ export async function probe(options: ProbeOptions): Promise<Measured[]> {
   } finally {
     fetcher.close();
   }
-  const timed: Record<string, number[]>[] = marks.length
-    ? await (options.time ?? ((url, pages, marks) => timeMarks(url, pages, marks, { loads: options.loads })))(options.url, options.pages, marks)
-    : options.pages.map(() => ({}));
-  const weighed = await (options.weigh ?? ((url, pages) => weigh(url, pages)))(options.url, options.pages);
-  return options.pages.flatMap((page, i) => [...measured[i], {
-    name: `${page.name}_weight`, unit: 'B', value: weighed[i].bytes, spread: [weighed[i].bytes, weighed[i].bytes] as [number, number],
-    better: 'lower' as const, worst: weightWorst(weighed[i].bytes), noise: 0,
-  }, ...marksOf(marks, page).map((m): Measured => {
-    const times = timed[i][m.name];
-    const kept = withoutNoise(times);
-    return {
-      name: `${page.name}_${m.name}_ms`, unit: 'ms', value: round(median(kept)), spread: quartiles(kept).map(round) as [number, number],
-      better: 'lower', worst: round(Math.max(...kept)), noise: times.length - kept.length, ideal: 1000,
-    };
-  })]);
+  const browser = options.browser ?? (marks.length && !options.time && !options.weigh
+    ? await Chrome.start(process.env.CHROME ?? 'google-chrome', [...QUIET_FLAGS, ...options.flags ?? []])
+    : undefined);
+  try {
+    const timed: Record<string, number[]>[] = marks.length
+      ? await (options.time ?? ((url, pages, marks) => timeMarks(url, pages, marks, { loads: options.loads, browser, flags: options.flags })))(options.url, options.pages, marks)
+      : options.pages.map(() => ({}));
+    const weighed = await (options.weigh ?? ((url, pages) => weigh(url, pages, { browser, quiet: options.quiet, flags: options.flags })))(options.url, options.pages);
+    return options.pages.flatMap((page, i) => [...measured[i], {
+      name: `${page.name}_weight`, unit: 'B', value: weighed[i].bytes, spread: [weighed[i].bytes, weighed[i].bytes] as [number, number],
+      better: 'lower' as const, worst: weightWorst(weighed[i].bytes), noise: 0,
+    }, ...marksOf(marks, page).map((m): Measured => {
+      const times = timed[i][m.name];
+      const kept = withoutNoise(times);
+      return {
+        name: `${page.name}_${m.name}_ms`, unit: 'ms', value: round(median(kept)), spread: quartiles(kept).map(round) as [number, number],
+        better: 'lower', worst: round(Math.max(...kept)), noise: times.length - kept.length, ideal: 1000,
+      };
+    })]);
+  } finally {
+    if (!options.browser) await browser?.end();
+  }
 }
 
 /**
@@ -393,8 +410,7 @@ export async function timeMarks(url: string, pages: Page[], marks: Mark[], optio
   const deadline = options.deadline ?? 60000;
   const timed: Record<string, number[]>[] = pages.map((page) => Object.fromEntries(marksOf(marks, page).map((m) => [m.name, []])));
   if (!pages.some((page) => marksOf(marks, page).length)) return timed;
-  const chrome = await Chrome.start(options.chrome ?? process.env.CHROME ?? 'google-chrome', options.flags ?? []);
-  try {
+  return withChrome(options, async (chrome) => {
     for (const [i, page] of pages.entries()) {
       const own = marksOf(marks, page);
       if (!own.length) continue;
@@ -404,9 +420,7 @@ export async function timeMarks(url: string, pages: Page[], marks: Mark[], optio
       }
     }
     return timed;
-  } finally {
-    await chrome.end();
-  }
+  });
 }
 
 // Before the page's own script: each of its marks told to the probe as it is set, by a binding, which Chrome hears
@@ -503,13 +517,31 @@ async function settle(s: (method: string, params?: object) => Promise<any>, cloc
 
 const SETTLE = 1000;
 
+// None of Chrome's own fetches beside the page's: its component updates, domain-reliability pings, and OptimizationGuide
+// model/hint downloads bloat shared Chrome profiles in TMPDIR by ~50 MB and stall Tracing.end (crux#47, crux#549).
+export const QUIET_FLAGS = [
+  '--disable-background-networking',
+  '--disable-component-update',
+  '--disable-domain-reliability',
+  '--disable-features=OptimizationHints,NetworkTimeServiceQuerying,OptimizationGuideModelDownloading,OptimizationHintsFetching,OptimizationTargetPrediction,Translate,MediaRouter,DialMediaRouteProvider',
+];
+
+async function withChrome<T>(
+  options: { chrome?: string; flags?: string[]; browser?: Chrome },
+  run: (chrome: Chrome) => Promise<T>,
+): Promise<T> {
+  if (options.browser) return run(options.browser);
+  const chrome = await Chrome.start(options.chrome ?? process.env.CHROME ?? 'google-chrome', [...QUIET_FLAGS, ...options.flags ?? []]);
+  try {
+    return await run(chrome);
+  } finally {
+    await chrome.end();
+  }
+}
+
 /** Each page of the product at url weighed in one Chrome, as a phone, one after another, each in a context of its own. */
 export async function weigh(url: string, pages: Page[], options: WeighOptions = {}): Promise<Weighed[]> {
-  // None of Chrome's own fetches beside the page's, as its updates of what it has: its net log, traced for each page,
-  // took seconds to end with them in it (crux#47).
-  const quiet = ['--disable-background-networking', '--disable-component-update'];
-  const chrome = await Chrome.start(options.chrome ?? process.env.CHROME ?? 'google-chrome', [...quiet, ...options.flags ?? []]);
-  try {
+  return withChrome(options, async (chrome) => {
     const weighed: Weighed[] = [];
     for (const page of pages) {
       const deadline = options.deadline ?? 120000;
@@ -519,9 +551,7 @@ export async function weigh(url: string, pages: Page[], options: WeighOptions = 
         weighOne(chrome, new URL(page.path, url).href, options.quiet ?? 2000, stop)).finally(() => { stop.now = true; }));
     }
     return weighed;
-  } finally {
-    await chrome.end();
-  }
+  });
 }
 
 // The headers whose value changes from one answer to the next whatever the product sends: Cloud Run's front end
@@ -972,7 +1002,8 @@ async function weighOne(chrome: Chrome, href: string, quiet: number, stop: { now
 const START = 60000;
 
 /** Chrome, headless, with a profile of its own, spoken to over its DevTools socket. */
-class Chrome {
+export class Chrome {
+  static starts = 0;
   listeners = new Set<(m: any) => void>();
   private process: ChildProcess;
   private dir: string;
@@ -1002,7 +1033,8 @@ class Chrome {
     this.failed.catch(() => {});
   }
 
-  static async start(binary: string, flags: string[]): Promise<Chrome> {
+  static async start(binary = process.env.CHROME ?? 'google-chrome', flags: string[] = QUIET_FLAGS): Promise<Chrome> {
+    Chrome.starts++;
     const chrome = new Chrome(binary, flags);
     try {
       const ws = await chrome.within(START, `Chrome did not start in ${START} ms`, new Promise<string>((resolve) => {
@@ -1166,6 +1198,8 @@ async function main(args: string[]) {
   const marks = marksFrom(args);
   const loads = Number(valueOf(args, '--loads') ?? '10');
   if (!Number.isInteger(loads) || loads < 1) throw new Error(`--loads wants a whole number above 0`);
+  const quiet = Number(valueOf(args, '--quiet') ?? '2000');
+  if (!Number.isInteger(quiet) || quiet < 0) throw new Error(`--quiet wants a whole number, 0 or more`);
   const judged = { ideals: idealsFrom(args), main: valueOf(args, '--main') };
   const names = numberNames(pages, marks);
   for (const name of [...Object.keys(judged.ideals), ...(judged.main ? [judged.main] : [])]) {
@@ -1174,7 +1208,7 @@ async function main(args: string[]) {
   const baselinePath = valueOf(args, '--baseline') ?? 'probe/speed.json';
   const write = args.includes('--write-baseline');
 
-  const numbers = await probe({ url, pages, tries, marks, loads });
+  const numbers = await probe({ url, pages, tries, marks, loads, quiet });
   let baselineFile: string | null = null;
   try {
     baselineFile = readFileSync(baselinePath, 'utf8');

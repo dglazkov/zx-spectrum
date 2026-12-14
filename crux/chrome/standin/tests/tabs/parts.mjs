@@ -67,3 +67,15 @@ notOne("is on a page of its own", async ({ context, browser, page }) => {
   await alone(page);
 });
 group("nor this", { why: "a group may say otherwise", tab: false })("takes the other's turn", ({ page }) => alone(page));
+
+group("reader", { why: "only Chrome says what it says of itself" })("a reader's says no webdriver", async ({ page }) => {
+  if ((await page.evaluate(() => navigator.webdriver)) !== false) throw new Error("navigator.webdriver was not false");
+});
+
+const asks = (url) => `fetch(${JSON.stringify(url)}).then((r) => r.text(), (e) => "refused")`;
+const answers = group("answers", { why: "what a tab asks of other servers", tab: true, each: true });
+answers("answers from recordings", async ({ page, context, browser }) => {
+  if (context !== browser.contexts()[0]) throw new Error("it was not on a tab");
+  if ((await page.evaluate(asks("https://api.example/first"))) !== "the first") throw new Error("not from the recording");
+});
+answers("asks what none answers", ({ page }) => page.evaluate(asks("https://unrecorded.example/x")));

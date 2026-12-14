@@ -133,7 +133,7 @@ export type Options = {
   tab?: boolean;
 };
 
-type GroupOptions = Pick<Options, "open" | "start" | "neutral" | "neutralName" | "viewport" | "context" | "warnings" | "each" | "tab"> & {
+type GroupOptions = Pick<Options, "limit" | "open" | "start" | "neutral" | "neutralName" | "viewport" | "context" | "warnings" | "each" | "tab"> & {
   /** The files its parts test, from the root, patterns as nerd.toml's: a change to one has them run, but for a part that says its own. */
   covers?: string[];
   /** Why its parts need a browser, where each would say the same. */
@@ -278,20 +278,58 @@ async function endTraces(here: Here) {
 let reading: string | null = null;
 const registered: Group[] = [];
 
+const GROUP_OPTION_KEYS: Record<keyof GroupOptions, true> = {
+  limit: true,
+  open: true,
+  start: true,
+  neutral: true,
+  neutralName: true,
+  viewport: true,
+  context: true,
+  warnings: true,
+  each: true,
+  tab: true,
+  covers: true,
+  why: true,
+  close: true,
+  alone: true,
+};
+
+const PART_OPTION_KEYS: Record<keyof PartOptions, true> = {
+  why: true,
+  limit: true,
+  reports: true,
+  context: true,
+  covers: true,
+};
+
+function checkOptionKeys(who: string, given: unknown, allowed: Record<string, true>, file: string) {
+  if (typeof given !== "object" || given === null || Array.isArray(given)) {
+    throw new Error(`${file}: ${who} options must be an object`);
+  }
+  for (const key of Object.keys(given)) {
+    if (!Object.hasOwn(allowed, key)) {
+      throw new Error(`${file}: ${who} has unknown option "${key}" (known: ${Object.keys(allowed).join(", ")})`);
+    }
+  }
+}
+
 /** A group of parts, in the file that calls it. Gives its `test`: test(title, { why, limit, reports, context, covers }, fn), or
  * test(title, fn) where the group says why, and fn takes what `Here` says and may give a line to say beside its ok. */
 export function group(name: string, options: GroupOptions = {}) {
   const file = reading;
   if (!file) throw new Error(`group "${name}" made outside a suite's file: the harness reads each .mjs in a suite's directory`);
+  checkOptionKeys(`group "${name}"`, options, GROUP_OPTION_KEYS, file);
   const made: Group = { ...options, name, file, covers: options.covers ?? [], own: [], parts: [] };
   registered.push(made);
   return function test(title: string, given: PartOptions | Fn, fn?: Fn) {
     const options = typeof given === "function" ? {} : given;
     const run = typeof given === "function" ? given : fn!;
+    checkOptionKeys(`"${title}"`, options, PART_OPTION_KEYS, file);
     const why = options.why ?? made.why;
     if (!why) throw new Error(`${file}: "${title}" does not say why it needs a browser ({ why: "…" }). If it does not need one, it is a unit test.`);
     if (made.parts.some((p) => p.title === title)) throw new Error(`${file}: two parts called "${title}"`);
-    made.parts.push({ title, why, limit: options.limit, reports: options.reports ?? [], context: options.context, covers: options.covers, own: [], fn: run });
+    made.parts.push({ title, why, limit: options.limit ?? made.limit, reports: options.reports ?? [], context: options.context, covers: options.covers, own: [], fn: run });
   };
 }
 
@@ -379,9 +417,9 @@ function atBase(root: string, base: string | undefined): ((file: string) => stri
 export function claimable(root: string, patterns: string[]): string[] {
   const walk = (from: string): string[] =>
     readdirSync(join(root, from), { withFileTypes: true }).flatMap((entry) => {
+      if (["node_modules", "target", ".git", "build", ".gradle"].includes(entry.name)) return [];
       const path = from ? `${from}/${entry.name}` : entry.name;
-      if (!entry.isDirectory()) return [path];
-      return ["node_modules", "target", ".git", "build", ".gradle"].includes(entry.name) ? [] : walk(path);
+      return entry.isDirectory() ? walk(path) : [path];
     });
   return walk("").filter((path) => covered(patterns, path));
 }
@@ -880,7 +918,14 @@ function howToRun(name: string, words: string[]): string {
  * where no part has the words. */
 async function choose(suite: Suite, name: string, root: string, words: string[]): Promise<{ chosen: Unit[]; because: string }> {
   if (words.length) {
-    const has = (g: Group, p: Part) => words.every((w) => `${g.name} ${p.title}`.toLowerCase().includes(w.toLowerCase()));
+    const has = (g: Group, p: Part) => {
+      const label = `${g.name} › ${p.title}`.toLowerCase();
+      const plain = `${g.name} ${p.title}`.toLowerCase();
+      return words.every((w) => {
+        const q = w.toLowerCase();
+        return label.includes(q) || plain.includes(q);
+      });
+    };
     const chosen = suite.groups.map((group) => ({ group, parts: group.parts.filter((p) => has(group, p)) })).filter((c) => c.parts.length);
     if (!chosen.length) {
       console.log(`No part of ${name} has the words "${words.join(" ")}". Its groups: ${suite.groups.map((g) => g.name).join(", ")}.`);
@@ -1113,7 +1158,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
   }
 
   const suite = await load(name, join(asPath(tests), name), root, defaults, runner);
-  const limitOf = (p: Part) => p.limit ?? suite.limit ?? 10;
+  const limitOf = (p: Part, g?: Group) => p.limit ?? g?.limit ?? suite.limit ?? 10;
   const parallel = suite.parallel ?? 4;
 
   if (listing) {
@@ -1121,7 +1166,10 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
     console.log(`${name}: ${suite.groups.length} groups, ${count} parts; a part may take ${suite.limit ?? 10}s unless it says`);
     for (const g of suite.groups) {
       console.log(`\n${g.name}  (covers ${g.own.join(", ")})`);
-      for (const p of g.parts) console.log(`  ${p.title}\n      why: ${p.why}${p.limit ? `; limit ${p.limit}s` : ""}${p.covers ? `; covers ${p.own.join(", ")}` : ""}`);
+      for (const p of g.parts) {
+        const limit = p.limit ?? g.limit;
+        console.log(`  ${p.title}\n      why: ${p.why}${limit !== undefined ? `; limit ${limit}s` : ""}${p.covers ? `; covers ${p.own.join(", ")}` : ""}`);
+      }
     }
     return await exit(0);
   }
@@ -1223,7 +1271,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
           console.log(`FAIL  ${label}\n      ${message.split("\n").join("\n      ")}`);
           continue;
         }
-        const limit = limitOf(p);
+        const limit = limitOf(p, group);
         const t0 = performance.now();
         const [from, kept0] = [wall(), kept()];
         waitsPast(here, limit);
