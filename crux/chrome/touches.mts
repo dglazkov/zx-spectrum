@@ -253,7 +253,7 @@ export function claimsOf(cases: Case[], text: (file: string) => string) {
   for (let more = true; more; ) {
     more = false;
     for (const h of helpers)
-      for (const [name, set] of through)
+      for (const [, set] of through)
         if (!set.has(h.name) && [...set].some((n) => n !== h.name && names(h.text, n))) {
           set.add(h.name);
           more = true;

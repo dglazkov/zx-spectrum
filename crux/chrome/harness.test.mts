@@ -29,7 +29,7 @@ let chromeLaunches = 0;
 after(() => {
   rmSync(scratch, { recursive: true, force: true });
   if (!wrong.length && touched.size === cases.length) {
-    assert.ok(chromeLaunches <= 12, `expected <= 12 Chrome launches across stand(), got ${chromeLaunches}`);
+    assert.ok(chromeLaunches <= 11, `expected <= 11 Chrome launches across stand(), got ${chromeLaunches}`);
   }
 });
 
@@ -96,7 +96,7 @@ async function compiledLoader() {
  * reported, in the order it did. */
 async function stand(args: string[], given: Record<string, string> = {}, runner = "tests/run.mjs") {
   const browserless =
-    new Set(["narrow", "order", "apart", "apartall", "granular", "together", "together-each", "after", "tabplain", "nested"]).has(args[0]) ||
+    new Set(["narrow", "order", "apart", "apartall", "granular", "together", "together-each", "after", "tabplain", "nested", "lonely"]).has(args[0]) ||
     args.includes("--chosen") ||
     given.STANDIN_BROWSER === "0";
   if (browserless) {
@@ -451,14 +451,14 @@ test("a suite that says a tab with no reader's Chrome is refused, not run on a p
   assert.deepEqual(parts, []);
 });
 
-test("what a page asks of other servers is answered from recordings, and what none answers fails the part", ["standin/tests/recorded", "standin/fixtures", "answerFrom"], async () => {
-  const { one, code, out } = await stand(["recorded"]);
+test("what a page asks of other servers is answered from recordings, and what none answers fails the part", ["standin/tests/pages", "standin/fixtures", "answerFrom"], async () => {
+  const { one, code, out } = await whole();
   assert.equal(code, 1);
   assert.equal(one("answers › answers from recordings").outcome, "passed", out);
   assert.equal(one("answers › answers some itself").outcome, "passed", out);
   assert.equal(one("answers › asks what none answers").outcome, "failed");
   assert.match(one("answers › asks what none answers").said!, /it asked https:\/\/unrecorded\.example\/x, which no recording answers/);
-}, "early");
+});
 
 const narrow = (changed: string) => stand(["narrow"], { NERD_CHANGED: `${changed}\n` });
 
@@ -802,6 +802,18 @@ test("a group's parts go in the order they went among the rest, with words too",
   assert.deepEqual(of(alone.parts.filter((p) => p.outcome === "passed").map((p) => p.part)), among);
 });
 
+test("one at a time, a group that goes alone still runs first, whatever the seed puts it, and the line says so (crux#586)", ["standin/tests/lonely", "ordered", "run"], async () => {
+  const given = ["1", "2", "3", "4", "5", "6", "7", "8"];
+  for (const n of given) {
+    const { code, out, parts } = await stand(["lonely", "--seed", n]);
+    assert.equal(code, 0, out);
+    const ran = parts.map((p) => p.part);
+    assert.equal(ran.length, 10, out);
+    assert.deepEqual(ran.slice(0, 2).map((p) => p.split(" › ")[0]), ["bench", "bench"], `${n}: ${ran.join(", ")}`);
+    assert.match(out, /lonely: 10 parts in 5 groups \(bench first, alone\):/, out);
+  }
+});
+
 test("about four side by side on one Chrome, each on a page of its own, what goes alone first, the longest first", ["standin/tests/sides", "longestFirst", "places", "current", "contextFor"], async () => {
   const sides = async (name: string, given: Record<string, string> = {}) => {
     const log = join(scratch, name);
@@ -821,7 +833,7 @@ test("about four side by side on one Chrome, each on a page of its own, what goe
   writeFileSync(usual, last.map((name, i) => `${JSON.stringify({ part: `${name} › meets`, seconds: 100 - i })}\n`).join(""));
   const longest = await sides("longest", { NERD_USUAL: usual, STANDIN_BROWSER: "0" });
   assert.deepEqual(longest.slice(2, 6).map((b) => b.name).filter((name) => last.includes(name)).sort(), [...last].sort(), "the longest first");
-}, "first");
+});
 
 test("parts side by side take Chrome's one trace in turn, each whole, and one a part left going or detached from is ended for the next (crux#211)", ["standin/tests/traces", "lastTrace", "takeTrace", "tracesOf", "tracesHeld", "oneTrace", "tracing", "tracesInTurn", "endTraces"], async () => {
   const log = join(scratch, "traces");
@@ -835,7 +847,7 @@ test("parts side by side take Chrome's one trace in turn, each whole, and one a 
   assert.equal(traces.length, 12, JSON.stringify(traces));
   assert.deepEqual(traces.slice(0, 4).map((t) => t.name).sort(), ["detached", "detached", "left", "left"], "the two alone first");
   for (let i = 0; i < traces.length; i += 2) assert.deepEqual([traces[i].trace, traces[i + 1].trace, traces[i + 1].name], ["from", "to", traces[i].name], JSON.stringify(traces));
-}, "first");
+});
 
 test("a wait as a page opens is not held to less than the opening is, and a hung opening says what it waited for", ["standin/tests/opening", "within", "Overran", "waitedFor", "FURTHEST", "opened", "waitsPast"], async () => {
   const { code, out, one } = await stand(["opening"]);
@@ -1039,7 +1051,7 @@ test("group limit applies to its parts and part limit overrides it, in --list an
   assert.match(saidFor("limited › part overrides group limit"), /after 0\.05s, its limit|its 0\.05s limit/);
   assert.match(saidFor("plain › uses suite limit"), /after 0\.05s, its limit|its 0\.05s limit/);
   assert.match(saidFor("plain › part overrides suite limit"), /after 0\.15s, its limit|its 0\.15s limit/);
-}, "early");
+});
 
 test("group and test reject unknown options when loading a suite", ["GROUP_OPTION_KEYS", "PART_OPTION_KEYS", "checkOptionKeys"], async () => {
   const [{ mkdirSync }, { pathToFileURL }] = await Promise.all([import("node:fs"), import("node:url")]);
@@ -1378,6 +1390,17 @@ test("firstFrame: the first test-file frame, skipping harness, dependencies, int
   assert.equal(firstFrame({ message: "harness only", stack: `Error: harness only\n    at inTime (${harnessFile}:457:20)\n    at node:internal/process:1:1` }, root), null);
   assert.equal(firstFrame({ message: "no stack" }, root), null);
 });
+
+test("standin probe prints usage and keeps a valid baseline shape", ["standin/probe.mjs", "standin/probe.json"], () => {
+  const out = execFileSync(process.execPath, [join(here, "standin/probe.mjs"), "--help"], { encoding: "utf8" });
+  assert.match(out, /usage: tsx ts\/chrome\/standin\/probe\.mjs/);
+  const baseline = JSON.parse(readFileSync(join(here, "standin/probe.json"), "utf8"));
+  assert.equal(baseline.main, "waits_suite_ms");
+  assert.deepEqual(
+    baseline.numbers.map((n: { name: string }) => n.name),
+    ["waits_suite_ms", "launch_hide_ms"],
+  );
+}, "early");
 
 // What every case runs on, so that a change to one runs them all: the stand-in's runner and pages, what the harness reads a
 // suite and runs a part by, and what this file starts a stand-in's run by.

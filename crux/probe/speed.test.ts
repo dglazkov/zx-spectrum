@@ -1111,7 +1111,7 @@ async function thirdParty(): Promise<{ url: string; asked: string[]; close(): Pr
 test('a page weighs the same from one visit to the next though a third party pads its frames, splits its bodies its own way, and sends its times whole or as references', async () => {
   const fonts = await thirdParty();
   const page = `<!doctype html>${icon}<link rel="stylesheet" href="${fonts.url}/a.css"><link rel="stylesheet" href="${fonts.url}/b.css"><p>the same page</p>`;
-  const server = http.createServer((req, res) => {
+  const server = http.createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'text/html', 'content-length': Buffer.byteLength(page) });
     res.end(page);
   });

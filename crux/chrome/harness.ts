@@ -38,7 +38,7 @@
 //   a part failed on, or left otherwise than it found it, is closed, and the next part starts on a fresh one.
 // - Groups, and the parts in each, go in an order shuffled from a seed the run says, to run it again.
 // - Groups run side by side (`parallel`, four when not said), the longest first by NERD_USUAL, a part not timed yet by
-//   its limit, in one process. A group that says `alone` runs first, with nothing beside it.
+//   its limit, in one process. A group that says `alone` runs first, with nothing beside it, one at a time too.
 // - A group that says `tab` opens a tab of a reader's Chrome, in the context it starts with, which the rest of its suite
 //   may run beside. Those tabs share a window, and only one of them is shown, so they go one at a time, of the four side
 //   by side; a tab, and what it opened, is closed where a page would be, and its context's routes go with it. The context
@@ -1182,7 +1182,8 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
     const sideBySide = Math.min(parallel, free.length + Math.min(tabs.length, 1));
     const count = units.reduce((n, u) => n + u.parts.length, 0);
     const alone = units.filter((u) => u.group.alone).map((u) => u.group.name);
-    const line = `${name}: ${count} parts in ${chosen.length} groups${sideBySide > 1 ? `, ${sideBySide} at a time${alone.length ? ` (${alone.join(", ")} first, alone)` : ""}${tabs.length ? ", one of them a reader's tab" : ""}` : ""}: ${because}`;
+    const first = alone.length ? ` (${alone.join(", ")} first, alone)` : "";
+    const line = `${name}: ${count} parts in ${chosen.length} groups${sideBySide > 1 ? `, ${sideBySide} at a time${first}${tabs.length ? ", one of them a reader's tab" : ""}` : first}: ${because}`;
     return { units, tabs, free, sideBySide, count, line };
   };
   if (choosing) {
@@ -1337,7 +1338,9 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
     await sideways(units.filter((u) => u.group.alone), 1);
     await Promise.all([sideways(tabs, 1), sideways(free.filter((u) => !u.group.alone), sideBySide - Math.min(tabs.length, 1))]);
   } else {
-    for (const u of units) await runUnit(u);
+    // One at a time, what goes alone still goes first, each in the seed's order (crux#586).
+    for (const u of units.filter((u) => u.group.alone)) await runUnit(u);
+    for (const u of units.filter((u) => !u.group.alone)) await runUnit(u);
   }
 
   await within(Promise.resolve(browser?.close()), 10, "Chrome was still closing").catch((e) => console.log(e.message));

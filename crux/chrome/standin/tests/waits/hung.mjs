@@ -53,7 +53,7 @@ test("an event and a click", async ({ page }) => {
 test("a poll, then a finally that asks the page", async ({ page }) => {
   try {
     for (;;) {
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      await new Promise((resolve) => setTimeout(resolve, 150));
       if (await page.evaluate("window.never")) break;
     }
   } finally {

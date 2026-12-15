@@ -150,16 +150,21 @@ async function asReader(started: Browser): Promise<Browser> {
   return browser;
 }
 
+export type HideOptions = {
+  /** How long, in ms, `hide` polls `document.visibilityState` before failing. Defaults to 5_000 ms. */
+  timeoutMs?: number;
+};
+
 /** Hides a page of a reader's Chrome, in `browser.contexts()[0]`, as a tab opened over it does, and gives that tab,
  * which the test closes, or leaves over it. A page of any other context, or of a Chrome not a reader's, stays shown, as
  * asReader says, and this fails, saying so. */
-export async function hide(page: Page): Promise<Page> {
+export async function hide(page: Page, { timeoutMs = 5_000 }: HideOptions = {}): Promise<Page> {
   const over = await page.context().newPage();
   await over.bringToFront();
   // Asked again and again, not by waitForFunction, which a page's policy refuses to run, and polls frames a hidden page
   // does not draw.
   for (let waited = 0; (await page.evaluate("document.visibilityState")) !== "hidden"; waited += 25) {
-    if (waited === 5_000) throw new Error(`${page.url()} stayed shown: only a page of a reader's first context is hidden`);
+    if (waited >= timeoutMs) throw new Error(`${page.url()} stayed shown: only a page of a reader's first context is hidden`);
     await sleep(25);
   }
   return over;

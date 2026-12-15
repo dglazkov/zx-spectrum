@@ -1,0 +1,37 @@
+{
+  "main": "waits_suite_ms",
+  "numbers": [
+    {
+      "name": "waits_suite_ms",
+      "unit": "ms",
+      "value": 8470,
+      "spread": [
+        8360,
+        8470
+      ],
+      "better": "lower",
+      "baseline": {
+        "value": 8470,
+        "worst": 8470
+      },
+      "ideal": 6000,
+      "noise": 0
+    },
+    {
+      "name": "launch_hide_ms",
+      "unit": "ms",
+      "value": 880,
+      "spread": [
+        860,
+        880
+      ],
+      "better": "lower",
+      "baseline": {
+        "value": 880,
+        "worst": 920
+      },
+      "ideal": 800,
+      "noise": 0
+    }
+  ]
+}

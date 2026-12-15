@@ -15,13 +15,17 @@ import { after, before, suite, test as one, type TestContext } from "node:test";
 import { skipFor } from "./touches.mts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import type { Browser, Page } from "playwright-core";
 import { chromeProcess, hide, launch, type Options, readerAgent } from "./launch.ts";
 
 // What uses the environment goes first, by `one`, with nothing beside it; the rest are held as the file is read, and run side by side at its end: node:test goes one at a time but in a suite that says otherwise.
 // Each case is skipped where what changed touches nothing this file tests (crux#227).
 const touched = skipFor("launch.test.mts");
-const cases: [string, (t: TestContext) => void | Promise<void>][] = [];
-const test = (name: string, fn: (t: TestContext) => void | Promise<void>) => void cases.push([name, fn]);
+type Wave = "shared" | "closing";
+const cases: [string, (t: TestContext) => void | Promise<void>, Wave][] = [];
+const test = (name: string, fn: (t: TestContext) => void | Promise<void>, wave: Wave = "closing") => void cases.push([name, fn, wave]);
+let launchChromeLaunches = 0;
+let ranCases = 0;
 
 /** Runs `f` with these in the environment, as `nerd test` would give them: in a case of `one`, as every launch reads it. */
 async function withEnv<T>(env: Record<string, string | undefined>, f: () => Promise<T>): Promise<T> {
@@ -37,9 +41,43 @@ async function withEnv<T>(env: Record<string, string | undefined>, f: () => Prom
   }
 }
 
+function launchCounted(options?: Options) {
+  launchChromeLaunches++;
+  return launch(options);
+}
+
 /** A Chrome for this test, closed at its end, whatever became of it: one closed already is closed to no effect. */
 async function chrome(t: TestContext, options?: Options) {
-  const browser = await launch(options);
+  const browser = await launchCounted(options);
+  t.after(() => browser.close());
+  return browser;
+}
+
+const shared = new Map<boolean, Promise<Browser>>();
+let firstContextTurn: Promise<void> = Promise.resolve();
+
+/** Serializes access to a shared reader Chrome's first context (`contexts()[0]`), whose tabs share one window. */
+function onFirstContext<T>(fn: () => Promise<T>): Promise<T> {
+  const run = firstContextTurn.then(fn, fn);
+  firstContextTurn = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+/** A Chrome shared across non-destructive cases of the same `reader` mode, closed by the `closed` case. */
+function sharedChrome(reader: boolean): Promise<Browser> {
+  let browser = shared.get(reader);
+  if (!browser) {
+    browser = launchCounted({ reader });
+    shared.set(reader, browser);
+  }
+  return browser;
+}
+
+/** Claims the shared Chrome for `reader` (or launches one if none ran yet) so `closed` can tear it down. */
+async function takeSharedChrome(t: TestContext, reader: boolean): Promise<Browser> {
+  const pending = shared.get(reader);
+  shared.delete(reader);
+  const browser = pending ? await pending : await launchCounted({ reader });
   t.after(() => browser.close());
   return browser;
 }
@@ -117,18 +155,19 @@ one("CHROME_ARGS and the test's own flags reach Chrome, and its sandbox stays on
 });
 
 test("Chrome as automation leaves it says so", async (t) => {
-  const browser = await chrome(t);
-  const page = await (await browser.newContext()).newPage();
+  const browser = await sharedChrome(false);
+  const context = await browser.newContext();
+  t.after(() => context.close());
+  const page = await context.newPage();
   await page.goto(`${base}automation`);
   assert.equal(await page.evaluate("navigator.webdriver"), true);
   assert.match(await page.evaluate<string>("navigator.userAgent"), /HeadlessChrome/);
   assert.match(asked.get("/automation")!["user-agent"]!, /HeadlessChrome/);
-});
+}, "shared");
 
 test("a reader's Chrome is not automation and not headless, in every context", async (t) => {
-  const browser = await chrome(t, { reader: true });
-  for (const context of [browser.contexts()[0], await browser.newContext()]) {
-    const page = await context.newPage();
+  const browser = await sharedChrome(true);
+  const check = async (page: Page) => {
     await page.goto(`${base}reader`);
     assert.equal(await page.evaluate("navigator.webdriver"), false);
     const headers = asked.get("/reader")!;
@@ -141,34 +180,56 @@ test("a reader's Chrome is not automation and not headless, in every context", a
     assert.match(said[0], /Chrome\/\d+\.0\.0\.0/);
     assert.match(said[3], /Google Chrome/);
     for (const s of said) assert.doesNotMatch(s, /headless/i);
-  }
+  };
+  await onFirstContext(async () => {
+    const page = await browser.contexts()[0].newPage();
+    try {
+      await check(page);
+    } finally {
+      await page.close();
+    }
+  });
+  const context = await browser.newContext();
+  t.after(() => context.close());
+  await check(await context.newPage());
   assert.match(readerAgent(browser.version()), new RegExp(`Chrome/${browser.version().split(".")[0]}\\.0\\.0\\.0 `));
   assert.match(readerAgent(browser.version(), true), /Android.*Chrome\/\d+\.0\.0\.0 Mobile/);
-});
+}, "shared");
 
-test("a reader's tab is hidden as a reader's is, and sends what it sends then", async (t) => {
-  const browser = await chrome(t, { reader: true });
-  const page = await browser.contexts()[0].newPage();
-  await page.goto(base);
-  await page.evaluate(`document.addEventListener("visibilitychange", () => navigator.sendBeacon("/hidden", document.visibilityState))`);
-  const sent = page.waitForRequest("**/hidden");
-  const over = await hide(page);
-  assert.equal((await sent).postData(), "hidden");
-  await over.close();
-  await page.bringToFront();
-  assert.equal(await page.evaluate("document.visibilityState"), "visible");
-});
+test("a reader's tab is hidden as a reader's is, and sends what it sends then", async () => {
+  const browser = await sharedChrome(true);
+  await onFirstContext(async () => {
+    const page = await browser.contexts()[0].newPage();
+    let over: Page | undefined;
+    try {
+      await page.goto(base);
+      await page.evaluate(`document.addEventListener("visibilitychange", () => navigator.sendBeacon("/hidden", document.visibilityState))`);
+      const sent = page.waitForRequest("**/hidden");
+      over = await hide(page);
+      assert.equal((await sent).postData(), "hidden");
+      await over.close();
+      over = undefined;
+      await page.bringToFront();
+      assert.equal(await page.evaluate("document.visibilityState"), "visible");
+    } finally {
+      await over?.close().catch(() => undefined);
+      await page.close().catch(() => undefined);
+    }
+  });
+}, "shared");
 
 test("a page that cannot be hidden fails, saying so, whatever its policy", async (t) => {
-  const browser = await chrome(t, { reader: true });
-  const page = await (await browser.newContext()).newPage();
+  const browser = await sharedChrome(true);
+  const context = await browser.newContext();
+  t.after(() => context.close());
+  const page = await context.newPage();
   await page.goto(`${base}strict`);
-  await assert.rejects(hide(page), /strict stayed shown/);
-});
+  await assert.rejects(hide(page, { timeoutMs: 300 }), /strict stayed shown/);
+}, "shared");
 
 test("closed, nothing of Chrome is left, its profile with it", async (t) => {
   for (const reader of [false, true]) {
-    const browser = await chrome(t, { reader });
+    const browser = await takeSharedChrome(t, reader);
     const running = await chromeProcess(browser);
     await (await (await browser.newContext()).newPage()).goto(base);
     assert.ok(existsSync(running.profile), running.profile);
@@ -183,7 +244,14 @@ test("closed, nothing of Chrome is left, its profile with it", async (t) => {
 const { NODE_TEST_CONTEXT: _, ...env } = process.env;
 const dies = join(import.meta.dirname, "dies.mts");
 const scratch = mkdtempSync(join(tmpdir(), "crux-launch-"));
-after(() => rmSync(scratch, { recursive: true, force: true }));
+after(async () => {
+  await Promise.all([...shared.values()].map(async (p) => (await p.catch(() => undefined))?.close().catch(() => undefined)));
+  shared.clear();
+  rmSync(scratch, { recursive: true, force: true });
+  if (!touched.skip && ranCases === cases.length) {
+    assert.ok(launchChromeLaunches <= 10, `expected <= 10 Chrome launches in launch.test.mts, got ${launchChromeLaunches}`);
+  }
+});
 
 /** Precompiles `dies.mts` and `launch.ts` once so child `death` runs skip `tsx` startup. */
 let diesLoader: string | undefined;
@@ -230,6 +298,7 @@ function compiledDiesLoader(): string {
 /** A test of its own that opens Chrome, in a temporary directory of its own, and dies by `how`: what it threw, or
  * `signal`, sent once Chrome is open. Every process of Chrome is gone; and it gives what asks what is left of the rest. */
 async function death(t: TestContext, as: string, how: string, signal?: NodeJS.Signals) {
+  launchChromeLaunches++;
   // In /tmp, not under the temporary directory nerd gives a test: Chrome's socket under it would be too long for a path.
   const tmp = mkdtempSync("/tmp/crux-chrome-dies-");
   const child = spawn(process.execPath, ["--import", compiledDiesLoader(), dies, as, how], {
@@ -271,6 +340,17 @@ for (const as of ["automation", "reader"]) {
   });
 }
 
-suite("side by side", { concurrency: 4 }, () => {
-  for (const [name, fn] of cases) one(name, touched, fn);
+suite("side by side", () => {
+  for (const wave of ["shared", "closing"] as const) {
+    suite(wave, { concurrency: 4 }, () => {
+      for (const [name, fn, w] of cases) {
+        if (w === wave) {
+          one(name, touched, (t) => {
+            ranCases++;
+            return fn(t);
+          });
+        }
+      }
+    });
+  }
 });
