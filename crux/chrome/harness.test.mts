@@ -15,10 +15,12 @@ import { basename, dirname, join } from "node:path";
 import { after, describe, test as one, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { granular as coarseCases, harnessRuns, partFiles, reader, type Shared, told } from "./touches.mts";
-import { cannotTab, chooseGroups, claimable, coarse, counted, covered, firstFrame, FURTHEST, held, Inconclusive, longestFirst, NEAR, ordered, ranOn, reach, RealTime, runsOn, Skip, type Span, STALLED, STRETCH, standsFor, TOGETHER, took, verdict, vite, within, worst } from "./harness.ts";
+import { cannotTab, chooseGroups, claimable, coarse, counted, covered, firstFrame, FURTHEST, held, Inconclusive, longestFirst, NEAR, ordered, ranOn, reach, RealTime, runsOn, Skip, type Span, STALLED, STRETCH, standsFor, TOGETHER, took, verdict, vite, within, worst, readSuite, type Suite } from "./harness.ts";
 
 // Held as the file is read, each with what it claims, and run side by side at its end: node:test goes one at a time but in
-// a suite that says otherwise.
+// a suite that says otherwise. To run one case, give node its name outside nerd, where NERD_CHANGED narrows nothing:
+// `tsx --test --test-name-pattern="WORDS OF ITS NAME" harness.test.mts`; where it says it skipped the case, as it does for
+// every case when `granular` fails (whose own failure the pattern hides), run it without the pattern to see why (crux#596).
 type Wave = "early" | "first";
 const cases: [string, string[], (t: TestContext) => void | Promise<void>, Wave?][] = [];
 const test = (name: string, claims: string[], fn: (t: TestContext) => void | Promise<void>, wave?: Wave) => void cases.push([name, claims, fn, wave]);
@@ -929,7 +931,52 @@ test("--list drains stdout over 64 KB when piped to a slow reader", ["exit"], as
   assert.match(out, /\ngroup-59\s+\(covers src\/group-59\/\*\*, tests\/big\/groups\.mjs\)\n[\s\S]*\n  part-24\n/);
 });
 
-test("--chosen prints chosen parts without NERD_TEST, serve, or Chrome, and checks words and granular", ["standin/tests/narrow", "standin/tests/apart", "standin/tests/granular", "standin/granular", "choose", "holdGranular", "exit"], async () => {
+test("--list and --chosen end quietly with status 0 when their reader closes the pipe after one line", ["quietWhenClosed"], async () => {
+  const [{ mkdirSync }, { pathToFileURL }] = await Promise.all([import("node:fs"), import("node:url")]);
+  // More than a pipe holds, so that the runner is still writing when the reader goes, as under `| head -n 1`.
+  const root = join(scratch, "closed-pipe");
+  const suiteDir = join(root, "tests/big");
+  mkdirSync(suiteDir, { recursive: true });
+  const harnessUrl = pathToFileURL(join(here, "harness.ts")).href;
+  writeFileSync(join(root, "tests/run.mjs"), `import { run } from ${JSON.stringify(harnessUrl)};\nawait run({ root: new URL("..", import.meta.url), tests: new URL(".", import.meta.url) });\n`);
+  writeFileSync(join(suiteDir, "suite.mjs"), "export default { browser: false };\n");
+  writeFileSync(
+    join(suiteDir, "groups.mjs"),
+    [
+      `import { group } from ${JSON.stringify(harnessUrl)};`,
+      "for (let g = 0; g < 60; g++) {",
+      '  const test = group(`group-${g}`, { covers: [`src/group-${g}/**`], why: "x".repeat(80) });',
+      '  for (let p = 0; p < 25; p++) test(`part-${p} ${"y".repeat(60)}`, () => {});',
+      "}",
+    ].join("\n"),
+  );
+  const loaderUrl = await compiledLoader();
+  const { NERD_TEST: _, ...outside } = env;
+  const firstLine = (flag: string) =>
+    new Promise<{ code: number | null; signal: string | null; line: string; err: string }>((resolve) => {
+      const child = spawn(process.execPath, ["--import", loaderUrl, join(root, "tests/run.mjs"), "big", flag], { env: outside, stdio: ["ignore", "pipe", "pipe"] });
+      let out = "";
+      let err = "";
+      child.stdout.on("data", (d) => {
+        out += d;
+        if (out.includes("\n")) child.stdout.destroy();
+      });
+      child.stderr.on("data", (d) => (err += d));
+      child.on("close", (code, signal) => resolve({ code, signal, line: out.split("\n")[0], err }));
+    });
+  for (const [flag, first] of [
+    ["--list", /^big: 60 groups, 1500 parts;/],
+    ["--chosen", /^big: 1500 parts in 60 groups/],
+  ] as const) {
+    const { code, signal, line, err } = await firstLine(flag);
+    assert.match(line, first, flag);
+    assert.equal(signal, null, `${flag} was killed by ${signal}: ${err}`);
+    assert.equal(code, 0, `${flag}: ${err}`);
+    assert.doesNotMatch(err, /EPIPE|\n\s+at /, `${flag} printed a stack trace`);
+  }
+});
+
+test("--chosen prints chosen parts without NERD_TEST, serve, or Chrome, and checks words and granular",["standin/tests/narrow", "standin/tests/apart", "standin/tests/granular", "standin/granular", "choose", "holdGranular", "exit"], async () => {
   const [{ mkdirSync }, { pathToFileURL }] = await Promise.all([import("node:fs"), import("node:url")]);
   const loaderUrl = await compiledLoader();
   const { NERD_TEST: _, ...outside } = env;
@@ -1083,6 +1130,112 @@ test("group and test reject unknown options when loading a suite", ["GROUP_OPTIO
   const badPart = await loadBad("part", 'const t = group("ok", { why: "check" });\nt("bad part", { bogus: true }, () => {});');
   assert.notEqual(badPart.code, 0);
   assert.match(badPart.out, /"bad part" has unknown option "bogus"/);
+});
+
+/** What `--list` prints of a suite, as data: each group's name and covers, and each part's title and the covers it says. */
+function listed(out: string) {
+  const groups: { name: string; own: string[]; parts: { title: string; own?: string[] }[] }[] = [];
+  for (const line of out.split("\n")) {
+    const header = line.match(/^(\S.*?) {2}\(covers (.*)\)$/);
+    const title = line.match(/^ {2}(\S.*)$/);
+    const why = line.match(/^ {6}why: .*?(?:; covers (.*))?$/);
+    if (header) groups.push({ name: header[1], own: header[2].split(", "), parts: [] });
+    else if (title) groups.at(-1)!.parts.push({ title: title[1] });
+    else if (why && why[1]) groups.at(-1)!.parts.at(-1)!.own = why[1].split(", ");
+  }
+  return groups;
+}
+
+/** What `fn` starts while it runs, counted in its own async context, so that what the cases beside it start is not:
+ * child processes (Chrome among them, as launch starts one), servers listening, and exits. */
+async function startedBy<T>(fn: () => Promise<T>) {
+  const [{ AsyncLocalStorage }, cp, { syncBuiltinESMExports }, net] = await Promise.all([import("node:async_hooks"), import("node:child_process"), import("node:module"), import("node:net")]);
+  const seen = new AsyncLocalStorage<{ children: string[]; listens: number; exits: number }>();
+  const store = { children: [] as string[], listens: 0, exits: 0 };
+  const kinds = ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"] as const;
+  const cjs = cp.default as unknown as Record<string, (...args: unknown[]) => unknown>;
+  const was = Object.fromEntries(kinds.map((k) => [k, cjs[k]]));
+  for (const k of kinds) cjs[k] = (...args: unknown[]) => (seen.getStore()?.children.push(String(args[0])), was[k](...args));
+  const listen = net.Server.prototype.listen;
+  net.Server.prototype.listen = function (this: InstanceType<typeof net.Server>, ...args: unknown[]) {
+    if (seen.getStore()) seen.getStore()!.listens++;
+    return (listen as (...a: unknown[]) => unknown).apply(this, args);
+  } as typeof listen;
+  const exit = process.exit;
+  process.exit = ((code?: number) => {
+    if (!seen.getStore()) return exit(code);
+    seen.getStore()!.exits++;
+    throw new Error(`exited with ${code}`);
+  }) as typeof process.exit;
+  // Named imports of node:child_process, the harness's among them, take the counting functions too.
+  syncBuiltinESMExports();
+  try {
+    const value = await seen.run(store, fn);
+    return { value, children: store.children.length, browsers: store.children.filter((c) => /chrom/i.test(c) || c === process.env.CHROME).length, listens: store.listens, exits: store.exits };
+  } finally {
+    for (const k of kinds) cjs[k] = was[k];
+    net.Server.prototype.listen = listen;
+    process.exit = exit;
+    syncBuiltinESMExports();
+  }
+}
+
+/** A suite as read, without its functions: what selection and --list go by. */
+const shape = (suite: Suite) => ({
+  name: suite.name,
+  shared: suite.shared,
+  groups: suite.groups.map((g) => ({ name: g.name, file: g.file, own: g.own, parts: g.parts.map((p) => ({ title: p.title, why: p.why, own: p.own, covers: p.covers })) })),
+});
+
+test("readSuite gives the groups and parts --list prints, starting nothing, and again in the same process (crux#599)", ["standin/tests/apart", "standin/tests/narrow", "readSuite", "chooseGroups"], async () => {
+  const at = { root: join(here, "standin"), tests: join(here, "standin/tests") };
+  for (const name of ["apart", "narrow"]) {
+    const { value: suite, children, browsers, listens, exits } = await startedBy(() => readSuite(at, name));
+    assert.deepEqual({ children, browsers, listens, exits }, { children: 0, browsers: 0, listens: 0, exits: 0 }, name);
+    const { code, out } = await stand([name, "--list"]);
+    assert.equal(code, 0, out);
+    const list = listed(out);
+    assert.ok(list.length >= 2, `${name}: --list read as ${JSON.stringify(list)} from ${out}`);
+    assert.deepEqual(
+      suite.groups.map((g) => ({ name: g.name, own: g.own, parts: g.parts.map((p) => ({ title: p.title, ...(p.covers ? { own: p.own } : {}) })) })),
+      list,
+      name,
+    );
+    for (const g of suite.groups) {
+      assert.equal(g.file, join(at.tests, name, g.own.at(-1)!.split("/").at(-1)!), `${name}: ${g.name}'s file`);
+      for (const p of g.parts) if (!p.covers) assert.deepEqual(p.own, g.own, `${name}: ${g.name} › ${p.title} goes by its group's`);
+    }
+    assert.ok(suite.shared.includes("tests/run.mjs") && suite.shared.includes(`tests/${name}/suite.mjs`), JSON.stringify(suite.shared));
+    const again = await readSuite(at, name);
+    assert.deepEqual(shape(again), shape(suite), `${name}, read again`);
+    assert.notEqual(again.groups[0], suite.groups[0], "read afresh, not handed the first read's groups");
+  }
+  const apart = await readSuite(at, "apart");
+  assert.deepEqual(chooseGroups(apart, ["src/wide/a.ts"]).chosen.map(({ group, parts }) => [group.name, parts.map((p) => p.title)]), [["wide", ["says its own"]]]);
+});
+
+test("readSuite refuses what run refuses, leaves nothing for the next read, and reads a file as it is now (crux#599)", ["standin/tests/together", "standin/tests/together-each", "readSuite"], async () => {
+  const [{ mkdirSync }, { pathToFileURL }] = await Promise.all([import("node:fs"), import("node:url")]);
+  const at = { root: join(here, "standin"), tests: join(here, "standin/tests") };
+  for (const name of ["together", "together-each"]) await assert.rejects(readSuite(at, name), /shares\.mjs: a part says its covers, and its group shares one page: say `each`/, name);
+
+  const root = join(scratch, "read-again");
+  const dir = join(root, "tests/changes");
+  mkdirSync(dir, { recursive: true });
+  const harnessUrl = pathToFileURL(join(here, "harness.ts")).href;
+  writeFileSync(join(root, "tests/run.mjs"), "");
+  writeFileSync(join(dir, "suite.mjs"), "export default { browser: false };\n");
+  const groups = (body: string) => writeFileSync(join(dir, "groups.mjs"), `import { group } from ${JSON.stringify(harnessUrl)};\n${body}\n`);
+  const names = async () => (await readSuite({ root, tests: join(root, "tests") }, "changes")).groups.map((g) => [g.name, g.own, g.parts.map((p) => p.title)]);
+  groups('group("one", { why: "a stand-in\'s", covers: ["src/one"] })("a", () => {});\ngroup("one", { why: "a stand-in\'s" })("b", () => {});');
+  await assert.rejects(readSuite({ root, tests: join(root, "tests") }, "changes"), /groups\.mjs: two groups called "one"/);
+  groups('group("one", { why: "a stand-in\'s", covers: ["src/one"] })("a", () => {});\nthrow new Error("half read");');
+  await assert.rejects(readSuite({ root, tests: join(root, "tests") }, "changes"), /half read/);
+  groups('group("one", { why: "a stand-in\'s", covers: ["src/one"] })("a", () => {});');
+  assert.deepEqual(await names(), [["one", ["src/one", "tests/changes/groups.mjs"], ["a"]]], "the half-read file's group is not this read's");
+  groups('group("two", { why: "a stand-in\'s", covers: ["src/two"] })("b", () => {});');
+  assert.deepEqual(await names(), [["two", ["src/two", "tests/changes/groups.mjs"], ["b"]]]);
+  await assert.rejects(readSuite({ root, tests: join(root, "tests"), runner: join(root, "elsewhere.mjs") }, "changes"), /elsewhere\.mjs is not there/);
 });
 
 test("planWaves: places early cases in wave 1 and first cases ahead of the rest in wave 2", [], () => {
@@ -1406,7 +1559,7 @@ test("standin probe prints usage and keeps a valid baseline shape", ["standin/pr
 // suite and runs a part by, and what this file starts a stand-in's run by.
 const SHARED: Shared = {
   files: ["standin/tests/run.mjs", "standin/serve.mjs"],
-  declarations: ["run", "load", "group", "reading", "registered"],
+  declarations: ["run", "load", "loadAlone", "afresh", "imported", "reads", "group", "reading", "registered"],
   helpers: ["cases", "test", "here", "scratch", "runs", "chromeLaunches", "free", "waiting", "lightFree", "lightWaiting", "standLoader", "compiledLoader", "stand"],
 };
 

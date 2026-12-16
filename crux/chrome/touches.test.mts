@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { suite, test as one, type TestContext } from "node:test";
-import { blocks, changedLines, fileRuns, granular, harnessRuns, imported, names, type Shared, skipFor, told, touched } from "./touches.mts";
+import { blocks, changedLines, claimsOf, code, fileRuns, granular, harnessRuns, imported, names, type Shared, skipFor, told, touched } from "./touches.mts";
 
 // Each case is skipped where what changed touches nothing this file tests.
 const skip = skipFor("touches.test.mts");
@@ -183,6 +183,11 @@ test("granular: what no case claims, and what more than a quarter of them claim 
   assert.deepEqual(wrong, ["harness.ts's run is claimed by no case: claim it in the cases that test it"]);
   const wide = four.map((c) => ({ ...c, claims: c.name === "the third" || c.name === "a fourth" ? ["three"] : c.claims }));
   assert.match(judge(wide, { ...none, declarations: ["run"] }).join(), /harness\.ts's three runs 3 of the 4 cases, more than 25%/);
+  assert.match(
+    judge(wide, { ...none, declarations: ["run"] }).join(),
+    /harness\.ts's three runs 3 of the 4 cases, more than 25%: split what holds them, or say it is shared; claimed by "the second's \\"name\\"", "the third", "a fourth"$/,
+    "naming the cases that claim it",
+  );
   assert.deepEqual(judge(wide, { ...none, declarations: ["run", "three"] }), [], "unless it is shared");
   assert.match(judge(four, { ...none, declarations: ["run"] }, ["standin/tests/order/groups.mjs"]).join(), /standin\/tests\/order\/groups\.mjs is claimed by no case/);
   assert.deepEqual(judge(four, { ...none, declarations: ["run"] }, ["standin/tests/waits/hung.mjs", "launch.ts", "package.json", "harness.ts", "launch.test.mts"]), []);
@@ -194,6 +199,24 @@ test("granular: what no case claims, and what more than a quarter of them claim 
   const said = granular(helped, { ...none, declarations: ["run"] }, [], (f) => widely[f]);
   assert.match(said.join(), /harness\.test\.mts's runs runs 2 of the 4 cases/, "by way of wrapped");
   assert.deepEqual(granular(helped, { ...none, declarations: ["run"], helpers: ["runs", "wrapped"] }, [], (f) => widely[f]), []);
+});
+
+test("claimsOf: a helper said in a template's text is not claimed, and one in its ${…} is", () => {
+  const said: Record<string, string> = {
+    ...files,
+    "harness.test.mts": `${TESTS}\ntest("a fourth", [], () => {\n  const line = \`the runs, and \\\`wrapped\\\` too\`;\n});\ntest("a fifth", [], () => {\n  const line = \`a \${{ x: \`\${runs()}\` }.x} b\`;\n});\n`,
+  };
+  const claims = claimsOf([...cases3, { name: "a fourth", claims: [] }, { name: "a fifth", claims: [] }], (f) => said[f]);
+  assert.deepEqual(claims.get("a fourth")!.helpers, [], "words of a template, an escaped backtick among them");
+  assert.deepEqual(claims.get("a fifth")!.helpers, ["runs"], "code in a ${…}, nested");
+  assert.deepEqual(claims.get("the second's \"name\"")!.helpers.sort(), ["runs", "wrapped"], "code as it was");
+});
+
+test("code: comments, strings, regular expressions and template text out; a template's ${…} and division in", () => {
+  assert.equal(code("a(`x ${b} y`, 'c', \"d\") // e"), 'a(`${b}`, "", "")  ');
+  assert.equal(code("x = /`[/`]stand/g; y = a / b / c; z = `${ { k: 1 }.k }w`;"), "x = //g; y = a / b / c; z = `${ { k: 1 }.k }`;");
+  assert.equal(code("return /'/.test(s) ? `\n${f(`${g}`)}\n` : h;"), "return //.test(s) ? `\n${f(`${g}`)}\n` : h;");
+  assert.equal(code("/* a\n b */ c `\nd\n`"), "  c `\n\n`", "lines a template spans are kept, as a block's are not");
 });
 
 test("a claim of what is not there is refused", () => {

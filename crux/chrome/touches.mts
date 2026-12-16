@@ -124,9 +124,75 @@ export function imported(text: string): Set<string> {
   return names;
 }
 
-/** `text` with its comments and the words of its plain strings taken out: what its code names. */
+/** `text` with its comments, the words of its strings and regular expressions, and the text of its template strings taken
+ * out: what its code names. What is inside a template's `${…}` is code, and kept (crux#596). */
 export function code(text: string): string {
-  return text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, (m) => (m.startsWith("/") ? " " : '""'));
+  let out = "";
+  // Where each open `${…}` is, by the depth of braces inside it: a `}` at depth 0 goes back to its template's text.
+  const holes: number[] = [];
+  // Whether a `/` here starts a regular expression rather than dividing: after an operator, a bracket or a keyword.
+  const regexAfter = (s: string) => /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|do|else|in|of|void|yield|await|delete|new))\s*$/.test(s);
+  let i = 0;
+  const skipQuoted = (end: string) => {
+    for (i++; i < text.length && text[i] !== end && text[i] !== "\n"; i++) if (text[i] === "\\") i++;
+    i++;
+  };
+  const template = () => {
+    // From just inside a backtick to the closing backtick or the start of a `${`, keeping its lines.
+    for (; i < text.length; i++) {
+      if (text[i] === "\\") i++;
+      else if (text[i] === "`") {
+        out += "`";
+        i++;
+        return;
+      } else if (text[i] === "$" && text[i + 1] === "{") {
+        out += "${";
+        i += 2;
+        holes.push(0);
+        return;
+      } else if (text[i] === "\n") out += "\n";
+    }
+  };
+  while (i < text.length) {
+    const [ch, next] = [text[i], text[i + 1]];
+    if (ch === "/" && next === "/") {
+      while (i < text.length && text[i] !== "\n") i++;
+      out += " ";
+    } else if (ch === "/" && next === "*") {
+      const end = text.indexOf("*/", i + 2);
+      i = end < 0 ? text.length : end + 2;
+      out += " ";
+    } else if (ch === '"' || ch === "'") {
+      skipQuoted(ch);
+      out += '""';
+    } else if (ch === "/" && regexAfter(out)) {
+      // A regular expression's words are not code: its classes may hold a "/", and its text a quote or a backtick.
+      for (i++, out += "/"; i < text.length && text[i] !== "/" && text[i] !== "\n"; i++) {
+        if (text[i] === "\\") i++;
+        else if (text[i] === "[") while (++i < text.length && text[i] !== "]" && text[i] !== "\n") if (text[i] === "\\") i++;
+      }
+      out += "/";
+      i++;
+    } else if (ch === "`") {
+      out += "`";
+      i++;
+      template();
+    } else if (holes.length && (ch === "{" || ch === "}")) {
+      i++;
+      if (ch === "{") holes[holes.length - 1]++;
+      else if (holes[holes.length - 1]-- === 0) {
+        holes.pop();
+        out += "}";
+        template();
+        continue;
+      }
+      out += ch;
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out;
 }
 
 /** Whether `text`'s code names `name`, not as another's property. */
@@ -295,11 +361,13 @@ export function granular(cases: Case[], shared: Shared, files: string[], text = 
   const claims = claimsOf(cases, text);
   const most = cases.length / 4;
   const wrong: string[] = [];
-  const judge = (what: string, count: number, unclaimed = true) => {
-    if (!count && unclaimed) wrong.push(`${what} is claimed by no case: claim it in the cases that test it`);
-    if (count > most) wrong.push(`${what} runs ${count} of the ${cases.length} cases, more than 25%: split what holds them, or say it is shared`);
+  // The cases that claim it are named, so that a case whose claim tipped it over is found among them (crux#596).
+  const judge = (what: string, by: string[], unclaimed = true) => {
+    if (!by.length && unclaimed) wrong.push(`${what} is claimed by no case: claim it in the cases that test it`);
+    if (by.length > most)
+      wrong.push(`${what} runs ${by.length} of the ${cases.length} cases, more than 25%: split what holds them, or say it is shared; claimed by ${by.map((n) => JSON.stringify(n)).join(", ")}`);
   };
-  const count = (has: (c: { paths: string[]; declarations: string[]; helpers: string[] }) => boolean) => cases.filter((c) => has(claims.get(c.name)!)).length;
+  const count = (has: (c: { paths: string[]; declarations: string[]; helpers: string[] }) => boolean) => cases.filter((c) => has(claims.get(c.name)!)).map((c) => c.name);
   for (const file of files) {
     if (file === HARNESS || file === TESTS || SHARED.includes(file) || shared.files.some((s) => holds(s, file))) continue;
     if (Object.values(FILES).flat().some((c) => holds(c, file))) continue;

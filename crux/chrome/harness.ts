@@ -27,6 +27,11 @@
 //
 //   tests/run.mjs SUITE [words…] [--seed N] [--list] [--chosen]
 //
+//   // a product's unit test of which parts a change runs, in process, with nothing run: the groups --list prints
+//   import { chooseGroups, readSuite } from "../crux/chrome/harness.ts";
+//   const suite = await readSuite({ root: new URL("..", import.meta.url), tests: new URL(".", import.meta.url) }, "SUITE");
+//   chooseGroups(suite, ["web/src/library/list.ts"]).chosen;
+//
 // - words: only the parts whose group and title have every one of them.
 // - Without words, NERD_CHANGED chooses the parts that cover what changed, each by its group's covers, or by its own where
 //   it says them, and always its file; a change to what every group shares, or to an existing file no part claims, runs
@@ -156,9 +161,12 @@ type PartOptions = {
 };
 
 type Fn = (here: Here) => unknown;
-type Part = { title: string; why: string; limit?: number; reports: RegExp[]; context?: BrowserContextOptions; covers?: string[]; own: string[]; fn: Fn };
-type Group = GroupOptions & { name: string; file: string; covers: string[]; own: string[]; parts: Part[] };
-type Suite = Options & { name: string; dir: string; shared: string[]; part: string; groups: Group[] };
+/** A part as read: `own` is what a change to runs it, its covers (or its group's) and its file, from the root. */
+export type Part = { title: string; why: string; limit?: number; reports: RegExp[]; context?: BrowserContextOptions; covers?: string[]; own: string[]; fn: Fn };
+/** A group as read: `file` is where it was made, absolute; `own` is its covers and that file, from the root. */
+export type Group = GroupOptions & { name: string; file: string; covers: string[]; own: string[]; parts: Part[] };
+/** A suite as read: its options, what every group shares, from the root, and its groups in the order of their files. */
+export type Suite = Options & { name: string; dir: string; shared: string[]; part: string; groups: Group[] };
 
 /** The files of the harness's own directory that a suite runs on: itself, launch, which it imports, and what installs
  * their one dependency. The rest of the part, its own tests and their stand-ins, are its own test's, and run none of a
@@ -340,25 +348,49 @@ export function cannotTab(suite: Options, group: Pick<Options, "context" | "view
   return said ? "its group is on a tab, of a context Chrome made, which takes no context or viewport: say it to the page" : null;
 }
 
+/** How many times each file has been imported by `load`: a module is evaluated once, at its first import, so a file read
+ * again is imported afresh, under a query, and makes its groups again as it is now (crux#599). */
+const imported = new Map<string, number>();
+function afresh(file: string): string {
+  const href = pathToFileURL(file).href;
+  const times = imported.get(href) ?? 0;
+  imported.set(href, times + 1);
+  return times ? `${href}?read=${times}` : href;
+}
+
+/** The read going, which the next waits for: `reading` and `registered` are one file's at a time. */
+let reads: Promise<unknown> = Promise.resolve();
+
 /** A suite's options and groups, read from `dir`. `shared` gets what every group runs on. */
-async function load(name: string, dir: string, root: string, defaults: Options, runner: string): Promise<Suite> {
+function load(name: string, dir: string, root: string, defaults: Options, runner: string): Promise<Suite> {
+  const read = reads.then(() => loadAlone(name, dir, root, defaults, runner));
+  reads = read.catch(() => undefined);
+  return read;
+}
+
+async function loadAlone(name: string, dir: string, root: string, defaults: Options, runner: string): Promise<Suite> {
   const fromRoot = (file: string) => relative(root, file).split("\\").join("/");
   const files = readdirSync(dir).filter((f) => f.endsWith(".mjs")).sort();
   if (!files.includes("suite.mjs")) throw new Error(`${dir} has no suite.mjs`);
-  const options: Options = { ...defaults, ...(await import(pathToFileURL(join(dir, "suite.mjs")).href)).default };
+  const options: Options = { ...defaults, ...(await import(afresh(join(dir, "suite.mjs")))).default };
   const groups: Group[] = [];
-  for (const file of files.filter((f) => f !== "suite.mjs")) {
-    reading = join(dir, file);
-    await import(pathToFileURL(reading).href);
-    const read = registered.splice(0);
-    if (!read.length) throw new Error(`${reading} registers no group: a file in a suite is a group of parts, or its suite.mjs`);
-    for (const g of read) {
-      const file = fromRoot(g.file);
-      for (const p of g.parts) p.own = [...(p.covers ?? g.covers), file];
-      groups.push({ ...g, own: [...g.covers, file] });
+  try {
+    for (const file of files.filter((f) => f !== "suite.mjs")) {
+      reading = join(dir, file);
+      await import(afresh(reading));
+      const read = registered.splice(0);
+      if (!read.length) throw new Error(`${reading} registers no group: a file in a suite is a group of parts, or its suite.mjs`);
+      for (const g of read) {
+        const file = fromRoot(g.file);
+        for (const p of g.parts) p.own = [...(p.covers ?? g.covers), file];
+        groups.push({ ...g, own: [...g.covers, file] });
+      }
     }
+  } finally {
+    // A file that threw leaves nothing for the next read to find.
+    reading = null;
+    registered.length = 0;
   }
-  reading = null;
   for (const [i, g] of groups.entries()) {
     if (groups.findIndex((other) => other.name === g.name) !== i) throw new Error(`${g.file}: two groups called "${g.name}"`);
     const shares = !(g.each ?? options.each);
@@ -890,6 +922,15 @@ async function exit(code: number): Promise<never> {
   process.exit(code);
 }
 
+/** Ends a listing quietly, with status 0, once its reader has closed the pipe, as `head -n 1` does after its line: what is
+ * left to print has no one to read it (crux#596). Any other fault of stdout is thrown as it was. */
+function quietWhenClosed() {
+  process.stdout.on("error", (e: NodeJS.ErrnoException) => {
+    if (e.code !== "EPIPE") throw e;
+    process.exit(0);
+  });
+}
+
 /** Whether what a change touches is all a granular suite runs: asked before anything starts, as it says what is wrong
  * with the suite, which exits saying so. */
 async function holdGranular(suite: Suite & { granular: NonNullable<Options["granular"]> }, name: string, root: string, changes: string[]) {
@@ -1133,6 +1174,16 @@ function endOf(label: string, outcome: Result["outcome"], ms: number, waited: nu
 
 const asPath = (at: string | URL) => (at instanceof URL || at.startsWith("file:") ? fileURLToPath(at) : at);
 
+/** A suite's options and groups as `run` reads them, and checks them, with nothing run (crux#599): no Chrome, no server,
+ * no child process, and no exit. `root`, `tests` and the defaults are what the product's runner gives `run`; `runner` is
+ * that runner's file, which every group shares, `tests`'s run.mjs where not said. Each read imports the suite's files
+ * afresh, so a second read in one process gives the groups as the files are then. Throws what `run` would refuse. */
+export async function readSuite({ root: rootAt, tests, runner: runnerAt, ...defaults }: Options & { root: string | URL; tests: string | URL; runner?: string | URL }, name: string): Promise<Suite> {
+  const runner = asPath(runnerAt ?? join(asPath(tests), "run.mjs"));
+  if (!existsSync(runner)) throw new Error(`${runner} is not there: say the runner, which every group shares, as \`runner\``);
+  return await load(name, join(asPath(tests), name), asPath(rootAt), defaults, runner);
+}
+
 /** A runner of a product's suites: `root` is what every path in a group's covers is written from, and each directory
  * of `tests` with a suite.mjs is a suite. The rest are the defaults of every suite. Exits, 1 where a part failed. */
 export async function run({ root: rootAt, tests, ...defaults }: Options & { root: string | URL; tests: string | URL }): Promise<never> {
@@ -1160,6 +1211,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
   const suite = await load(name, join(asPath(tests), name), root, defaults, runner);
   const limitOf = (p: Part, g?: Group) => p.limit ?? g?.limit ?? suite.limit ?? 10;
   const parallel = suite.parallel ?? 4;
+  if (listing || choosing) quietWhenClosed();
 
   if (listing) {
     const count = suite.groups.reduce((n, g) => n + g.parts.length, 0);
