@@ -443,7 +443,7 @@ test("recordings answer a group's tab, what none answers fails its part, and tab
   assert.match(one("answers › asks what none answers").said!, /it asked https:\/\/unrecorded\.example\/x, which no recording answers/);
   const chosen = await stand(["tabs", "answers", "--chosen"]);
   assert.equal(chosen.code, 0, chosen.out);
-  assert.match(chosen.out, /^tabs: 2 parts in 1 groups: /);
+  assert.match(chosen.out, /tabs: 2 parts in 1 groups: /);
 }, "first");
 
 test("a suite that says a tab with no reader's Chrome is refused, not run on a page", ["standin/tests/tabplain", "cannotTab"], async () => {
@@ -700,7 +700,7 @@ test("claimable and holdGranular skip symlinked ignored directories such as node
     child.on("close", (code) => resolve({ code: code!, out }));
   });
   assert.equal(res.code, 0, res.out);
-  assert.match(res.out, /^sym: 4 parts in 1 groups, 4 at a time: every group\n/);
+  assert.match(res.out, /sym: 4 parts in 1 groups, 4 at a time: every group\n/);
 });
 
 test("granular makes each pattern once, however many files and parts it judges (crux#204)", ["glob", "made", "compiled"], () => {
@@ -966,7 +966,7 @@ test("--list and --chosen end quietly with status 0 when their reader closes the
     });
   for (const [flag, first] of [
     ["--list", /^big: 60 groups, 1500 parts;/],
-    ["--chosen", /^big: 1500 parts in 60 groups/],
+    ["--chosen", /^  group-\d+ › part-\d+ y+$/],
   ] as const) {
     const { code, signal, line, err } = await firstLine(flag);
     assert.match(line, first, flag);
@@ -981,15 +981,16 @@ test("--chosen prints chosen parts without NERD_TEST, serve, or Chrome, and chec
   const loaderUrl = await compiledLoader();
   const { NERD_TEST: _, ...outside } = env;
   const run = (runner: string, args: string[], given: Record<string, string> = {}) =>
-    new Promise<{ code: number; out: string }>((resolve) => {
+    new Promise<{ code: number; out: string; stdout: string; stderr: string }>((resolve) => {
       const child = spawn(process.execPath, ["--import", loaderUrl, runner, ...args], {
         env: { ...outside, CHROME: "/bin/false", ...given },
         stdio: ["ignore", "pipe", "pipe"],
       });
-      let out = "";
-      child.stdout.on("data", (d) => (out += d));
-      child.stderr.on("data", (d) => (out += d));
-      child.on("close", (code) => resolve({ code: code!, out }));
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (d) => (stdout += d));
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (code) => resolve({ code: code!, out: `${stderr}${stdout}`, stdout, stderr }));
     });
   const standinRun = join(here, "standin/tests/run.mjs");
 
@@ -999,29 +1000,40 @@ test("--chosen prints chosen parts without NERD_TEST, serve, or Chrome, and chec
 
   const changed = await run(standinRun, ["narrow", "--chosen"], { NERD_CHANGED: "src/one/a.ts\n" });
   assert.equal(changed.code, 0, changed.out);
-  assert.match(changed.out, /^narrow: 1 parts in 1 groups: one, for src\/one\/a\.ts\n  one › runs\n$/);
+  // stdout is the chosen parts alone, as nerd's selects reads it (nerd#2432); the summary is stderr's.
+  assert.equal(changed.stdout, "  one › runs\n");
+  assert.equal(changed.stderr, "narrow: 1 parts in 1 groups: one, for src/one/a.ts\n");
 
   const head = execFileSync("git", ["-C", join(here, "standin"), "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   const narrowed = await run(standinRun, ["narrow", "--chosen"], { NERD_CHANGED: "serve.mjs\n", NERD_BASE: head });
   assert.equal(narrowed.code, 0, narrowed.out);
-  assert.match(narrowed.out, /what changed stands for src\/two\/b\.ts, of serve\.mjs/);
-  assert.match(narrowed.out, /narrow: 1 parts in 1 groups: two, for src\/two\/b\.ts\n  two › runs\n/);
+  assert.match(narrowed.stderr, /what changed stands for src\/two\/b\.ts, of serve\.mjs/);
+  assert.match(narrowed.stderr, /narrow: 1 parts in 1 groups: two, for src\/two\/b\.ts\n$/);
+  assert.equal(narrowed.stdout, "  two › runs\n");
 
   const empty = await run(standinRun, ["narrow", "--chosen"], { NERD_CHANGED: "src/nothing.ts\n", NERD_BASE: head });
   assert.equal(empty.code, 0, empty.out);
-  assert.match(empty.out, /narrow: 0 parts in 0 groups: nothing, for what changed stands for nothing/);
+  assert.match(empty.stderr, /narrow: 0 parts in 0 groups: nothing, for what changed stands for nothing/);
+  assert.equal(empty.stdout, "", "a change that runs no part prints nothing on stdout, which nerd's selects takes as none");
+  const gone = await run(standinRun, ["narrow", "--chosen"], { NERD_CHANGED: "src/elsewhere/gone.ts\n" });
+  assert.equal(gone.code, 0, gone.out);
+  assert.match(gone.stderr, /narrow: 0 parts in 0 groups: nothing, for src\/elsewhere\/gone\.ts, which is gone/);
+  assert.equal(gone.stdout, "");
 
   const worded = await run(standinRun, ["apart", "--chosen", "one", "file"]);
   assert.equal(worded.code, 0, worded.out);
-  assert.match(worded.out, /^apart: 1 parts in 1 groups: the parts with "one file"\n  apart › says one file\n$/);
+  assert.equal(worded.stderr, 'apart: 1 parts in 1 groups: the parts with "one file"\n');
+  assert.equal(worded.stdout, "  apart › says one file\n");
 
   const missingWord = await run(standinRun, ["narrow", "--chosen", "nothing-has-this"]);
   assert.equal(missingWord.code, 1, missingWord.out);
   assert.match(missingWord.out, /No part of narrow has the words "nothing-has-this"/);
+  assert.equal(missingWord.stdout, "");
 
   const coarseRun = await run(standinRun, ["granular", "--chosen"], { STANDIN_GRANULAR: "granular/**,!granular/wide.ts" });
   assert.equal(coarseRun.code, 1, coarseRun.out);
   assert.match(coarseRun.out, /granular\/loose\.ts is claimed by no part/);
+  assert.equal(coarseRun.stdout, "");
 
   // A suite whose serve() throws and whose browser is Chrome (CHROME=/bin/false) never starts either under --chosen.
   const root = join(scratch, "chosen-no-launch");
@@ -1038,15 +1050,18 @@ test("--chosen prints chosen parts without NERD_TEST, serve, or Chrome, and chec
       'alpha("first", () => { throw new Error("part must not run"); });',
       'const beta = group("beta", { covers: ["src/beta/**"], why: "dry-run" });',
       'beta("second", () => { throw new Error("part must not run"); });',
+      'console.log("a suite module says this as it loads");',
     ].join("\n"),
   );
   const dryRun = join(root, "tests/run.mjs");
   const wholeDry = await run(dryRun, ["dry", "--chosen"]);
   assert.equal(wholeDry.code, 0, wholeDry.out);
-  assert.match(wholeDry.out, /^dry: 2 parts in 2 groups, 2 at a time: every group\n  alpha › first\n  beta › second\n$/);
+  assert.equal(wholeDry.stdout, "  alpha › first\n  beta › second\n", "what a suite module prints goes to stderr, not among the parts");
+  assert.equal(wholeDry.stderr, "a suite module says this as it loads\ndry: 2 parts in 2 groups, 2 at a time: every group\n");
   const oneDry = await run(dryRun, ["dry", "--chosen"], { NERD_CHANGED: "src/beta/file.ts\n" });
   assert.equal(oneDry.code, 0, oneDry.out);
-  assert.match(oneDry.out, /^dry: 1 parts in 1 groups: beta, for src\/beta\/file\.ts\n  beta › second\n$/);
+  assert.equal(oneDry.stdout, "  beta › second\n");
+  assert.match(oneDry.stderr, /dry: 1 parts in 1 groups: beta, for src\/beta\/file\.ts\n$/);
 });
 
 test("group limit applies to its parts and part limit overrides it, in --list and at runtime", ["exit", "within", "Overran"], async () => {
@@ -1438,10 +1453,20 @@ test("within: what was kept growing as fast as the clock, a hang still fails", [
 });
 
 test("within: a stall counted as the stretched limit comes stretches it further", [], async () => {
-  // Limit 100 ms, counted late, and stretched 340 ms; the work done at 500 ms, the rest counted late at that limit too.
-  let looks = 0;
-  const work = sleep(500, "done");
-  assert.equal(await within(work, 0.1, "still going", () => (looks++ < 2 ? 0 : looks < 5 ? 40 : 700)), "done");
+  // Limit 100 ms, counted late, and stretched 340 ms; the work done once the rest is counted late at that limit too. Its
+  // clock is the looks', not the machine's: a timer a busy machine fires late judges nothing (#610).
+  const at = [100, 100, 340, 340];
+  const stalls = [0, 40, 40, 700];
+  let [looks, time, done] = [0, 0, (_: string) => undefined as void];
+  const work = new Promise<string>((resolve) => (done = resolve));
+  const waited = () => {
+    const look = Math.min(looks++, at.length - 1);
+    time = at[look];
+    if (look === at.length - 1) done("done");
+    return stalls[look];
+  };
+  assert.equal(await within(work, 0.1, "still going", waited, 0, () => time), "done");
+  assert.equal(looks, 4);
 });
 
 test("reach: the limit alone on a machine that kept nothing, then three times it and what was kept, up to its end", [], () => {

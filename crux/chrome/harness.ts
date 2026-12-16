@@ -27,6 +27,12 @@
 //
 //   tests/run.mjs SUITE [words…] [--seed N] [--list] [--chosen]
 //
+//   # nerd.toml: an alone suite's selects, so that a change it runs no part for begins at once, not after the machine's
+//   # other tests (nerd#2432). --chosen prints each part a change would run on stdout, `group › title` one a line, and
+//   # nothing where none would; its summary goes to stderr. It loads the suite and starts no server or Chrome, and a
+//   # granular fault, words no part has, or any error exits non-zero.
+//   selects = "sh tests/tsx.sh tests/run.mjs SUITE --chosen"
+//
 //   // a product's unit test of which parts a change runs, in process, with nothing run: the groups --list prints
 //   import { chooseGroups, readSuite } from "../crux/chrome/harness.ts";
 //   const suite = await readSuite({ root: new URL("..", import.meta.url), tests: new URL(".", import.meta.url) }, "SUITE");
@@ -696,17 +702,18 @@ export function took(ms: number): string {
 export class Overran extends Error {}
 
 /** `work`, or a failure once it has had `seconds`, or as far as `reach` takes that where the machine has kept the run
- * from running since it began. What `work` does after that is left to it. */
-export function within<T>(work: Promise<T>, seconds: number, what: string, waited: () => number = kept, from = waited()): Promise<T> {
+ * from running since it began. What `work` does after that is left to it. `now` is the clock it judges by, in ms; its
+ * timers only say when to look. */
+export function within<T>(work: Promise<T>, seconds: number, what: string, waited: () => number = kept, from = waited(), now = () => performance.now()): Promise<T> {
   let timer: NodeJS.Timeout;
   work.catch(() => undefined);
-  const t0 = performance.now();
+  const t0 = now();
   let looked = false;
   let settled = false;
   const late = new Promise<never>((_, reject) => {
     const look = () => {
       const stalled = waited() - from;
-      const ran = performance.now() - t0;
+      const ran = now() - t0;
       const left = reach(seconds, stalled) - ran;
       if (left > 0) {
         looked = false;
@@ -870,16 +877,18 @@ function waitOf({ apiName, error }: Partial<Call>): string {
  * `finally` asks of a closed page, or a catch's own words, every call pending is named, as any of them may have held it
  * (crux#371). Where none was, as between a poll's looks, the first call to fail on the closed page is, or else the part's
  * own failure, as that of a wait begun as its page opened.
- * The part has a second to end, stretched as its limit was by what the machine keeps from it: synth-exp's dawn at a load
- * of 67 said nothing of a part held 1m56s (crux#226). One that has not ended by then says so, and where no call of its own
- * was pending, that what it waited for is not known, as nothing read is no news. */
-async function waitedFor(work: Promise<unknown>, calls: Calls, closing: () => Promise<void>): Promise<string> {
+ * The part has as long again as its limit to end, a second at most, stretched as its limit was by what the machine keeps
+ * from it: synth-exp's dawn at a load of 67 said nothing of a part held 1m56s (crux#226). What fails as its page closes
+ * ends within milliseconds of it, and a part held to a quarter second is not kept four times that for one that never
+ * does (crux#611). One that has not ended by then says so, and where no call of its own was pending, that what it waited
+ * for is not known, as nothing read is no news. */
+async function waitedFor(work: Promise<unknown>, calls: Calls, closing: () => Promise<void>, limit: number): Promise<string> {
   const pending = [...calls.pending];
   calls.failed = null;
   await closing();
   const ended = await within(
     work.then(() => null, (e: Error) => e),
-    1,
+    Math.min(limit, 1),
     "",
   ).catch(() => undefined);
   const thrown = pending.find((call) => call.error && call.error === ended);
@@ -1040,7 +1049,7 @@ async function opened(here: Here, suite: Suite, group: Group, closing: () => Pro
     try {
       return await within(work, opening, what, kept, from);
     } catch (e) {
-      if (e instanceof Overran) e.message += await waitedFor(work, calls, closing);
+      if (e instanceof Overran) e.message += await waitedFor(work, calls, closing, opening);
       throw e;
     }
   };
@@ -1060,7 +1069,7 @@ async function ranOut(doing: () => unknown, limit: number, closing: () => Promis
     return { detail: await within(work, limit, "still going", kept, from), failure: null };
   } catch (e) {
     const failure = e instanceof Error ? e : new Error(String(e));
-    if (failure instanceof Overran) failure.message += await waitedFor(work, calls, closing);
+    if (failure instanceof Overran) failure.message += await waitedFor(work, calls, closing, limit);
     return { detail: undefined, failure };
   }
 }
@@ -1197,6 +1206,9 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
   };
   const listing = take("--list", false) !== undefined;
   const choosing = take("--chosen", false) !== undefined;
+  // --chosen is nerd's selects (nerd#2432): its stdout is the chosen parts alone, so that printing none says none would
+  // run. All else it says, the summary, what a change stands for, a suite module's own words, goes to stderr.
+  if (choosing) console.log = (...said: unknown[]) => console.error(...said);
   const given = take("--seed", true);
   const [name, ...words] = args;
   if (!name) {
@@ -1239,8 +1251,8 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
     return { units, tabs, free, sideBySide, count, line };
   };
   if (choosing) {
-    console.log(summarize(chosen).line);
-    for (const { group, parts } of chosen) for (const p of parts) console.log(`  ${group.name} › ${p.title}`);
+    console.error(summarize(chosen).line);
+    for (const { group, parts } of chosen) for (const p of parts) process.stdout.write(`  ${group.name} › ${p.title}\n`);
     return await exit(0);
   }
 

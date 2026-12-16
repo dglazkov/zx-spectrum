@@ -4,15 +4,15 @@
     {
       "name": "waits_suite_ms",
       "unit": "ms",
-      "value": 8470,
+      "value": 6980,
       "spread": [
-        8360,
-        8470
+        6940,
+        7020
       ],
       "better": "lower",
       "baseline": {
-        "value": 8470,
-        "worst": 8470
+        "value": 6980,
+        "worst": 7160
       },
       "ideal": 6000,
       "noise": 0

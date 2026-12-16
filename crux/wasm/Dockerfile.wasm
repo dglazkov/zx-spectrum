@@ -9,10 +9,22 @@
 # in web/, built by `npm run build` into web/dist with the module at web/src/engine.wasm.
 #
 # The tests are not run here: they are nerd's (nerd.toml), run for what changed before a deploy.
+#
+# Each base image is pinned by its digest (crux#612), so that every build of a commit starts from the same bytes; the
+# tag beside it says what it was, and the digest is what is pulled. A pinned image takes its security fixes only when
+# its pin moves: to move one, pull the tag and read its digests,
+#
+#   podman pull IMAGE:TAG
+#   podman image inspect --format '{{.RepoDigests}}' IMAGE:TAG
+#
+# which name two: the one --format '{{.Digest}}' prints is this machine's platform alone; pin the other, the image
+# index's, which holds every platform. Put it after the tag as @sha256:DIGEST, and build the image again. crux's
+# `cargo run -p parts -- locked` refuses a FROM of a registry image with no digest.
+
 
 # The engine. Its Rust is the version its tests ran with: the tool's build is the same bytes wherever it is built, so
 # this stage makes the module the tests ran, where the toolchain is the same.
-FROM docker.io/library/rust:1.98.1-slim-bookworm AS wasm
+FROM docker.io/library/rust:1.98.1-slim-bookworm@sha256:ff521445a372125ed4f76e1453a1f8098f2d05332d1601d30db1c1f62757e730 AS wasm
 RUN rustup target add wasm32-unknown-unknown
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
@@ -26,7 +38,7 @@ RUN mkdir -p src && echo 'fn main() {}' > src/main.rs
 RUN cargo run --locked -q -p wasm -- build engine --out /wasm/engine.wasm
 
 # The pages, built around the module: Node, for the build alone.
-FROM docker.io/library/node:24.21.0-slim AS web
+FROM docker.io/library/node:24.21.0-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS web
 WORKDIR /src
 COPY web/package.json web/package-lock.json web/
 RUN cd web && npm ci --no-audit --no-fund
@@ -50,7 +62,7 @@ COPY src src
 RUN touch src/main.rs && cargo build --profile server --locked -p app && cp target/server/app /app && rm -rf target /usr/local/cargo/registry/cache
 
 # What runs: the server, and the built directory it serves, on the port in PORT.
-FROM gcr.io/distroless/cc-debian12
+FROM gcr.io/distroless/cc-debian12:latest@sha256:e5d81ddde149641e2a9ba55be4545bc125c67de07508b03ba4c22e6eb0ded5aa
 WORKDIR /srv
 COPY --from=server /app app
 # PRODUCT: the directory the pages' build writes.
