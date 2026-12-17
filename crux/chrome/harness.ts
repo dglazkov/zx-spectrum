@@ -27,6 +27,11 @@
 //
 //   tests/run.mjs SUITE [words…] [--seed N] [--list] [--chosen]
 //
+//   // a runner that needs the suite's name or words before it calls run reads them as run does (crux#621), and keeps
+//   // no list of the harness's flags: `runs` is false for a flag that only prints, as --list and --chosen
+//   import { run, runnerArgs } from "../crux/chrome/harness.ts";
+//   const { name, words, runs } = runnerArgs();
+//
 //   # nerd.toml: an alone suite's selects, so that a change it runs no part for begins at once, not after the machine's
 //   # other tests (nerd#2432). --chosen prints each part a change would run on stdout, `group › title` one a line, and
 //   # nothing where none would; its summary goes to stderr. It loads the suite and starts no server or Chrome, and a
@@ -45,6 +50,8 @@
 //   fails instead where a file that is there would run too much.
 //   A suite's `narrow` says what a change to a file stands for, read against NERD_BASE: a list of imports runs for its lines.
 //   Of the harness's own directory, what every group shares is `runsOn`; the rest, the part's own tests, stands for nothing.
+//   Of `runsOn`, the harness's own code (`sampling`) runs one part of each group, not all of them: its own tests hold what
+//   it does, and a part of every group holds it to each group's pages (crux#622).
 // - One Chrome for the run. Each group starts on a fresh page in a context of its own, or each part does (`each`). A page
 //   a part failed on, or left otherwise than it found it, is closed, and the next part starts on a fresh one.
 // - Groups, and the parts in each, go in an order shuffled from a seed the run says, to run it again.
@@ -73,14 +80,20 @@
 //   a runner's are the defaults of all its suites, and suite.mjs says what is its own.
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { MessageChannel, type MessagePort, receiveMessageOnPort, Worker } from "node:worker_threads";
 import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, ConsoleMessage, Page, Request, Route, WebError } from "playwright-core";
 import type { Options as ChromeOptions } from "./launch.ts";
+import { atBase, chooseGroups, claimable, coarse, covered, longestFirst, ordered, short, standsFor } from "./choose.ts";
+import { FURTHEST, Inconclusive, kept, Overran, overslept, RealTime, seen, sightings, Skip, took, verdict, wall, watch, within } from "./time.ts";
+
+// What a product imports of the harness, by the name it has always had here, from the files it is split into (crux#615):
+// time.ts, time and stalls; choose.ts, what a run chooses to run and in what order.
+export { chooseGroups, claimable, coarse, covered, longestFirst, ordered, standsFor } from "./choose.ts";
+export type { Late, Span } from "./time.ts";
+export { counted, delayed, FURTHEST, held, Inconclusive, inTime, NEAR, Overran, RealTime, reach, Skip, STALLED, STRETCH, TOGETHER, took, verdict, within, worst } from "./time.ts";
 
 type Fulfilled = NonNullable<Parameters<Route["fulfill"]>[0]>;
 
@@ -93,6 +106,12 @@ export type Recording = Fulfilled & { url: string | RegExp; answer?: (request: R
 export type Here = { page: Page; context: BrowserContext; browser: Browser; base: string };
 
 type Served = { base: string; close: () => unknown };
+
+/** What a run chose, as `serve` is given it (crux#620), shaped as `choose` holds it: `chosen`, each chosen group by its
+ * name with the titles of its chosen parts, both in the suite's order; and `whole`, as `after` is told it, where the run
+ * is every part of the suite, chosen by no words. Its keys are none a present `serve(opts)` reads (sound's reads `run`,
+ * `start`, `rawArgs` and `groups`), so that such a suite runs as before until it takes this in their place. */
+export type Chosen = { whole: boolean; chosen: { group: string; parts: string[] }[] };
 
 export type Options = {
   /** How many seconds a part may take, unless it says: 10 when not given. */
@@ -113,8 +132,10 @@ export type Options = {
    * not said. Each is judged before Chrome starts, by what a change would run and not by how long that takes, and a run
    * that breaks one fails. */
   granular?: { files: string[]; most?: number };
-  /** Starts what serves the pages, on a port it chooses, never one written down: `vite` for a dev server. */
-  serve?: () => Promise<Served>;
+  /** Starts what serves the pages, on a port it chooses, never one written down: `vite` for a dev server. It is given the
+   * harness's own choice of groups and parts, by words or by what changed, so that a suite that builds only what the
+   * chosen groups need reads it here and never chooses again; a `serve` that takes nothing serves all, as before. */
+  serve?: (chosen: Chosen) => Promise<Served>;
   /** Runs once the suite's parts, browser and server have ended, where any part ran; what it throws fails the run. */
   after?: (summary: { whole: boolean; parts: number; passed: number; failed: number; inconclusive: number }) => unknown;
   /** The page made ready, before each group's parts, or each part's. */
@@ -172,12 +193,18 @@ export type Part = { title: string; why: string; limit?: number; reports: RegExp
 /** A group as read: `file` is where it was made, absolute; `own` is its covers and that file, from the root. */
 export type Group = GroupOptions & { name: string; file: string; covers: string[]; own: string[]; parts: Part[] };
 /** A suite as read: its options, what every group shares, from the root, and its groups in the order of their files. */
-export type Suite = Options & { name: string; dir: string; shared: string[]; part: string; groups: Group[] };
+export type Suite = Options & { name: string; dir: string; shared: string[]; sampled?: string[]; part: string; groups: Group[] };
 
-/** The files of the harness's own directory that a suite runs on: itself, launch, which it imports, and what installs
- * their one dependency. The rest of the part, its own tests and their stand-ins, are its own test's, and run none of a
- * product's parts: a change to them alone stands for nothing, however wide the covers that gave it (crux#201). */
-export const runsOn = ["harness.ts", "launch.ts", "ready.sh", "package.json", "package-lock.json"];
+/** The files of the harness's own directory that a suite runs on: itself, time and choose, which it is split into,
+ * launch, which it imports, and what installs their one dependency. The rest of the part, its own tests and their
+ * stand-ins, are its own test's, and run none of a product's parts: a change to them alone stands for nothing, however
+ * wide the covers that gave it (crux#201). */
+export const runsOn = ["harness.ts", "time.ts", "choose.ts", "launch.ts", "ready.sh", "package.json", "package-lock.json"];
+
+/** Of `runsOn`, the harness's own code, which every part runs through but which `nerd test chrome` holds in its own cases:
+ * a change to it alone runs one part of each group of a suite, not every part (crux#622), and the rest are reported skipped.
+ * What installs Playwright (ready.sh and its package files) still runs all: a new Playwright may change any part. */
+export const sampling = (files: readonly string[] = runsOn) => files.filter((file) => file.endsWith(".ts"));
 
 /** `changed`, less the files of the part at `part` (its directory from the root) that no suite runs on. */
 export function ranOn(changed: string[], part: string): string[] {
@@ -406,393 +433,8 @@ async function loadAlone(name: string, dir: string, root: string, defaults: Opti
     if (refused) throw new Error(`${g.file}: ${refused}`);
   }
   const shared = [...(options.shared ?? []), fromRoot(join(dir, "suite.mjs")), ...runsOn.map((f) => fromRoot(join(import.meta.dirname, f))), fromRoot(runner)];
-  return { ...options, name, dir, shared, part: fromRoot(import.meta.dirname), groups };
-}
-
-const short = (list: string[]) => (list.length > 3 ? `${list.slice(0, 3).join(", ")} and ${list.length - 3} more` : list.join(", "));
-
-/** The parts `changed` (the changed files a test covers, as nerd gives them) call for, by group, and why: those that
- * cover one of them; all of them for a file every group shares, or an existing file (`exists`) no part claims, which is
- * said, so that it is given to the parts that test it. A deleted file no part covers runs nothing. Nothing changed: all
- * of them. */
-export function chooseGroups<G extends { name: string; parts: { own: string[] }[] }>(
-  suite: { shared: string[]; groups: G[] },
-  changed: string[],
-  exists: (file: string) => boolean = () => true,
-) {
-  const whole = suite.groups.map((group) => ({ group, parts: group.parts as G["parts"] }));
-  if (!changed.length) return { chosen: whole, because: "every group" };
-  const everyone = changed.filter((p) => covered(suite.shared, p));
-  const nobody = changed.filter((p) => exists(p) && !covered(suite.shared, p) && !suite.groups.some((g) => g.parts.some((part) => covered(part.own, p))));
-  if (everyone.length) return { chosen: whole, because: `every group, for ${short(everyone)}, which they all share` };
-  if (nobody.length) return { chosen: whole, because: `every group, for ${short(nobody)}, which no part covers: give it to the parts that test it (in their covers, or their group's)` };
-  const chosen = whole.map((c) => ({ ...c, parts: c.parts.filter((part) => changed.some((p) => covered(part.own, p))) as G["parts"] })).filter((c) => c.parts.length);
-  if (!chosen.length) return { chosen: [], because: `nothing, for ${short(changed)}, which ${changed.length === 1 ? "is" : "are"} gone` };
-  const hit = changed.filter((p) => exists(p) || suite.groups.some((g) => g.parts.some((part) => covered(part.own, p))));
-  const said = chosen.map(({ group, parts }) => (parts.length < group.parts.length ? `${group.name} (${parts.length} of its ${group.parts.length})` : group.name));
-  return { chosen, because: `${said.join(", ")}, for ${short(hit)}` };
-}
-
-/** `changed` with each file `narrow` names in place of what it says the file's change stands for, a file it gives null
- * for left as it is; `was` reads a file as it was at the base, null where it was not there. */
-export function standsFor(changed: string[], narrow: Options["narrow"], was: (file: string) => string | null, now: (file: string) => string | null): string[] {
-  const files = changed.flatMap((file) => (narrow?.[file] ? (narrow[file](was(file), now(file)) ?? [file]) : [file]));
-  return [...new Set(files)];
-}
-
-/** A file of the root's as it was at `base`, by git: null where it was not there. Undefined where git cannot read `base`
- * itself, which then narrows nothing. */
-function atBase(root: string, base: string | undefined): ((file: string) => string | null) | undefined {
-  const git = (...args: string[]) => spawnSync("git", ["-C", root, ...args], { encoding: "utf8", maxBuffer: 1 << 26 });
-  if (!base || git("cat-file", "-e", `${base}^{commit}`).status !== 0) return undefined;
-  return (file) => {
-    const shown = git("show", `${base}:./${file}`);
-    return shown.status === 0 ? shown.stdout : null;
-  };
-}
-
-/** The files under `root` that `patterns` take, by their paths from there, what is built or installed left out. */
-export function claimable(root: string, patterns: string[]): string[] {
-  const walk = (from: string): string[] =>
-    readdirSync(join(root, from), { withFileTypes: true }).flatMap((entry) => {
-      if (["node_modules", "target", ".git", "build", ".gradle"].includes(entry.name)) return [];
-      const path = from ? `${from}/${entry.name}` : entry.name;
-      return entry.isDirectory() ? walk(path) : [path];
-    });
-  return walk("").filter((path) => covered(patterns, path));
-}
-
-/** What keeps a suite from running only what a change touches, a line each: of `files`, one neither shared nor claimed
- * by a part, and one not shared that more than `most` of the parts claim. */
-export function coarse(suite: { shared: string[]; groups: { parts: { own: string[] }[] }[] }, files: string[], most = 0.25): string[] {
-  const parts = suite.groups.flatMap((g) => g.parts);
-  return [...new Set(files)].flatMap((file) => {
-    if (covered(suite.shared, file)) return [];
-    const claims = parts.filter((p) => covered(p.own, file)).length;
-    if (!claims) return [`${file} is claimed by no part: name it in the covers of the parts that test it`];
-    if (claims > parts.length * most) return [`${file} runs ${claims} of the ${parts.length} parts, more than ${Math.floor(most * 100)}%: split what holds them, or say it is shared`];
-    return [];
-  });
-}
-
-/** A generator of numbers in [0, 1) from a seed (mulberry32). */
-function numbers(from: number) {
-  let a = from >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function shuffled<T>(list: T[], random: () => number): T[] {
-  const out = [...list];
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
-    [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out;
-}
-
-const hash = (text: string) => [...text].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261);
-
-/** The groups chosen in an order from the seed. Each group's parts are in an order from the seed and its name alone, so
- * that one group run again, or the parts with some words, go in the order they went among the rest. */
-export function ordered<U extends { group: { name: string; parts: P[] }; parts: P[] }, P>(chosen: U[], seed: number): U[] {
-  return shuffled(chosen, numbers(seed)).map((c) => {
-    const all = shuffled(c.group.parts, numbers(seed ^ hash(c.group.name)));
-    return { ...c, parts: all.filter((p) => c.parts.includes(p)) };
-  });
-}
-
-/** The units in the order side by side hands them out: the longest first, so that the last to end ends soonest. A part
- * is as long as it usually takes (`usual`, seconds by "<group> › <title>", as nerd hands them over); one not timed yet
- * as long as its limit (`limitOf`), which puts its group early. */
-export function longestFirst<P extends { title: string }, U extends { group: { name: string }; parts: P[] }>(units: U[], usual: Record<string, number>, limitOf: (part: P) => number): U[] {
-  const length = (u: U) => u.parts.reduce((s, p) => s + (usual[`${u.group.name} › ${p.title}`] ?? limitOf(p)), 0);
-  return [...units].sort((a, b) => length(b) - length(a));
-}
-
-// --- The machine ---------------------------------------------------------------------------------------------------
-
-/** A moment that was late, as a frame that took too long: `ms` long, and `at` its end, in ms since the epoch, which in a
- * page is `performance.timeOrigin` and what `performance.now()` or a frame's time says. */
-export type Late = { at: number; ms: number };
-
-/** What the machine kept from the run between two looks, in ms, `from` and `to` as `Late` says `at`. */
-export type Span = { from: number; to: number; ms: number };
-
-/** A judgment of real time that did not hold: such a part measures the machine as well as the code. Failed while the
- * machine kept the run from running, it is inconclusive; failed on a machine that kept nothing from it, it fails. One
- * that says when it was `late` is judged by what the machine kept from the run near each of those moments, and fails
- * where it names none. */
-export class RealTime extends Error {
-  readonly late?: Late[];
-  constructor(message: string, late?: Late[]) {
-    super(message);
-    this.late = late;
-  }
-}
-
-/** `assert`, for a judgment of real time, and where it can say them, each moment that was `late`. */
-export function inTime(cond: unknown, message: string, late?: Late[]) {
-  if (!cond) throw new RealTime(message, late);
-}
-
-/** Thrown by a part whose suite knows that it measured the machine: reported inconclusive, with why. */
-export class Inconclusive extends Error {}
-
-/** Thrown by a part that cannot run here, as one whose fixture cannot be had: reported skipped, with why. */
-export class Skip extends Error {}
-
-/** How long, in ms, the run may be kept from running before a judgment of real time it fails is inconclusive: synth-exp's
- * tightest margin, an event stamped 30 ms from now. A part on a quiet machine is kept a few ms each second. */
-export const STALLED = 30;
-
-/** How long, in ms, what was kept is added up for `STALLED`: a wait here and a wait there make nothing late. */
-export const TOGETHER = 1000;
-
-/** How far, in ms, either side of a late moment what the machine kept counts against it: the page's clock is not ours. */
-export const NEAR = 50;
-
-/** How far a limit stretches at once on a machine that kept a part from running: with every core busy a chip also runs
- * slower, which no count sees. What the machine kept from it comes on top (`reach`). */
-export const STRETCH = 3;
-
-/** How far a limit stretches at its most: a page spinning on a busy machine keeps its own run waiting, so what was kept
- * grows as fast as the clock, and this is the end of it. zx-spectrum's web-page at 18:15 on Oct 31, waiting 76% of its
- * 8m33s, took 11 times what it takes on a quiet machine, which a part within its limit there would have just done. */
-export const FURTHEST = 10;
-
-/** How long, in ms, a limit of `seconds` gives a part the machine has kept from running for `waited` ms. */
-export function reach(seconds: number, waited: number): number {
-  const limit = seconds * 1000;
-  return waited < STALLED ? limit : Math.min(limit * STRETCH + waited, limit * FURTHEST);
-}
-
-/** Where Linux says what this run has waited for a CPU: the pressure stall information of its cgroup, which holds what
- * nerd's scope holds, its Chrome too. Null where the system does not say. */
-const pressure = (() => {
-  try {
-    const at = `/sys/fs/cgroup${/^0::(.*)$/m.exec(readFileSync("/proc/self/cgroup", "utf8"))?.[1]}/cpu.pressure`;
-    readFileSync(at);
-    return at;
-  } catch {
-    return null;
-  }
-})();
-
-/** What this run has waited for a CPU, in ms: null where the system does not say. */
-function cpuWaited(): number | null {
-  try {
-    return Number(/^some .*total=(\d+)/m.exec(readFileSync(pressure!, "utf8"))![1]) / 1000;
-  } catch {
-    return null;
-  }
-}
-
-/** By the thread `watch` starts: what this process has overslept, in ms, the turns taken at counting it, and the looks at
- * what it has waited for a CPU. */
-let overslept: Int32Array | null = null;
-
-/** What that thread has seen the machine keep from the run, and what it says it by. */
-const seen: Span[] = [];
-let seeing: MessagePort | null = null;
-
-/** Starts a thread that sleeps 10 ms at a time and counts what it overslept. A stall, as `nerd test --stalls` makes one
- * and a frozen machine does, holds a process with nothing waiting for a CPU, so the pressure above never sees it; and a
- * thread of its own is not late for what a part's synchronous code keeps the main thread from. It looks at the pressure
- * every 100 ms too, and says when it saw what the machine kept. */
-function watch() {
-  overslept = new Int32Array(new SharedArrayBuffer(12));
-  const { port1, port2 } = new MessageChannel();
-  seeing = port1;
-  const counts = `
-    const { workerData: { overslept, port, pressure } } = require("node:worker_threads");
-    const { readFileSync } = require("node:fs");
-    const idle = new Int32Array(new SharedArrayBuffer(4));
-    const wall = (at) => performance.timeOrigin + at;
-    const total = () => {
-      try {
-        return Number(/^some .*total=(\\d+)/m.exec(readFileSync(pressure, "utf8"))[1]) / 1000;
-      } catch {
-        return 0;
-      }
-    };
-    let [looked, waited] = [performance.now(), total()];
-    for (let from = performance.now(); ; ) {
-      Atomics.wait(idle, 0, 0, 10);
-      const now = performance.now();
-      const late = now - from - 10;
-      if (late >= 5) {
-        Atomics.add(overslept, 0, Math.round(late));
-        port.postMessage({ from: wall(from), to: wall(now), ms: late });
-      }
-      from = now;
-      if (now - looked >= 100) {
-        const all = total();
-        if (all > waited) port.postMessage({ from: wall(looked), to: wall(now), ms: all - waited });
-        [looked, waited] = [now, all];
-        Atomics.add(overslept, 2, 1);
-      }
-      Atomics.add(overslept, 1, 1);
-    }`;
-  new Worker(counts, { eval: true, workerData: { overslept, port: port2, pressure }, transferList: [port2], execArgv: [] }).unref();
-}
-
-/** Once the thread has counted all that has kept this run so far: what wakes a part as a stall ends may wake ahead of
- * it, by as long as a busy machine likes. It counts a turn after it read the clock, so the first turn from here may have
- * read it before now, and the second has not. `which` is 2 for its looks at the pressure, in place of its turns. */
-export async function counted(turns = overslept, which = 1) {
-  if (!turns) return;
-  const from = Atomics.load(turns, which);
-  while (Atomics.load(turns, which) - from < 2) await sleep(1); // the thread looked for, not a wait
-}
-
-/** How long, in ms, this run has been kept from running, all told. */
-const kept = () => (cpuWaited() ?? 0) + (overslept?.[0] ?? 0);
-
-/** Now, in ms since the epoch, as a page's `performance` says it. */
-const wall = () => performance.timeOrigin + performance.now();
-
-/** All the machine has been seen to keep from the run, once the thread has looked since now. */
-async function sightings(): Promise<Span[]> {
-  await counted();
-  await counted(overslept, 2);
-  for (let said = seeing && receiveMessageOnPort(seeing); said; said = receiveMessageOnPort(seeing!)) seen.push(said.message);
-  return seen;
-}
-
-/** The most the machine kept from the run in any `TOGETHER` ms between `from` and `to`. */
-export function worst(spans: Span[], from: number, to: number): number {
-  const during = spans.filter((s) => s.to > from && s.from < to).sort((a, b) => a.from - b.from);
-  let [most, sum, first] = [0, 0, 0];
-  for (const span of during) {
-    sum += span.ms;
-    while (span.from - during[first].from >= TOGETHER) sum -= during[first++].ms;
-    most = Math.max(most, sum);
-  }
-  return most;
-}
-
-/** Whether the machine delayed a late moment: near it, it kept the run from running for `STALLED` ms, or for half as long
- * as the moment took where that is less. */
-export function held({ at, ms }: Late, spans: Span[]): boolean {
-  const kept = spans.filter((s) => s.to > at - ms - NEAR && s.from < at + NEAR).reduce((sum, s) => sum + s.ms, 0);
-  return kept >= Math.min(STALLED, ms / 2) && kept > 0;
-}
-
-/** Those of `late` that the machine delayed, for a suite that allows some late moments and judges the rest. */
-export async function delayed<L extends Late>(late: L[]): Promise<L[]> {
-  const spans = await sightings();
-  return late.filter((moment) => held(moment, spans));
-}
-
-/** How long something took, as nerd says it: 1.9s, 24s, 3m05s. */
-export function took(ms: number): string {
-  const s = ms / 1000;
-  if (s < 10) return `${s.toFixed(1)}s`;
-  if (s < 60) return `${Math.round(s)}s`;
-  return `${Math.floor(s / 60)}m${String(Math.round(s % 60)).padStart(2, "0")}s`;
-}
-
-/** What `within` fails with: past its limit. */
-export class Overran extends Error {}
-
-/** `work`, or a failure once it has had `seconds`, or as far as `reach` takes that where the machine has kept the run
- * from running since it began. What `work` does after that is left to it. `now` is the clock it judges by, in ms; its
- * timers only say when to look. */
-export function within<T>(work: Promise<T>, seconds: number, what: string, waited: () => number = kept, from = waited(), now = () => performance.now()): Promise<T> {
-  let timer: NodeJS.Timeout;
-  work.catch(() => undefined);
-  const t0 = now();
-  let looked = false;
-  let settled = false;
-  const late = new Promise<never>((_, reject) => {
-    const look = () => {
-      const stalled = waited() - from;
-      const ran = now() - t0;
-      const left = reach(seconds, stalled) - ran;
-      if (left > 0) {
-        looked = false;
-        timer = setTimeout(look, Math.min(left, 250)); // the limit, looked at again as the machine may stretch it
-      } else if (!looked) {
-        looked = true;
-        void counted().then(() => settled || look()); // a stall that ended just now
-      } else if (stalled >= STALLED) reject(new Overran(`${what} after ${took(ran)}: its ${seconds}s limit, stretched as the machine kept it from running ${took(stalled)}`));
-      else reject(new Overran(`${what} after ${seconds}s, its limit`));
-    };
-    timer = setTimeout(look, seconds * 1000); // the limit, not a wait
-  });
-  return Promise.race([work, late]).finally(() => {
-    settled = true;
-    clearTimeout(timer);
-  });
-}
-
-/** What became of a part that threw `failure` (null: nothing), the machine having kept `spans` from the run, and the part
- * gone on between `from` and `to`. */
-export function verdict(failure: Error | null, spans: Span[], from: number, to: number): "passed" | "failed" | "inconclusive" | "skipped" {
-  if (!failure) return "passed";
-  if (failure instanceof Skip) return "skipped";
-  if (failure instanceof Inconclusive) return "inconclusive";
-  if (!(failure instanceof RealTime)) return "failed";
-  const machine = failure.late ? failure.late.length > 0 && failure.late.every((moment) => held(moment, spans)) : worst(spans, from, to) >= STALLED;
-  return machine ? "inconclusive" : "failed";
-}
-
-// --- Patterns of paths, as nerd matches them -------------------------------------------------------------------------
-
-/** A pattern made a regular expression, as nerd makes it: * is any part of one name, ** any part of the path, ? one
- * character, {a,b} either, a directory covers what is in it, and ! takes back what the patterns before it took. */
-function glob(given: string) {
-  let p = given.trim();
-  const back = p.startsWith("!");
-  if (back) p = p.slice(1);
-  p = p.replace(/^\.\//, "").replace(/^\//, "");
-  let re = "^";
-  let open = 0;
-  for (let i = 0; i < p.length; i++) {
-    const c = p[i];
-    if (p.startsWith("**/", i)) {
-      re += "(?:.*/)?";
-      i += 2;
-    } else if (p.startsWith("**", i)) {
-      re += ".*";
-      i++;
-    } else if (c === "*") re += "[^/]*";
-    else if (c === "?") re += "[^/]";
-    else if (c === "{") {
-      open++;
-      re += "(?:";
-    } else if (c === "}" && open > 0) {
-      open--;
-      re += ")";
-    } else if (c === "," && open > 0) re += "|";
-    else re += c.replace(/[.+^$()|[\]\\]/g, "\\$&");
-  }
-  return { re: new RegExp(`${re}(?:/.*)?$`), back };
-}
-
-/** Each pattern made once (crux#204): a whole run of a suite of 267 parts asks `covered` of every file for every part,
- * and making each pattern again on every call spent 7.5 s of synth-exp's before Chrome started. */
-const made = new Map<string, ReturnType<typeof glob>>();
-const compiled = (given: string) => {
-  let one = made.get(given);
-  if (!one) made.set(given, (one = glob(given)));
-  return one;
-};
-
-/** Whether `patterns` cover `path`: the last of them that matches it says. */
-export function covered(patterns: string[], path: string): boolean {
-  let yes = false;
-  for (const given of patterns) {
-    const { re, back } = compiled(given);
-    if (re.test(path)) yes = !back;
-  }
-  return yes;
+  const sampled = sampling().map((f) => fromRoot(join(import.meta.dirname, f)));
+  return { ...options, name, dir, shared, sampled, part: fromRoot(import.meta.dirname), groups };
 }
 
 // --- What a part uses ------------------------------------------------------------------------------------------------
@@ -829,7 +471,7 @@ async function answerFrom(context: BrowserContext, base: string, recordings: Rec
   await context.route("**/*", (route) => {
     const url = route.request().url();
     if (new URL(url).origin === origin) return route.fallback();
-    said.push({ words: `it asked ${url}, which no recording answers` });
+    said.push({ words: `it asked ${unqueried(url)}, which no recording answers` });
     return route.abort();
   });
   // Playwright tries the route added last first.
@@ -986,7 +628,9 @@ async function choose(suite: Suite, name: string, root: string, words: string[])
   }
   const { told, changes } = changesFor(suite, name, root);
   if (suite.granular) await holdGranular({ ...suite, granular: suite.granular }, name, root, changes);
-  return told.length && !changes.length ? { chosen: [], because: "nothing, for what changed stands for nothing" } : chooseGroups(suite, changes, (file) => existsSync(join(root, file)));
+  const now = (file: string) => (existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "");
+  const salt = changes.filter((file) => covered(suite.sampled ?? [], file)).map((file) => `${file}\n${now(file)}`).join("\n");
+  return told.length && !changes.length ? { chosen: [], because: "nothing, for what changed stands for nothing" } : chooseGroups(suite, changes, (file) => existsSync(join(root, file)), salt);
 }
 
 type Result = { label: string; outcome: ReturnType<typeof verdict>; ms: number; message?: string; where?: string };
@@ -1014,20 +658,32 @@ interface Said {
   of?: string;
 }
 
+/** An address as a failure or a report quotes it: its origin and path, without its query and fragment, which may hold a
+ * token or a signature (crux#373, crux#634). */
+function unqueried(url: string): string {
+  return url.split(/[?#]/)[0];
+}
+
+/** `words` with each http(s) address in them unqueried, as Chrome's own words quote one whole ("Access to fetch at
+ * 'https://…?access_token=…' …"), and a page's may. An address ends at a space, a quote or an angle bracket. */
+function unqueriedIn(words: string): string {
+  return words.replace(/https?:\/\/[^\s'"`<>]*/g, unqueried);
+}
+
 /** What Chrome says it could not load: its own words name no address, so that a part's failure told only a status, and
  * not which of a page's requests, or which of another part's (crux#373). Without its query, which may hold a token. */
 function asked(m: ConsoleMessage): string | undefined {
   const { url } = m.location();
-  return m.text().startsWith("Failed to load resource") && /^https?:/.test(url) ? url.split(/[?#]/)[0] : undefined;
+  return m.text().startsWith("Failed to load resource") && /^https?:/.test(url) ? unqueried(url) : undefined;
 }
 
 /** Hears, in `said`, what fails a part in any page of `context`, as its popups and its own pages are the part's too: an
  * error thrown, and an error written to the console, or a warning where `warnings` says. Gives what stops hearing. */
 function hear(context: BrowserContext, warnings: boolean | undefined, said: Said[]): () => void {
   const kinds = warnings ? ["error", "warning"] : ["error"];
-  const threw = (e: WebError) => said.push({ words: `pageerror: ${e.error().message}` });
+  const threw = (e: WebError) => said.push({ words: `pageerror: ${unqueriedIn(e.error().message)}` });
   const wrote = (m: ConsoleMessage) => {
-    if (kinds.includes(m.type()) && !/favicon/.test(`${m.text()} ${m.location().url}`)) said.push({ words: `console ${m.type()}: ${m.text()}`, of: asked(m) });
+    if (kinds.includes(m.type()) && !/favicon/.test(`${m.text()} ${m.location().url}`)) said.push({ words: `console ${m.type()}: ${unqueriedIn(m.text())}`, of: asked(m) });
   };
   context.on("weberror", threw);
   context.on("console", wrote);
@@ -1111,7 +767,7 @@ export function firstFrame(failure: { message?: string; stack?: string }, root =
   if (!stack) return null;
   const at = message ? stack.indexOf(message) : -1;
   const lines = (at >= 0 ? stack.slice(at + message.length) : stack).split("\n");
-  const harnessFiles = new Set(["harness.ts", "launch.ts"].flatMap((f) => [join(import.meta.dirname, f), join(import.meta.dirname, `${f}.mjs`)]));
+  const harnessFiles = new Set(["harness.ts", "time.ts", "choose.ts", "launch.ts"].flatMap((f) => [join(import.meta.dirname, f), join(import.meta.dirname, `${f}.mjs`)]));
   const boundary = new Set(["heard", "leftBy", "ranOut", "opened", "runUnit", "sideways", "run"]);
   for (const line of lines) {
     const trimmed = line.trim();
@@ -1193,24 +849,53 @@ export async function readSuite({ root: rootAt, tests, runner: runnerAt, ...defa
   return await load(name, join(asPath(tests), name), asPath(rootAt), defaults, runner);
 }
 
+/** Each flag a runner's command line may give `run`, and whether it takes a value: what `runnerArgs` takes out of the
+ * suite's name and words. A flag added here reaches every runner that reads its arguments with `runnerArgs` (crux#621). */
+export const flags: Readonly<Record<string, boolean>> = { "--list": false, "--chosen": false, "--seed": true };
+
+/** A runner's command line as `run` reads it: its suite's name, its words, and its flags. */
+export type RunnerArgs = {
+  name: string;
+  words: string[];
+  /** --list: prints the suite's groups and parts, and runs none. */
+  listing: boolean;
+  /** --chosen: prints the parts a change would run, and runs none (nerd's selects, nerd#2432). */
+  choosing: boolean;
+  /** --seed N: the order to run each group's parts in. */
+  seed?: string;
+  /** Whether `run` runs parts, starting a server and Chrome: false for a flag that only prints. */
+  runs: boolean;
+  /** Each flag given, by its spelling in `flags`: true for one without a value, its value for one with. */
+  given: Record<string, string | true>;
+};
+
+/** Reads a runner's command line, `process.argv.slice(2)` where not given, as `run` does (crux#621): a product's runner
+ * that needs the suite's name or words before it calls `run` takes them here, and keeps no list of the harness's flags. */
+export function runnerArgs(argv: readonly string[] = process.argv.slice(2), table: Readonly<Record<string, boolean>> = flags): RunnerArgs {
+  const args = [...argv];
+  const given: Record<string, string | true> = {};
+  for (const [flag, value] of Object.entries(table)) {
+    const i = args.indexOf(flag);
+    if (i < 0) continue;
+    const taken = args.splice(i, value ? 2 : 1)[value ? 1 : 0];
+    if (taken !== undefined) given[flag] = value ? taken : true;
+  }
+  const [name = "", ...words] = args;
+  const listing = given["--list"] === true;
+  const choosing = given["--chosen"] === true;
+  const seed = given["--seed"];
+  return { name, words, listing, choosing, ...(typeof seed === "string" ? { seed } : {}), runs: !listing && !choosing, given };
+}
+
 /** A runner of a product's suites: `root` is what every path in a group's covers is written from, and each directory
  * of `tests` with a suite.mjs is a suite. The rest are the defaults of every suite. Exits, 1 where a part failed. */
 export async function run({ root: rootAt, tests, ...defaults }: Options & { root: string | URL; tests: string | URL }): Promise<never> {
   const root = asPath(rootAt);
   const runner = process.argv[1];
-  const args = process.argv.slice(2);
-  const take = (flag: string, value: boolean) => {
-    const i = args.indexOf(flag);
-    if (i < 0) return undefined;
-    return args.splice(i, value ? 2 : 1)[value ? 1 : 0];
-  };
-  const listing = take("--list", false) !== undefined;
-  const choosing = take("--chosen", false) !== undefined;
+  const { name, words, listing, choosing, seed: given } = runnerArgs();
   // --chosen is nerd's selects (nerd#2432): its stdout is the chosen parts alone, so that printing none says none would
   // run. All else it says, the summary, what a change stands for, a suite module's own words, goes to stderr.
   if (choosing) console.log = (...said: unknown[]) => console.error(...said);
-  const given = take("--seed", true);
-  const [name, ...words] = args;
   if (!name) {
     console.error("tests/run.mjs SUITE [words…] [--seed N] [--list] [--chosen]: run through nerd test");
     return await exit(2);
@@ -1277,7 +962,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
   process.on("unhandledRejection", () => undefined);
   watch();
 
-  const served = suite.serve ? await suite.serve() : null;
+  const served = suite.serve ? await suite.serve({ whole, chosen: chosen.map(({ group, parts }) => ({ group: group.name, parts: parts.map((p) => p.title) })) }) : null;
   const base = served?.base ?? "";
   // Load launch.ts (and playwright-core) only when the suite actually runs a browser.
   const browser = suite.browser === false ? null : await (await import("./launch.ts")).launch(suite.chrome);

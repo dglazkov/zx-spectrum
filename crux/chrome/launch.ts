@@ -164,7 +164,9 @@ export async function hide(page: Page, { timeoutMs = 5_000 }: HideOptions = {}):
   // Asked again and again, not by waitForFunction, which a page's policy refuses to run, and polls frames a hidden page
   // does not draw.
   for (let waited = 0; (await page.evaluate("document.visibilityState")) !== "hidden"; waited += 25) {
-    if (waited >= timeoutMs) throw new Error(`${page.url()} stayed shown: only a page of a reader's first context is hidden`);
+    // Without its query and fragment, which may hold a token, as harness.ts's unqueried cuts every address it quotes
+    // (crux#634): launch.ts is a part a product takes alone, and imports nothing of the harness's.
+    if (waited >= timeoutMs) throw new Error(`${page.url().split(/[?#]/)[0]} stayed shown: only a page of a reader's first context is hidden`);
     await sleep(25);
   }
   return over;

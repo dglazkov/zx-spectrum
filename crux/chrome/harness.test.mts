@@ -3,24 +3,26 @@
 // run to judge. No check here holds the wall clock to a number, so that `nerd test chrome --stalls` passes. The cases
 // share nothing but the runs that several read, each asked for once: a stand-in's run is a process and a Chrome of its own.
 // Each says what it tests, as touches.mts reads it (crux#227): the stand-in's files it runs on purpose, and the declarations
-// of harness.ts it is there for, beside those its code names; what changed runs only the cases it touches.
+// of the harness (harness.ts, time.ts, choose.ts) it is there for, beside those its code names; what changed runs only the
+// cases it touches.
 //
 // sh ready.sh && CHROME=... node_modules/.bin/tsx --test harness.test.mts    (as `nerd test chrome` runs it)
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, describe, test as one, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { granular as coarseCases, harnessRuns, partFiles, reader, type Shared, told } from "./touches.mts";
-import { cannotTab, chooseGroups, claimable, coarse, counted, covered, firstFrame, FURTHEST, held, Inconclusive, longestFirst, NEAR, ordered, ranOn, reach, RealTime, runsOn, Skip, type Span, STALLED, STRETCH, standsFor, TOGETHER, took, verdict, vite, within, worst, readSuite, type Suite } from "./harness.ts";
+import { cannotTab, chooseGroups, sampling, claimable, coarse, counted, covered, firstFrame, FURTHEST, held, Inconclusive, longestFirst, NEAR, ordered, ranOn, reach, RealTime, runsOn, Skip, type Span, STALLED, STRETCH, standsFor, TOGETHER, took, verdict, vite, within, worst, readSuite, type Suite, flags, runnerArgs } from "./harness.ts";
 
 // Held as the file is read, each with what it claims, and run side by side at its end: node:test goes one at a time but in
 // a suite that says otherwise. To run one case, give node its name outside nerd, where NERD_CHANGED narrows nothing:
 // `tsx --test --test-name-pattern="WORDS OF ITS NAME" harness.test.mts`; where it says it skipped the case, as it does for
-// every case when `granular` fails (whose own failure the pattern hides), run it without the pattern to see why (crux#596).
+// every case when `granular` fails, run it without the pattern to see why (crux#596). A failed `granular` fails the run
+// whatever the pattern, its reason on standard error (crux#615).
 type Wave = "early" | "first";
 const cases: [string, string[], (t: TestContext) => void | Promise<void>, Wave?][] = [];
 const test = (name: string, claims: string[], fn: (t: TestContext) => void | Promise<void>, wave?: Wave) => void cases.push([name, claims, fn, wave]);
@@ -47,7 +49,7 @@ const waiting: (() => void)[] = [];
 let lightFree = 4;
 const lightWaiting: (() => void)[] = [];
 
-/** Precompiles `ts/chrome/{harness.ts,launch.ts,touches.mts}` once so child `stand` runs skip `tsx` startup. */
+/** Precompiles `ts/chrome/{harness.ts,time.ts,choose.ts,launch.ts,touches.mts}` once so child `stand` runs skip `tsx` startup. */
 let standLoader: Promise<string> | undefined;
 async function compiledLoader() {
   return (standLoader ??= (async () => {
@@ -60,7 +62,7 @@ async function compiledLoader() {
     const outDir = join(scratch, "ts");
     mkdirSync(outDir, { recursive: true });
     const mapped: Record<string, string> = {};
-    for (const file of ["harness.ts", "launch.ts", "touches.mts"]) {
+    for (const file of ["harness.ts", "time.ts", "choose.ts", "launch.ts", "touches.mts"]) {
       const srcPath = join(here, file);
       const outPath = join(outDir, `${file}.mjs`);
       const { code } = esbuild.transformSync(readFileSync(srcPath, "utf8"), {
@@ -98,7 +100,7 @@ async function compiledLoader() {
  * reported, in the order it did. */
 async function stand(args: string[], given: Record<string, string> = {}, runner = "tests/run.mjs") {
   const browserless =
-    new Set(["narrow", "order", "apart", "apartall", "granular", "together", "together-each", "after", "tabplain", "nested", "lonely"]).has(args[0]) ||
+    new Set(["narrow", "order", "apart", "apartall", "granular", "together", "together-each", "after", "tabplain", "nested", "lonely", "chosen", "served-plain"]).has(args[0]) ||
     args.includes("--chosen") ||
     given.STANDIN_BROWSER === "0";
   if (browserless) {
@@ -382,6 +384,32 @@ test("a suite's after runs after its parts, fails a whole run when it throws, an
   assert.equal(byChanged.code, 0);
 });
 
+test("serve is given the harness's choice: the groups and parts words or a change chose, or every group", ["standin/tests/chosen", "run", "choose"], async () => {
+  const given = (out: string) => {
+    const said = out.split("\n").filter((line) => line.startsWith("serve was given "));
+    assert.equal(said.length, 1, out);
+    return JSON.parse(said[0].slice("serve was given ".length));
+  };
+  const all = { group: "second", parts: ["passes", "passes again"] };
+  const wholeRun = await stand(["chosen"]);
+  assert.equal(wholeRun.code, 0, wholeRun.out);
+  assert.deepEqual(given(wholeRun.out), { whole: true, chosen: [{ group: "first", parts: ["passes"] }, all] });
+  const byGroup = await stand(["chosen", "second"]);
+  assert.equal(byGroup.code, 0, byGroup.out);
+  assert.deepEqual(given(byGroup.out), { whole: false, chosen: [all] });
+  const byPart = await stand(["chosen", "again"]);
+  assert.deepEqual(given(byPart.out), { whole: false, chosen: [{ group: "second", parts: ["passes again"] }] });
+  const byChanged = await stand(["chosen"], { NERD_CHANGED: "standin/tests/chosen/first.mjs\n" });
+  assert.equal(byChanged.code, 0, byChanged.out);
+  assert.deepEqual(given(byChanged.out), { whole: false, chosen: [{ group: "first", parts: ["passes"] }] });
+});
+
+test("a serve that takes nothing runs as before, and its parts are given the address it serves", ["standin/tests/served-plain", "run"], async () => {
+  const { code, out, one } = await stand(["served-plain"]);
+  assert.equal(code, 0, out);
+  assert.equal(one("plain › is given its address").outcome, "passed", one("plain › is given its address").said);
+});
+
 test("a group whose page does not open fails each part, saying why", ["standin/tests/pages", "opened", "failDetail", "firstFrame"], async () => {
   const { one } = await whole();
   assert.equal(one("unopened › cannot run").outcome, "failed");
@@ -462,6 +490,18 @@ test("what a page asks of other servers is answered from recordings, and what no
   assert.match(one("answers › asks what none answers").said!, /it asked https:\/\/unrecorded\.example\/x, which no recording answers/);
 });
 
+test("a failure names an address by its origin and path, never its query or fragment (crux#634)", ["standin/tests/pages", "answerFrom", "hear", "unqueried", "unqueriedIn"], async () => {
+  const { code, one, out, parts } = await whole();
+  assert.equal(code, 1, out);
+  const unanswered = one("queried › asks another server with a token");
+  assert.equal(unanswered.outcome, "failed", out);
+  assert.match(unanswered.said!, /it asked https:\/\/unrecorded\.example\/data\.json, which no recording answers/);
+  const written = one("queried › writes an address with a token");
+  assert.equal(written.outcome, "failed", out);
+  assert.match(written.said!, /console error: could not read 'https:\/\/unrecorded\.example\/data\.json', nor https:\/\/elsewhere\.example\/signed/);
+  for (const said of [out, JSON.stringify(parts)]) assert.doesNotMatch(said, /PROBE-/);
+});
+
 const narrow = (changed: string) => stand(["narrow"], { NERD_CHANGED: `${changed}\n` });
 
 test("a change to what one group covers runs it, and the rest are reported skipped", ["standin/tests/narrow", "choose", "chooseGroups"], async () => {
@@ -488,14 +528,16 @@ test("a shared file runs all, as does what no group claims, which is said", ["st
   }
 });
 
-test("the harness's own files are shared, as a product's copy of it is: a change to one runs all", ["standin/tests/narrow", "changesFor", "ranOn", "chooseGroups"], async () => {
-  // A root that holds the harness in a directory of its own, as a product's crux/chrome/harness.ts does.
+test("the harness's own files are shared, as a product's copy of it is: its code runs a part of each group, what installs it all", ["standin/tests/narrow", "changesFor", "ranOn", "chooseGroups", "sampling", "loadAlone"], async () => {
+  // A root that holds the harness in a directory of its own, as a product's crux/chrome/harness.ts does. Each of the
+  // stand-in's two groups has one part, so a part of each group is all of them; chooseGroups' own case counts fewer.
   await Promise.all(
     runsOn.map(async (name) => {
       const file = `${basename(here)}/${name}`;
       const { outcomes, out } = await stand(["narrow"], { NERD_CHANGED: `${file}\n`, STANDIN_ROOT: dirname(here) });
       assert.deepEqual(outcomes, { "one › runs": "passed", "two › runs": "passed" }, file);
-      assert.ok(out.includes(`every group, for ${file}, which they all share`), out);
+      const why = sampling().includes(name) ? `one part of each group, for ${file}, the harness's own code` : `every group, for ${file}, which they all share`;
+      assert.ok(out.includes(why), `${why} in ${out}`);
     }),
   );
 });
@@ -1307,11 +1349,66 @@ test("ranOn: of the part's directory, only what a suite runs on; the rest of the
 });
 
 test("runsOn: every file of the part's own that the harness imports, and each there", [], () => {
-  for (const name of ["harness.ts", "launch.ts"]) {
-    const imports = [...readFileSync(join(here, name), "utf8").matchAll(/^import [^;]*? from "\.\/([^"]+)";/gm)].map((m) => m[1]);
+  for (const name of runsOn.filter((f) => f.endsWith(".ts"))) {
+    const imports = [...readFileSync(join(here, name), "utf8").matchAll(/^(?:import|export) [^;]*? from "\.\/([^"]+)";/gm)].map((m) => m[1]);
     for (const imported of imports) assert.ok(runsOn.includes(imported), `${name} imports ${imported}, which runsOn leaves out`);
   }
   for (const name of runsOn) assert.ok(existsSync(join(here, name)), name);
+});
+
+test("chooseGroups: the harness's own code runs one part of each group, the same for the same change (crux#622)", ["glob", "sampling"], () => {
+  assert.deepEqual(sampling(["harness.ts", "launch.ts", "ready.sh", "package.json", "package-lock.json"]), ["harness.ts", "launch.ts"]);
+  assert.deepEqual(sampling(), sampling(runsOn), "of runsOn when not said");
+  const many = (name: string, n: number) => ({ name, parts: Array.from({ length: n }, (_, i) => ({ title: `${name} ${i}`, own: [`src/${name}/${i}.ts`] })) });
+  const suite = { shared: ["src/shared.ts", "crux/chrome/harness.ts", "crux/chrome/package.json"], sampled: ["crux/chrome/harness.ts"], groups: [many("a", 10), many("b", 7), many("c", 1)] };
+  const titles = (changed: string[], salt = "") => chooseGroups(suite, changed, () => true, salt).chosen.flatMap((c) => c.parts.map((p) => p.title));
+  const sampled = chooseGroups(suite, ["crux/chrome/harness.ts"], () => true, "one");
+  assert.deepEqual(sampled.chosen.map((c) => c.parts.length), [1, 1, 1], "one part of each group, 3 of 18");
+  assert.match(sampled.because, /^one part of each group, for crux\/chrome\/harness\.ts, the harness's own code/);
+  assert.deepEqual(titles(["crux/chrome/harness.ts"], "one"), titles(["crux/chrome/harness.ts"], "one"), "the same change runs the same parts");
+  const salts = Array.from({ length: 20 }, (_, i) => titles(["crux/chrome/harness.ts"], `change ${i}`).join());
+  assert.ok(new Set(salts).size > 1, "another change runs others");
+  const mixed = chooseGroups(suite, ["crux/chrome/harness.ts", "src/a/3.ts", "src/a/4.ts"], () => true, "one");
+  assert.ok(mixed.chosen[0].parts.length >= 2 && mixed.chosen[0].parts.length <= 3, "what a change claims, beside the group's one");
+  assert.ok(["a 3", "a 4"].every((t) => mixed.chosen[0].parts.some((p) => p.title === t)));
+  assert.match(mixed.because, /^a \(\d of its 10\), b \(1 of its 7\), c, for src\/a\/3\.ts, src\/a\/4\.ts; and one part of each group, for crux\/chrome\/harness\.ts/);
+  assert.equal(titles(["crux/chrome/harness.ts", "src/shared.ts"]).length, 18, "beside a file all share, all run");
+  assert.equal(titles(["crux/chrome/package.json"]).length, 18, "what installs Playwright is no code of the harness's: all run");
+  assert.equal(titles(["crux/chrome/harness.ts", "src/nobody.ts"]).length, 18, "beside a file no part claims, all run");
+  assert.equal(chooseGroups({ shared: suite.shared, groups: suite.groups }, ["crux/chrome/harness.ts"]).chosen.flatMap((c) => c.parts).length, 18, "a suite that says nothing sampled runs all");
+});
+
+// What harness.ts exported on Dec 17, 2026, before it was split (crux#615): a product imports each from it, so none goes.
+const EXPORTED = {
+  values: ["FURTHEST", "Inconclusive", "NEAR", "Overran", "RealTime", "STALLED", "STRETCH", "Skip", "TOGETHER", "cannotTab", "chooseGroups", "claimable", "coarse", "counted", "covered", "current", "delayed", "firstFrame", "flags", "group", "held", "inTime", "longestFirst", "ordered", "pause", "ranOn", "reach", "readSuite", "run", "runnerArgs", "runsOn", "sampling", "standsFor", "took", "verdict", "vite", "within", "worst"],
+  types: ["Chosen", "Group", "Here", "Late", "Options", "Part", "Recording", "RunnerArgs", "Span", "Suite"],
+};
+
+test("harness.ts exports every name it exported before it was split, and no other", [], async () => {
+  const values = Object.keys(await import("./harness.ts")).sort();
+  assert.deepEqual(values, [...EXPORTED.values].sort());
+  // Types are gone by the time it runs: read from the text, as `export type X` or in an `export type { … }`.
+  const text = readFileSync(join(here, "harness.ts"), "utf8");
+  const types = [
+    ...[...text.matchAll(/^export type ([\w$]+)/gm)].map((m) => m[1]),
+    ...[...text.matchAll(/^export type \{([^}]*)\}/gm)].flatMap((m) => m[1].split(",").map((n) => n.trim()).filter(Boolean)),
+  ].sort();
+  assert.deepEqual(types, [...EXPORTED.types].sort());
+});
+
+test("granular: a failed one fails the run under any --test-name-pattern, saying so", [], async () => {
+  // A copy of the part, its node_modules linked, with a file beside harness.ts that no case claims, as a backup left there.
+  const copy = mkdtempSync(join(scratch, "stray-"));
+  cpSync(here, copy, { recursive: true, filter: (from) => basename(from) !== "node_modules" });
+  symlinkSync(join(here, "node_modules"), join(copy, "node_modules"));
+  writeFileSync(join(copy, "harness.ts.orig"), readFileSync(join(here, "harness.ts")));
+  const child = spawn(join(here, "node_modules/.bin/tsx"), ["--test", "--test-reporter=spec", "--test-name-pattern=took: as nerd says it", "harness.test.mts"], { cwd: copy, env, stdio: ["ignore", "pipe", "pipe"] });
+  let [out, err] = ["", ""];
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (err += d));
+  const code = await new Promise((resolve) => child.on("close", resolve));
+  assert.notEqual(code, 0, `a run whose granular failed passed:\n${out}${err}`);
+  assert.match(out + err, /granular: the test runs more than a change touches:\n\s*harness\.ts\.orig is claimed by no case/);
 });
 
 test("chooseGroups: each part by its own patterns, and only what a part claims is claimed", ["glob"], () => {
@@ -1329,6 +1426,40 @@ test("chooseGroups: each part by its own patterns, and only what a part claims i
   assert.deepEqual(parts("src/a/two.ts", "src/shared.ts"), all, "one all share, beside one that is not");
   assert.deepEqual(parts(), all);
   assert.deepEqual(chooseGroups(suite, ["src/c.ts"]).chosen.map((c) => c.group.name), ["second"], "a group with no part called for is not chosen");
+});
+
+test("runnerArgs: every flag the harness takes is out of the suite's name and words, wherever it is given (crux#621)", ["flags"], () => {
+  assert.ok(Object.keys(flags).length >= 3, "the harness takes --list, --chosen and --seed at least");
+  for (const [flag, value] of Object.entries(flags)) {
+    const spelled = value ? [flag, "42"] : [flag];
+    for (const argv of [[...spelled, "pages", "a", "b"], ["pages", ...spelled, "a", "b"], ["pages", "a", "b", ...spelled]]) {
+      const read = runnerArgs(argv);
+      assert.equal(read.name, "pages", `${argv.join(" ")}: the suite`);
+      assert.deepEqual(read.words, ["a", "b"], `${argv.join(" ")}: only the words`);
+      assert.equal(read.given[flag], value ? "42" : true, `${argv.join(" ")}: the flag, given`);
+    }
+  }
+  // All of them at once, as nerd's selects and a seed's rerun give them.
+  const all = runnerArgs(["--chosen", "pages", "--seed", "7", "sky", "--list"]);
+  assert.deepEqual({ name: all.name, words: all.words, listing: all.listing, choosing: all.choosing, seed: all.seed, runs: all.runs }, { name: "pages", words: ["sky"], listing: true, choosing: true, seed: "7", runs: false });
+  assert.deepEqual(runnerArgs(["pages", "sky"]), { name: "pages", words: ["sky"], listing: false, choosing: false, runs: true, given: {} });
+  assert.equal(runnerArgs(["pages", "--chosen"]).runs, false, "--chosen runs nothing");
+  assert.equal(runnerArgs(["pages", "--list"]).runs, false, "--list runs nothing");
+  assert.deepEqual(runnerArgs([]), { name: "", words: [], listing: false, choosing: false, runs: true, given: {} });
+});
+
+test("runnerArgs: a flag added to the harness's table reaches a runner that reads it, with nothing changed in the runner (crux#621)", ["flags"], () => {
+  // A runner as reverie's would be with the export: it reads the suite and words, and names no flag.
+  const runner = (argv: string[], table = flags) => {
+    const { name, words } = runnerArgs(argv, table);
+    return { name, words };
+  };
+  const later = { ...flags, "--later": false, "--later-by": true };
+  assert.deepEqual(runner(["pages", "sky", "--later", "--later-by", "3"], later), { name: "pages", words: ["sky"] });
+  assert.deepEqual(runnerArgs(["--later-by", "3", "pages", "--later"], later).given, { "--later-by": "3", "--later": true });
+  // The same line read with the harness's table now: an unknown flag stays a word, as run reads it, so the table is the
+  // one place a flag is learned.
+  assert.deepEqual(runner(["pages", "sky", "--later"]), { name: "pages", words: ["sky", "--later"] });
 });
 
 test("cannotTab: what a tab cannot be", [], () => {
@@ -1520,13 +1651,15 @@ test("firstFrame: the first test-file frame, skipping harness, dependencies, int
   const testFile = join(root, "tests/pages/left.mjs");
   const harnessFile = join(here, "harness.ts");
   const launchFile = join(here, "launch.ts");
+  const timeFile = join(here, "time.ts");
   assert.equal(
     firstFrame(
       {
         message: "boom",
         stack: [
           "Error: boom",
-          `    at inTime (${harnessFile}:457:20)`,
+          `    at inTime (${timeFile}:30:20)`,
+          `    at covered (${join(here, "choose.ts")}:12:3)`,
           `    at launch (${launchFile}:10:5)`,
           "    at Locator.click (/app/node_modules/playwright-core/lib/client/locator.js:12:3)",
           "    at node:internal/timers:585:17",
@@ -1593,7 +1726,13 @@ const claimed = cases.map(([name, claims]) => ({ name, claims }));
 const wrong = coarseCases(claimed, SHARED, partFiles());
 const { run: touched, because } = harnessRuns(claimed, SHARED, told(), reader());
 console.log(`harness.test.mts runs ${touched.size} of its ${cases.length} cases: ${because}.`);
-if (wrong.length) one("granular", () => assert.fail(`the test runs more than a change touches:\n${wrong.map((line) => `  ${line}`).join("\n")}`));
+if (wrong.length) {
+  // Its case fails, and node skips it under --test-name-pattern like any other: the run fails whatever (crux#615).
+  const said = `the test runs more than a change touches:\n${wrong.map((line) => `  ${line}`).join("\n")}`;
+  console.error(`granular: ${said}`);
+  process.exitCode = 1;
+  one("granular", () => assert.fail(said));
+}
 
 // Run short standalone Chrome cases ahead of the main wave so queue waits do not pad their timings, then start the
 // longest Chrome suites first in wave 2 so no multi-second suite waits behind a wave barrier.

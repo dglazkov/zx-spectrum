@@ -201,6 +201,28 @@ test("granular: what no case claims, and what more than a quarter of them claim 
   assert.deepEqual(granular(helped, { ...none, declarations: ["run"], helpers: ["runs", "wrapped"] }, [], (f) => widely[f]), []);
 });
 
+test("a harness split into files: a declaration in any of them runs the cases that claim it or name it (crux#615)", () => {
+  const TIME = `export function four() {\n  return 4;\n}\n\nexport const five = () => 5;\n\nfunction six() {\n  return 6;\n}\n`;
+  const split: Record<string, string> = {
+    "harness.ts": `${HARNESS}\nexport { four, five } from "./time.ts";\n`,
+    "time.ts": TIME,
+    "harness.test.mts": `${TESTS.replace("import { one, two, three }", "import { one, two, three, four }")}\ntest("a fourth", ["five"], () => {\n  four();\n});\ntest("a fifth", ["six"], () => {});\n`,
+  };
+  const five = [...cases3, { name: "a fourth", claims: ["five"] }, { name: "a fifth", claims: ["six"] }];
+  const change = (file: string, now: string) =>
+    ran(harnessRuns(five, none, [file], { was: (f) => split[f], now: (f) => (f === file ? now : split[f]) }, (f) => split[f]));
+  assert.deepEqual(change("time.ts", TIME.replace("return 4", "return 40")), ["a fourth"], "named in its code");
+  assert.deepEqual(change("time.ts", TIME.replace("() => 5", "() => 50")), ["a fourth"], "claimed");
+  assert.deepEqual(change("time.ts", TIME.replace("return 6", "return 60")), ["a fifth"], "claimed, and exported by no file");
+  assert.deepEqual(change("harness.ts", split["harness.ts"].replace("return 3", "return 4")), ['the second\'s "name"'], "harness.ts's own, as before");
+  assert.equal(change("harness.ts", split["harness.ts"].replace("{ four, five }", "{ five, four }")).length, 5, "what it re-exports runs every case");
+  // Held to granular as harness.ts is, by the file each is in.
+  const judged = granular(five.map((c) => (c.name === "a fifth" ? { ...c, claims: [] } : c)), { ...none, declarations: ["run"] }, [], (f) => split[f]);
+  assert.deepEqual(judged, ["time.ts's six is claimed by no case: claim it in the cases that test it"]);
+  const twice: Record<string, string> = { ...split, "time.ts": `${TIME}\nexport const three = 3;\n` };
+  assert.throws(() => granular(five, none, [], (f) => twice[f]), /three is declared in both harness\.ts and time\.ts/);
+});
+
 test("claimsOf: a helper said in a template's text is not claimed, and one in its ${…} is", () => {
   const said: Record<string, string> = {
     ...files,

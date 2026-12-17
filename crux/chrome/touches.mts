@@ -1,11 +1,12 @@
 // What a change touches of the part's own test, `nerd test chrome` (crux#227): its cases run only for what they test,
 // and the rest are reported skipped, as the harness runs a product's parts. The harness's way does not fit it: its cases
-// are node:test's, in four files, and two files, harness.ts and harness.test.mts, are what nearly every change touches.
-// So those two are read as they were at NERD_BASE and as they are, a top-level block at a time:
+// are node:test's, in four files, and the harness (harness.ts, and time.ts and choose.ts, which it is split into,
+// crux#615) and harness.test.mts are what nearly every change touches. So those are read as they were at NERD_BASE and
+// as they are, a top-level block at a time:
 //
 // - a case of harness.test.mts that changed runs; a helper of it that changed runs each case whose code names it, by
 //   way of the helpers that name it; a name imported or no longer imported runs what names it;
-// - a declaration of harness.ts that changed runs the cases that claim it: those that name it in their code, as a unit
+// - a declaration of the harness that changed, in whichever of its files, runs the cases that claim it: those that name it in their code, as a unit
 //   test of `within` does, and those that say it, as a stand-in's run says the part of the harness it is there to test;
 // - a type, a comment before the imports and a block of comments alone stand for nothing: tsx runs none of them, and
 //   chrome-types holds the types;
@@ -35,14 +36,14 @@ export const FILES: Record<string, string[]> = {
 /** What every test file runs on: a change to one runs every case. */
 export const SHARED = ["package.json", "package-lock.json", "touches.mts"];
 
-/** The two files read a block at a time. */
-const HARNESS = "harness.ts";
+/** The files read a block at a time: the harness's, whose declarations the cases claim, and its test's. */
+export const HARNESS = ["harness.ts", "time.ts", "choose.ts"];
 const TESTS = "harness.test.mts";
 
 /** Whether `path`, from the part's directory, is `claim` or in it. */
 export const holds = (claim: string, path: string) => path === claim || path.startsWith(`${claim}/`);
 
-/** A claim that names a file or directory of the part, not a declaration of harness.ts. */
+/** A claim that names a file or directory of the part, not a declaration of the harness. */
 export const isPath = (claim: string) => /[./]/.test(claim);
 
 export type Block = { kind: "import" | "type" | "case" | "named" | "comment" | "other"; name: string; from: number; to: number; text: string };
@@ -223,6 +224,23 @@ export function touched(was: string | null, now: string | null): { cases: Set<st
 
 export type Case = { name: string; claims: string[] };
 
+/** The named declarations of the harness, each with its file, those of a file `text` gives nothing for left out. A name
+ * declared in two of its files is refused: a case claims a declaration by its name alone. */
+export function declarations(text: (file: string) => string | undefined): { file: string; name: string }[] {
+  const out: { file: string; name: string }[] = [];
+  for (const file of HARNESS) {
+    const read = text(file);
+    if (read === undefined) continue;
+    for (const b of blocks(read)) {
+      if (b.kind !== "named") continue;
+      const twice = out.find((d) => d.name === b.name);
+      if (twice) throw new Error(`${b.name} is declared in both ${twice.file} and ${file}: name one of them otherwise`);
+      out.push({ file, name: b.name });
+    }
+  }
+  return out;
+}
+
 /** What the harness's cases say every one of them runs on: a change to one runs them all. */
 export type Shared = { files: string[]; declarations: string[]; helpers: string[] };
 
@@ -257,7 +275,7 @@ export function reader(base = process.env.NERD_BASE): Read {
 }
 
 /** Of the part's files, those the harness's cases claim, as a whole or a block at a time: what is not another file's. */
-const harnesses = (file: string) => file === HARNESS || file === TESTS || (holds("standin", file) && !Object.values(FILES).flat().some((c) => holds(c, file)));
+const harnesses = (file: string) => HARNESS.includes(file) || file === TESTS || (holds("standin", file) && !Object.values(FILES).flat().some((c) => holds(c, file)));
 
 /** Whether `file`'s cases run for `changed`: all of them where nothing changed. */
 export function fileRuns(file: string, changed: string[]): boolean {
@@ -271,7 +289,7 @@ export function skipFor(file: string): { skip?: string } {
   return fileRuns(file, told()) ? {} : { skip: "what changed touches nothing it tests" };
 }
 
-/** The harness's cases that `changed` runs, and why; the declarations of harness.ts and helpers of harness.test.mts each
+/** The harness's cases that `changed` runs, and why; the declarations of the harness and helpers of harness.test.mts each
  * case claims are its `claims` and what its code names. */
 export function harnessRuns(cases: Case[], shared: Shared, changed: string[], read: Read, text = (file: string) => readFileSync(join(here, file), "utf8")) {
   const all = { run: new Set(cases.map((c) => c.name)), because: "every case" };
@@ -281,11 +299,11 @@ export function harnessRuns(cases: Case[], shared: Shared, changed: string[], re
   for (const file of changed) {
     const whole = (why: string) => ({ ...all, because: `every case, for ${file}, ${why}` });
     if (SHARED.includes(file) || shared.files.some((s) => holds(s, file))) return whole("which they all share");
-    if (file === HARNESS || file === TESTS) {
+    if (HARNESS.includes(file) || file === TESTS) {
       if (!read) return whole("as git cannot read NERD_BASE");
       const t = touched(read.was(file), read.now(file));
       if (t.all) return whole("in what every case runs on");
-      if (file === HARNESS) {
+      if (HARNESS.includes(file)) {
         const now = read.now(file)!;
         const named = new Set([...t.named, ...blocks(now).filter((b) => b.kind === "named" && [...t.imports].some((n) => names(b.text, n))).map((b) => b.name)]);
         const sharedHit = [...named].filter((n) => shared.declarations.includes(n));
@@ -307,10 +325,10 @@ export function harnessRuns(cases: Case[], shared: Shared, changed: string[], re
   return { run, because: `what ${changed.length > 3 ? `${changed.slice(0, 3).join(", ")} and ${changed.length - 3} more` : changed.join(", ")} touches` };
 }
 
-/** What each case claims: the files its claims name, the declarations of harness.ts its claims say or its code names,
+/** What each case claims: the files its claims name, the declarations of the harness its claims say or its code names,
  * and the helpers of harness.test.mts its code names, by way of the helpers that name them. */
 export function claimsOf(cases: Case[], text: (file: string) => string) {
-  const declared = blocks(text(HARNESS)).filter((b) => b.kind === "named").map((b) => b.name);
+  const declared = declarations(text).map((d) => d.name);
   const tests = blocks(text(TESTS));
   const helpers = tests.filter((b) => b.kind === "named");
   const exported = imported(text(TESTS));
@@ -355,7 +373,7 @@ export function partFiles(dir = here): string[] {
   return walk("").map((p) => p.split(sep).join("/"));
 }
 
-/** What keeps the test from running only what a change touches, a line each: a file, declaration of harness.ts or helper
+/** What keeps the test from running only what a change touches, a line each: a file, declaration of the harness or helper
  * of harness.test.mts that no case claims, or that more than a quarter of the harness's cases claim and is not shared. */
 export function granular(cases: Case[], shared: Shared, files: string[], text = (file: string) => readFileSync(join(here, file), "utf8")): string[] {
   const claims = claimsOf(cases, text);
@@ -369,12 +387,12 @@ export function granular(cases: Case[], shared: Shared, files: string[], text = 
   };
   const count = (has: (c: { paths: string[]; declarations: string[]; helpers: string[] }) => boolean) => cases.filter((c) => has(claims.get(c.name)!)).map((c) => c.name);
   for (const file of files) {
-    if (file === HARNESS || file === TESTS || SHARED.includes(file) || shared.files.some((s) => holds(s, file))) continue;
+    if (HARNESS.includes(file) || file === TESTS || SHARED.includes(file) || shared.files.some((s) => holds(s, file))) continue;
     if (Object.values(FILES).flat().some((c) => holds(c, file))) continue;
     if (Object.keys(FILES).includes(file)) continue;
     judge(file, count((c) => c.paths.some((p) => holds(p, file))));
   }
-  for (const b of blocks(text(HARNESS))) if (b.kind === "named" && !shared.declarations.includes(b.name)) judge(`${HARNESS}'s ${b.name}`, count((c) => c.declarations.includes(b.name)));
+  for (const d of declarations(text)) if (!shared.declarations.includes(d.name)) judge(`${d.file}'s ${d.name}`, count((c) => c.declarations.includes(d.name)));
   for (const b of blocks(text(TESTS))) if (b.kind === "named" && !shared.helpers.includes(b.name)) judge(`${TESTS}'s ${b.name}`, count((c) => c.helpers.includes(b.name)), false);
   return wrong;
 }
