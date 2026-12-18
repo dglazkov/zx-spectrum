@@ -10,6 +10,7 @@
 
 import { type ChildProcess, spawn } from 'node:child_process';
 import http from 'node:http';
+import net from 'node:net';
 import https from 'node:https';
 import zlib from 'node:zlib';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -28,7 +29,8 @@ Measures, against the product at --url (or $NERD_URL), for each page it is given
   NAME_requests  requests a browser makes to read it: the page and what it loads (stylesheets,
                  scripts, images, frames, fonts, icons)
   NAME_ms        the server's time to answer: from the request sent on a connection already open
-                 to the first byte of the answer
+                 to the first byte of the answer, less the network's round trip to the address
+                 that answered it, which swings with the time of day whatever the product's code
   NAME_weight    bytes on the wire, headers with them, of every request a phone makes to show the
                  page whole, scrolled to its end: pictures as Chrome picks them from a srcset, lazy
                  ones as they come into view, and what its scripts fetch
@@ -42,7 +44,10 @@ page's time is the main number. Each time is the median of --tries (15) answers 
 the server, which has a minute to come where each of them has 10 s; an answer slower than three
 times the median and 200 ms beyond it is noise (a server starting after it sat idle, a stalled
 connection), counted and left out, as is an answer asked again on a new connection after the first
-failed.
+failed. The round trip is the median of a TCP connect to the address and port that answered, made
+after each try on a connection of its own, closed once open, nothing sent on it: what the network
+takes there and back, which no code of the product's changes, taken from the answers' median, their
+spread and their worst, and printed on standard error. A connect that fails, or takes 10 s, is noise.
 
 Each weight is measured once, after the times, in Chrome ($CHROME, or google-chrome), headless, a
 profile of its own, as a phone (412 CSS pixels wide, 915 high, 2x, touch), its cache off, each page
@@ -134,6 +139,11 @@ export interface ProbeOptions {
    * no instance, and one given up while its instance starts is a 500 in Cloud Run's log (#408).
    */
   wake?: number;
+  /**
+   * What measures the network's round trip to the address and port that answered a try, in milliseconds: a TCP
+   * connect, as roundTrip() does, unless a test gives its own.
+   */
+  roundTrip?: (host: string, port: number, deadline: number) => Promise<number>;
   /** What weighs the pages, in their order: Chrome, as weigh() does, unless a test gives its own. */
   weigh?: (url: string, pages: Page[]) => Promise<Weighed[]>;
   /** The pages' own moments, timed after the times and before the weights. */
@@ -247,6 +257,9 @@ interface Answer {
   ms: number;
   wire: number;
   retried: boolean;
+  /** The address and port that answered, as the connection it came on had them. */
+  host: string;
+  port: number;
 }
 
 /** GETs from one product, one connection at a time, kept open between them. */
@@ -272,6 +285,8 @@ class Fetcher {
         headers: { 'accept-encoding': 'br, gzip', 'user-agent': 'crux-speed-probe' },
       }, (res) => {
         const ms = this.clock.now() - started;
+        const host = res.socket.remoteAddress ?? '';
+        const port = res.socket.remotePort ?? 0;
         const chunks: Buffer[] = [];
         res.on('data', (c: Buffer) => chunks.push(c));
         res.on('error', (e) => { clearTimeout(timer); reject(e); });
@@ -281,7 +296,7 @@ class Fetcher {
           let head = `HTTP/${res.httpVersion} ${res.statusCode} ${res.statusMessage}\r\n`;
           for (let i = 0; i < res.rawHeaders.length; i += 2) head += `${res.rawHeaders[i]}: ${res.rawHeaders[i + 1]}\r\n`;
           const wire = Buffer.byteLength(head + '\r\n') + body.length;
-          resolve({ status: res.statusCode ?? 0, headers: res.headers, body, ms, wire });
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, body, ms, wire, host, port });
         });
       });
       const timer = setTimeout(() => req.destroy(new Error(`no answer to ${path} in ${deadline} ms`)), deadline);
@@ -317,12 +332,42 @@ function decode(r: Answer): string {
   return r.body.toString('utf8');
 }
 
-async function measure(fetcher: Fetcher, page: Page, tries: number, wake: number, deadline: number): Promise<Measured[]> {
+/**
+ * The network's round trip to host and port, in milliseconds on the clock given: a TCP connect of its own, from the
+ * connection asked for to it open, closed with nothing sent. It fails where the connect does, or takes deadline.
+ */
+export function roundTrip(host: string, port: number, deadline: number, clock: Clock = realClock): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const started = clock.now();
+    const socket = net.connect({ host, port });
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(new Error(`no connect to ${host}:${port} in ${deadline} ms`));
+    }, deadline);
+    socket.once('connect', () => {
+      const ms = clock.now() - started;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(ms);
+    });
+    socket.once('error', (e) => {
+      clearTimeout(timer);
+      socket.destroy();
+      reject(e);
+    });
+  });
+}
+
+type RoundTrip = NonNullable<ProbeOptions['roundTrip']>;
+
+async function measure(fetcher: Fetcher, page: Page, tries: number, wake: number, deadline: number, trip: RoundTrip): Promise<Measured[]> {
   const first = await fetcher.get(page.path, wake);
   if (first.status !== 200) throw new Error(`${page.path} answered ${first.status}`);
   const requests = 1 + subresources(decode(first)).length;
   const wires: number[] = [];
   const times: number[] = [];
+  const trips: number[] = [];
+  const failed: string[] = [];
   let retried = first.retried ? 1 : 0;
   for (let i = 0; i < tries; i++) {
     const r = await fetcher.get(page.path, deadline);
@@ -330,16 +375,27 @@ async function measure(fetcher: Fetcher, page: Page, tries: number, wake: number
     if (r.retried) retried++;
     wires.push(r.wire);
     times.push(r.ms);
+    // Right after the answer, so the round trip is the network's as the answer met it, at that time of day.
+    try {
+      trips.push(await trip(r.host, r.port, deadline));
+    } catch (e) {
+      failed.push((e as Error).message);
+    }
   }
+  if (!trips.length) throw new Error(`${page.path}: no round trip measured: ${failed.join(', ')}`);
   const kept = withoutNoise(times);
+  const away = median(trips);
   const number = (key: string, unit: string, xs: number[], noise: number, worst = round(Math.max(...xs))): Measured => ({
     name: `${page.name}_${key}`, unit, value: round(median(xs)), spread: quartiles(xs).map(round) as [number, number],
     better: 'lower', worst, noise,
   });
+  // The server's own: each answer less the round trip, and never below none.
+  const own = kept.map((t) => Math.max(0, t - away));
+  console.error(`speed: ${page.name}: first byte ${round(median(kept))} ms, round trip ${round(away)} ms (${trips.length} connects${failed.length ? `, ${failed.length} failed` : ''})`);
   return [
     number('bytes', 'B', wires, 0, bytesWorst(Math.max(...wires))),
     number('requests', 'requests', [requests], 0),
-    number('ms', 'ms', kept, times.length - kept.length + retried),
+    number('ms', 'ms', own, times.length - kept.length + retried + failed.length),
   ];
 }
 
@@ -356,7 +412,9 @@ export async function probe(options: ProbeOptions): Promise<Measured[]> {
   const fetcher = new Fetcher(options.url, options.clock ?? realClock);
   const measured: Measured[][] = [];
   try {
-    for (const page of options.pages) measured.push(await measure(fetcher, page, options.tries ?? 15, options.wake ?? 60000, options.deadline ?? 10000));
+    const clock = options.clock ?? realClock;
+    const trip = options.roundTrip ?? ((host, port, deadline) => roundTrip(host, port, deadline, clock));
+    for (const page of options.pages) measured.push(await measure(fetcher, page, options.tries ?? 15, options.wake ?? 60000, options.deadline ?? 10000, trip));
   } finally {
     fetcher.close();
   }

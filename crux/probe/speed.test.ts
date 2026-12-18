@@ -12,7 +12,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
-import { bytesWorst, Chrome, framed, framesOf, headerBlock, idealsFrom, isEventStream, isFirestoreChannel, marksFrom, median, numberNames, pagesFrom, probe, quartiles, QUIET_FLAGS, report, steadied, subresources, timeMarks, valueBytes, weigh, withoutNoise } from './speed.ts';
+import net from 'node:net';
+import { bytesWorst, Chrome, framed, framesOf, headerBlock, idealsFrom, isEventStream, isFirestoreChannel, marksFrom, median, numberNames, pagesFrom, probe, quartiles, QUIET_FLAGS, report, roundTrip, steadied, subresources, timeMarks, valueBytes, weigh, withoutNoise } from './speed.ts';
 import type { Clock, Mark, Measured, Page } from './speed.ts';
 
 let sharedPromise: Promise<Chrome> | undefined;
@@ -179,6 +180,64 @@ test('each page is measured: its bytes as a browser asks for them, its requests,
   } finally {
     await s.close();
   }
+});
+
+test('each time is the answer less the network\'s round trip: the median of a connect to the address that answered, after each try', async () => {
+  clock = testClock();
+  const homeMs = [5000, 60, 70, 80, 90, 1000];
+  const s = await stand((_path, n) => ({ ms: homeMs[n], html: '<p>hi</p>' }));
+  try {
+    const port = Number(new URL(s.url).port);
+    // The round trip, as it changes with the time of day: each connect's own, and one that fails.
+    const trips = [30, 40, 35, 'refused', 20];
+    const tripped: { host: string; port: number; deadline: number; asked: number }[] = [];
+    const trip = async (host: string, p: number, deadline: number) => {
+      tripped.push({ host, port: p, deadline, asked: s.asked.length });
+      const t = trips[tripped.length - 1];
+      if (typeof t === 'string') throw new Error(t);
+      return t;
+    };
+    const n = byName(await probe({ url: s.url, pages: [{ name: 'home', path: '/' }], tries: 5, clock, weigh: scales, roundTrip: trip }));
+    // The answers 60, 70, 80 and 90 (1000 is noise) less 32.5, the median of 30, 40, 35 and 20; the failed connect is noise too.
+    assert.deepEqual({ ...n.home_ms }, { name: 'home_ms', unit: 'ms', value: 42.5, spread: [37.5, 47.5], better: 'lower', worst: 57.5, noise: 2 });
+    // One connect after each try, none after the wake, to the address and port that answered, with a try's deadline.
+    assert.deepEqual(tripped, [2, 3, 4, 5, 6].map((asked) => ({ host: '127.0.0.1', port, deadline: 10000, asked })));
+
+    // An answer quicker than its round trip is none, never below.
+    clock = testClock();
+    const quick = byName(await probe({ url: s.url, pages: [{ name: 'home', path: '/' }], tries: 1, clock, weigh: scales, roundTrip: async () => 1e6 }));
+    assert.equal(quick.home_ms.value, 0);
+    // With no round trip measured, there is no time to give: the run fails, saying why.
+    await assert.rejects(probe({ url: s.url, pages: [{ name: 'home', path: '/' }], tries: 2, clock, weigh: scales, roundTrip: async () => { throw new Error('unreachable'); } }),
+      /^Error: \/: no round trip measured: unreachable, unreachable$/);
+  } finally {
+    await s.close();
+  }
+});
+
+test('a round trip is a TCP connect of its own on the clock given, closed with nothing sent; one refused fails', async () => {
+  const seen: { bytes: number; closed: Promise<void> }[] = [];
+  const server = net.createServer((socket) => {
+    const one = { bytes: 0, closed: new Promise<void>((resolve) => socket.on('close', () => resolve())) };
+    socket.on('data', (d) => { one.bytes += d.length; });
+    socket.on('error', () => {});
+    seen.push(one);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  try {
+    // A clock that moves 7 ms each time it is read: read once as the connect is asked for, and once as it opens.
+    let t = 0;
+    assert.equal(await roundTrip('127.0.0.1', port, 10000, { now: () => (t += 7) }), 7);
+    assert.equal(t, 14);
+    while (!seen.length) await new Promise((resolve) => setImmediate(resolve));
+    await seen[0].closed;
+    assert.deepEqual(seen.map((o) => o.bytes), [0]);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+  // An address of the test's own, on a port no test listens on: refused.
+  await assert.rejects(roundTrip('127.66.6.66', 1, 10000), /ECONNREFUSED/);
 });
 
 test('a connection dropped is asked again on a new one, and counted as noise, the wake\'s too', async () => {
