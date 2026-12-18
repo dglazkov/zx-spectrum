@@ -1,19 +1,16 @@
 // Target: Renegade's play card (src/library/games/target-renegade.ts), held to the game on the WebAssembly machine in
-// Node as the page runs it: the file and the machine the shelf loads it on; the tape loaded to its menu, where the route
-// is ready (and not at the 128's own menu, nor on the loading screen); the route from the menu or the high scores, at
-// once or after a while, or from the control options, to play with the keyboard or the Kempston joystick, even when the
-// game was left on the other;
-// the game then answering to what was chosen and not to the other; every control the card names moving the fighter, by
-// the joystick and by the keys; and S pausing. Frames are counted; nothing reads a clock.
+// Node as the page runs it (the file and the machine the shelf loads it on are target-renegade-shelf.spec.ts's): the
+// tape loaded to its menu, where the route is ready (and not at the 128's own menu, nor on the loading screen); the
+// route from the menu or the high scores, at once or after a while, or from the control options, to play with the
+// keyboard or the Kempston joystick, even when the game was left on the other; the game then answering to what was
+// chosen and not to the other; every control the card names moving the fighter, by the joystick and by the keys; and S
+// pausing. Frames are counted; nothing reads a clock.
 
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { WasmEmulator } from '../../../src/emulator/wasm';
-import { choose } from '../../../src/library/choose';
-import featured from '../../../src/library/featured.json';
 import { card } from '../../../src/library/games/target-renegade';
 import { screenOf } from '../../../src/library/start';
-import { entryOf, type ZxHit } from '../../../src/library/zxinfo';
 import { chord, drive, fixture, loadGame, machine, responds, run } from './helpers';
 
 const tap = fixture('game-target-renegade.tap');
@@ -49,16 +46,6 @@ const SETTLE = 100;
 
 /** How much the screen answers in 20 frames: long enough for a move to show, short enough that a punch is still out. */
 const answer = (e: WasmEmulator, input: Parameters<typeof responds>[1]) => responds(e, input, 20);
-
-describe('Target: Renegade’s shelf file', () => {
-  it('is the 128K tape, loaded on the 128K the card was proved on', () => {
-    const hit = (featured.entries as ZxHit[]).find((h) => h._id === card.id);
-    expect(hit, 'the shelf has the entry').toBeDefined();
-    const c = choose(entryOf(hit!));
-    expect(c.file.path).toBe('/pub/sinclair/games/t/Target-Renegade128.tap.zip'); // RENGADE2.TAP, fixtures.txt's game-target-renegade.tap
-    expect(c.model).toBe(card.model);
-  });
-});
 
 describe.skipIf(!tap)('Target: Renegade’s card', () => {
   // The menu shows for about 770 frames, then the high scores as long, and round again: 760 presses as the menu gives

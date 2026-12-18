@@ -82,11 +82,15 @@ limit = "3m"
 
 # The page (web/, docs/web.md): its TypeScript checked whole, in a second or two.
 # The play cards (web/src/library/games/): each shelf game loaded from its own tape on the WebAssembly machine,
-# started as its card says, and its controls tried (web/tests/wasm/games/). A few seconds a game.
+# started as its card says, and its controls tried (web/tests/wasm/games/). A few seconds a game. Each spec's tests are
+# its parts, and a change runs the specs it touches (#41; web/tests/wasm/cards.mjs): a spec claims what it imports, all
+# the way down (its card, the shelf files it reads), and its tape's line of fixtures.txt; what runs them all is the
+# machine, the page's wrapper, the build, the start routes and the specs' helpers. It fails, before it builds, on a
+# file below that no spec claims, or that more than a quarter of the parts claim.
 [[test]]
 name = "cards"
-run = "bash scripts/build-wasm.sh && cd web && node_modules/.bin/vitest run -c vitest.cards.config.ts"
-covers = ["web/src/library/**", "web/src/emulator/wasm.ts", "web/src/emulator/emulator.ts", "web/src/emulator/keys.ts", "web/tests/wasm/games/**", "web/vitest.cards.config.ts", "crates/spectrum/src/**", "crates/z80/src/**", "crates/tape/src/**", "crates/wasm/src/**", "scripts/build-wasm.sh", "crux/wasm/**", "fixtures.txt"]
+run = "node web/tests/wasm/cards.mjs"
+covers = ["web/src/library/card.ts", "web/src/library/start.ts", "web/src/library/choose.ts", "web/src/library/zxinfo.ts", "web/src/library/featured.json", "web/src/library/games/*.ts", "!web/src/library/games/index.ts", "web/src/emulator/wasm.ts", "web/src/emulator/emulator.ts", "web/src/emulator/keys.ts", "web/src/i18n/i18n.ts", "web/tests/wasm/games/**", "web/tests/wasm/cards.mjs", "web/tests/wasm/cards-collect.mjs", "web/tests/nerd-reporter.mjs", "web/vitest.cards.config.ts", "crates/spectrum/src/**", "crates/z80/src/**", "crates/tape/src/**", "crates/wasm/src/**", "scripts/build-wasm.sh", "scripts/fixture", "crux/wasm/src/**", "crux/wasm/Cargo.toml", "fixtures.txt"]
 limit = "4m"
 
 [[test]]
