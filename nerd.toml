@@ -68,14 +68,16 @@ limit = "3m"
 # The machine as the browser runs it (crates/wasm, docs/web.md): its C interface natively (every call, its errors and
 # its JSON), then the WebAssembly build itself in Node through the page's wrapper (web/tests/wasm/): the same frames
 # as the native build (examples/digest.rs, Saboteur's tape among them), the contention tables a release build once got
-# wrong, every model, tapes, states, snapshots, SAVE, damaged files and files too large; and Saboteur's start route
-# (web/src/library/start.ts) driven from its REWARD screen to the mission, by the keys and by the joystick. Builds the
-# module first, reproducibly, with crux's part wasm (cargo is incremental: seconds when nothing changed; a minute from
-# nothing). About 20 s.
+# wrong, every model, tapes, states, snapshots, SAVE, damaged files and files too large. Builds the module first,
+# reproducibly, with crux's part wasm (cargo is incremental: seconds when nothing changed; a minute from nothing).
+# About 20 s whole. Each of its twelve parts claims what it tests, and a change runs those it touches (#40; run.mjs's
+# PARTS): what runs them all is the machine's core, its C interface, the page's wrapper and the build; Cargo.lock runs
+# them only where a package the module is made of changed, and the spec the tests whose lines changed. It fails, before
+# it builds, on a file below that no part claims, or that more than seven claim.
 [[test]]
 name = "wasm"
-run = "bash scripts/build-wasm.sh && CARGO_TARGET_DIR=target/wasm-native cargo test -q -p zx-wasm && cd web && node_modules/.bin/vitest run -c vitest.wasm.config.ts"
-covers = ["crates/wasm/**", "crates/spectrum/src/**", "crates/z80/src/**", "crates/audio/src/**", "crates/ay/src/**", "crates/tape/src/**", "crates/snapshot/src/**", "crates/unzip/src/**", "roms/**", "Cargo.toml", "Cargo.lock", "scripts/build-wasm.sh", "crux/wasm/**", "web/src/emulator/wasm.ts", "web/src/emulator/emulator.ts", "web/src/emulator/keys.ts", "web/src/library/**", "web/tests/wasm/**", "web/vitest.wasm.config.ts", "fixtures.txt"]
+run = "node web/tests/wasm/run.mjs"
+covers = ["crates/wasm/**", "crates/spectrum/src/**", "crates/z80/src/**", "crates/audio/src/**", "crates/ay/src/**", "crates/tape/src/**", "crates/snapshot/src/**", "crates/unzip/src/**", "roms/*.rom", "Cargo.toml", "Cargo.lock", "scripts/build-wasm.sh", "scripts/fixture", "crux/wasm/Cargo.toml", "crux/wasm/src/**", "web/src/emulator/wasm.ts", "web/src/emulator/emulator.ts", "web/src/i18n/i18n.ts", "web/tests/wasm/run.mjs", "web/tests/wasm/wasm.spec.ts", "web/tests/nerd-reporter.mjs", "web/vitest.wasm.config.ts", "fixtures.txt"]
 limit = "3m"
 
 # The page (web/, docs/web.md): its TypeScript checked whole, in a second or two.
