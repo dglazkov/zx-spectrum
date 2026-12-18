@@ -471,7 +471,7 @@ async function answerFrom(context: BrowserContext, base: string, recordings: Rec
   await context.route("**/*", (route) => {
     const url = route.request().url();
     if (new URL(url).origin === origin) return route.fallback();
-    said.push({ words: `it asked ${unqueried(url)}, which no recording answers` });
+    said.push({ words: `it asked ${url}, which no recording answers` });
     return route.abort();
   });
   // Playwright tries the route added last first.
@@ -658,32 +658,44 @@ interface Said {
   of?: string;
 }
 
-/** An address as a failure or a report quotes it: its origin and path, without its query and fragment, which may hold a
- * token or a signature (crux#373, crux#634). */
-function unqueried(url: string): string {
-  return url.split(/[?#]/)[0];
+/** `words` as the harness writes them, to its output and to NERD_REPORT: each address in them named by its scheme, host
+ * and path alone, as its userinfo, query and fragment may hold a password, a token or a signature (crux#373, crux#634,
+ * crux#663). Every line and report row that holds what a page, Chrome or a thrown error said passes through here, and
+ * nothing is cut where it is heard: Playwright, Chrome and a page each quote an address whole ("page.goto: … at
+ * http://…?access_token=…", "WebSocket connection to 'wss://…?access_token=…' failed"). An address of any scheme, in any
+ * case, and the one a blob: address holds, loses its userinfo, query and fragment; a relative one, a path with a slash,
+ * its query and fragment ("GET /api/data?token=…"). An address ends at a space, a quote or an angle bracket. A token in
+ * a path, as a sandbox's /v/{pass}/, is the address itself, and is kept. */
+function cut(words: string): string {
+  return words
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)([^\s'"`<>]*)/gi, (_, scheme: string, rest: string) => {
+      // Userinfo first, by the last @ before the path: a password may hold a ? or a # unescaped.
+      const slash = rest.indexOf("/");
+      const at = rest.lastIndexOf("@", slash < 0 ? rest.length : slash);
+      const [address, ...after] = rest.slice(at + 1).split(/(?=[?#])/);
+      return scheme + address + ending(after.join(""));
+    })
+    .replace(/([^\s'"`<>?#]*\/[^\s'"`<>?#]*)([?#][^\s'"`<>]+)/g, (_, path: string, after: string) => path + ending(after));
 }
 
-/** `words` with each http(s) address in them unqueried, as Chrome's own words quote one whole ("Access to fetch at
- * 'https://…?access_token=…' …"), and a page's may. An address ends at a space, a quote or an angle bracket. */
-function unqueriedIn(words: string): string {
-  return words.replace(/https?:\/\/[^\s'"`<>]*/g, unqueried);
-}
+/** What a sentence puts after an address that `cut` takes away with its query: "…?token=…, which" keeps its comma. */
+const ending = (cutAway: string) => cutAway.match(/[,;:.!)\]]*$/)![0];
 
 /** What Chrome says it could not load: its own words name no address, so that a part's failure told only a status, and
- * not which of a page's requests, or which of another part's (crux#373). Without its query, which may hold a token. */
+ * not which of a page's requests, or which of another part's (crux#373). Whole, as all a page says is: what is written
+ * of it is `cut`. */
 function asked(m: ConsoleMessage): string | undefined {
   const { url } = m.location();
-  return m.text().startsWith("Failed to load resource") && /^https?:/.test(url) ? unqueried(url) : undefined;
+  return m.text().startsWith("Failed to load resource") && /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : undefined;
 }
 
 /** Hears, in `said`, what fails a part in any page of `context`, as its popups and its own pages are the part's too: an
  * error thrown, and an error written to the console, or a warning where `warnings` says. Gives what stops hearing. */
 function hear(context: BrowserContext, warnings: boolean | undefined, said: Said[]): () => void {
   const kinds = warnings ? ["error", "warning"] : ["error"];
-  const threw = (e: WebError) => said.push({ words: `pageerror: ${unqueriedIn(e.error().message)}` });
+  const threw = (e: WebError) => said.push({ words: `pageerror: ${e.error().message}` });
   const wrote = (m: ConsoleMessage) => {
-    if (kinds.includes(m.type()) && !/favicon/.test(`${m.text()} ${m.location().url}`)) said.push({ words: `console ${m.type()}: ${unqueriedIn(m.text())}`, of: asked(m) });
+    if (kinds.includes(m.type()) && !/favicon/.test(`${m.text()} ${m.location().url}`)) said.push({ words: `console ${m.type()}: ${m.text()}`, of: asked(m) });
   };
   context.on("weberror", threw);
   context.on("console", wrote);
@@ -948,10 +960,13 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
   const { units, tabs, free, sideBySide, count, line } = summarize(ordered(chosen, seed));
 
   const report = process.env.NERD_REPORT;
+  // The two ways out of a run, a report row and a line, each `cut` where it is made: what a part's failure, a page or
+  // Chrome said reaches neither but through them (crux#663). A part's label is its record's key, and is kept as it is.
   const part = (label: string, seconds: number, outcome: string, said?: string) => {
-    const line = { part: label, seconds: Math.round(seconds * 100) / 100, outcome, ...(said ? { said: said.replace(/\s*\n\s*/g, " ") } : {}) };
+    const line = { part: label, seconds: Math.round(seconds * 100) / 100, outcome, ...(said ? { said: cut(said).replace(/\s*\n\s*/g, " ") } : {}) };
     if (report) appendFileSync(report, `${JSON.stringify(line)}\n`);
   };
+  const say = (line: string) => console.log(cut(line));
   if (report) writeFileSync(report, "");
   for (const g of suite.groups) for (const p of g.parts) if (!units.some((u) => u.parts.includes(p))) part(`${g.name} › ${p.title}`, 0, "skipped");
   const whole = !words.length && count === total;
@@ -1018,7 +1033,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
           const { message, where } = failDetail(`its page did not open: ${(broken as Error).message}`, broken as Error, root);
           results.push({ label, outcome: "failed", ms: 0, message, ...(where ? { where } : {}) });
           part(label, 0, "failed", message);
-          console.log(`FAIL  ${label}\n      ${message.split("\n").join("\n      ")}`);
+          say(`FAIL  ${label}\n      ${message.split("\n").join("\n      ")}`);
           continue;
         }
         const limit = limitOf(p, group);
@@ -1037,7 +1052,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
         const { result, line } = endOf(label, verdict(failure, seen, from, to), ms, waited, limit, failure, detail, suite.says, root);
         results.push(result);
         part(label, ms / 1000, result.outcome, result.message);
-        console.log(line);
+        say(line);
         // A page a part failed on is no page to start the next on.
         if (failure && !(failure instanceof Skip) && i < parts.length - 1) {
           try {
@@ -1055,7 +1070,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
         const { message, where } = failDetail((e as Error).message, e as Error, root);
         results.push({ label, outcome: "failed", ms: 0, message, ...(where ? { where } : {}) });
         part(label, 0, "failed", message);
-        console.log(`FAIL  ${label}\n      ${message.split("\n").join("\n      ")}`);
+        say(`FAIL  ${label}\n      ${message.split("\n").join("\n      ")}`);
       }
     });
   }
@@ -1092,8 +1107,8 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
     for (const u of units.filter((u) => !u.group.alone)) await runUnit(u);
   }
 
-  await within(Promise.resolve(browser?.close()), 10, "Chrome was still closing").catch((e) => console.log(e.message));
-  await within(Promise.resolve(served?.close()), 10, "the server was still closing").catch((e) => console.log(e.message));
+  await within(Promise.resolve(browser?.close()), 10, "Chrome was still closing").catch((e) => say(e.message));
+  await within(Promise.resolve(served?.close()), 10, "the server was still closing").catch((e) => say(e.message));
 
   const ended = (outcome: string) => results.filter((r) => r.outcome === outcome);
   if (suite.after) {
@@ -1110,7 +1125,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
   const slowest = [...results].sort((a, b) => b.ms - a.ms).slice(0, 5);
   console.log(`\nslowest: ${slowest.map((r) => `${took(r.ms)} ${r.label}`).join("\n         ")}`);
   console.log(`${name}: ${ended("passed").length} of ${results.length} passed${inconclusive.length ? `, ${inconclusive.length} inconclusive (the machine kept ${inconclusive.length === 1 ? "it" : "them"} from being judged)` : ""} in ${took(performance.now() - began)}, seed ${seed}`);
-  for (const r of inconclusive) console.log(`INCONCLUSIVE  ${r.label}\n      ${r.message!.split("\n")[0]}`);
-  for (const r of failed) console.log(`FAIL  ${r.label}\n      ${r.message!.split("\n")[0]}${r.where ? `\n      ${r.where}` : ""}`);
+  for (const r of inconclusive) say(`INCONCLUSIVE  ${r.label}\n      ${r.message!.split("\n")[0]}`);
+  for (const r of failed) say(`FAIL  ${r.label}\n      ${r.message!.split("\n")[0]}${r.where ? `\n      ${r.where}` : ""}`);
   return await exit(failed.length ? 1 : 0);
 }

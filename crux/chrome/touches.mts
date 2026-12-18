@@ -325,6 +325,18 @@ export function harnessRuns(cases: Case[], shared: Shared, changed: string[], re
   return { run, because: `what ${changed.length > 3 ? `${changed.slice(0, 3).join(", ")} and ${changed.length - 3} more` : changed.join(", ")} touches` };
 }
 
+/** Why a claim of what is not a file of the part nor a named declaration of the harness is refused, and the way out:
+ * a type of the harness, which the type check holds and no case can claim; or a declaration or path that is gone. */
+function unclaimable(claim: string, text: (file: string) => string): string {
+  if (isPath(claim)) return `which is not there: no file or directory of ts/chrome is at ${claim}. Remove the claim, or put back what it names`;
+  const type = HARNESS.find((file) => {
+    const read = text(file);
+    return read !== undefined && blocks(read).some((b) => b.kind === "type" && b.name === claim);
+  });
+  if (type) return `which is not there to claim: it is a type of ${type}, and types can't be claimed, as the type check holds them. Drop the claim`;
+  return `which is not there: no declaration of ${HARNESS.join(", ")} is named ${claim}. Remove the claim, or put back what it names`;
+}
+
 /** What each case claims: the files its claims name, the declarations of the harness its claims say or its code names,
  * and the helpers of harness.test.mts its code names, by way of the helpers that name them. */
 export function claimsOf(cases: Case[], text: (file: string) => string) {
@@ -348,7 +360,7 @@ export function claimsOf(cases: Case[], text: (file: string) => string) {
     const block = tests.find((b) => b.kind === "case" && b.name === c.name);
     if (!block) throw new Error(`${TESTS}: no case "${c.name}" is a block of its own, from a line that starts test("…"`);
     for (const claim of c.claims) {
-      if (isPath(claim) ? !existsSync(join(here, claim)) : !declared.includes(claim)) throw new Error(`${TESTS}: "${c.name}" claims ${claim}, which is not there`);
+      if (isPath(claim) ? !existsSync(join(here, claim)) : !declared.includes(claim)) throw new Error(`${TESTS}: "${c.name}" claims ${claim}, ${unclaimable(claim, text)}`);
     }
     const named = [...exported].filter((n) => declared.includes(n) && names(block.text, n));
     const helped = [...through].filter(([, set]) => [...set].some((n) => names(block.text, n))).map(([name]) => name);

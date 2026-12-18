@@ -241,10 +241,27 @@ test("code: comments, strings, regular expressions and template text out; a temp
   assert.equal(code("/* a\n b */ c `\nd\n`"), "  c `\n\n`", "lines a template spans are kept, as a block's are not");
 });
 
-test("a claim of what is not there is refused", () => {
-  assert.throws(() => granular([{ name: "the first", claims: ["nowhere"] }], none, [], text), /claims nowhere, which is not there/);
-  assert.throws(() => granular([{ name: "the first", claims: ["standin/nowhere.mjs"] }], none, [], text), /claims standin\/nowhere\.mjs, which is not there/);
+// Each mistake a claim can make is refused, as before, and says which it is and the way out (crux#652).
+test("a claim of a type of the harness is refused, saying types can't be claimed: drop the claim", () => {
+  assert.throws(
+    () => granular([{ name: "the first", claims: ["Shape"] }], none, [], text),
+    /^Error: harness\.test\.mts: "the first" claims Shape, which is not there to claim: it is a type of harness\.ts, and types can't be claimed, as the type check holds them\. Drop the claim$/,
+  );
+});
+
+test("a claim of a declaration that is gone is refused, saying to remove it or put it back", () => {
+  assert.throws(
+    () => granular([{ name: "the first", claims: ["nowhere"] }], none, [], text),
+    /^Error: harness\.test\.mts: "the first" claims nowhere, which is not there: no declaration of harness\.ts, time\.ts, choose\.ts is named nowhere\. Remove the claim, or put back what it names$/,
+  );
   assert.throws(() => granular([{ name: "no such case", claims: [] }], none, [], text), /no case "no such case" is a block of its own/);
+});
+
+test("a claim of a path that is gone is refused, saying to remove it or put it back", () => {
+  assert.throws(
+    () => granular([{ name: "the first", claims: ["standin/nowhere.mjs"] }], none, [], text),
+    /^Error: harness\.test\.mts: "the first" claims standin\/nowhere\.mjs, which is not there: no file or directory of ts\/chrome is at standin\/nowhere\.mjs\. Remove the claim, or put back what it names$/,
+  );
 });
 
 suite("side by side", { concurrency: 4 }, () => {

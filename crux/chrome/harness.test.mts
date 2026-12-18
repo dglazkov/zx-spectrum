@@ -32,10 +32,21 @@ const scratch = mkdtempSync(join(tmpdir(), "crux-harness-"));
 let chromeLaunches = 0;
 after(() => {
   rmSync(scratch, { recursive: true, force: true });
-  if (!wrong.length && touched.size === cases.length) {
-    assert.ok(chromeLaunches <= 11, `expected <= 11 Chrome launches across stand(), got ${chromeLaunches}`);
-  }
+  if (!wrong.length && touched.size === cases.length) assert.ok(chromeLaunches <= LAUNCHES, overLaunched(chromeLaunches));
 });
+
+/** How many Chrome launches the whole test may make, across stand(): each run of a suite with a browser is one. */
+const LAUNCHES = 11;
+
+/** What the test says when its cases launched Chrome `got` times, more than LAUNCHES: how to stay under it (crux#652). */
+function overLaunched(got: number) {
+  return (
+    `expected <= ${LAUNCHES} Chrome launches across stand(), got ${got}: each stand() of a suite with a browser launches ` +
+    `a Chrome of its own. To test another way a part ends, add its pages as a group of the shared stand-in suite, a file ` +
+    `in standin/tests/pages beside limits.mjs, and read it through whole(), which runs that suite once for every case, ` +
+    `rather than adding a suite of its own`
+  );
+}
 
 // Under node's test runner, a child's test would report to it, not print.
 const { NODE_TEST_CONTEXT: _, NERD_CHANGED: _c, NERD_BASE: _b, NERD_USUAL: _u, NERD_REPORT: _r, ...env } = process.env;
@@ -490,7 +501,7 @@ test("what a page asks of other servers is answered from recordings, and what no
   assert.match(one("answers › asks what none answers").said!, /it asked https:\/\/unrecorded\.example\/x, which no recording answers/);
 });
 
-test("a failure names an address by its origin and path, never its query or fragment (crux#634)", ["standin/tests/pages", "answerFrom", "hear", "unqueried", "unqueriedIn"], async () => {
+test("a failure names an address by its origin and path, never its query or fragment (crux#634)", ["standin/tests/pages", "answerFrom", "hear", "asked", "cut", "ending", "endOf", "failDetail"], async () => {
   const { code, one, out, parts } = await whole();
   assert.equal(code, 1, out);
   const unanswered = one("queried › asks another server with a token");
@@ -499,6 +510,26 @@ test("a failure names an address by its origin and path, never its query or frag
   const written = one("queried › writes an address with a token");
   assert.equal(written.outcome, "failed", out);
   assert.match(written.said!, /console error: could not read 'https:\/\/unrecorded\.example\/data\.json', nor https:\/\/elsewhere\.example\/signed/);
+  // Every other way one leaves the harness (crux#663): Playwright's own failure and its "navigating to" line, a socket's
+  // failure Chrome writes, a password in an address a fetch refuses, and an address in upper case, a blob: or a relative.
+  // Each is said by its origin and path, and none of them, as said in the report or in a line, holds what was cut.
+  const others = {
+    "goes to an address with a token": /page\.goto: net::ERR_\w+ at http:\/\/127\.0\.0\.1:9\/x\b/,
+    "opens a socket with a token": /WebSocket connection to 'wss:\/\/127\.0\.0\.1:2\/ws\/x' failed/,
+    "fetches an address with a password": /includes credentials: https:\/\/elsewhere\.example\/x\b/,
+    "writes addresses in other spellings": /HTTPS:\/\/ELSEWHERE\.EXAMPLE\/upper, blob:https:\/\/elsewhere\.example\/b0b, GET \/api\/data 403/,
+  };
+  const lines = out.split(/\n(?=\S)/);
+  const leaks = Object.keys(others).flatMap((title) => {
+    const label = `queried › ${title}`;
+    const said = [one(label).said!, ...lines.filter((l) => l.includes(label))];
+    return said.filter((s) => /PROBE-/.test(s)).map((s) => `${title}: ${s}`);
+  });
+  assert.deepEqual(leaks, []);
+  for (const [title, named] of Object.entries(others)) {
+    assert.equal(one(`queried › ${title}`).outcome, "failed", out);
+    assert.match(one(`queried › ${title}`).said!, named);
+  }
   for (const said of [out, JSON.stringify(parts)]) assert.doesNotMatch(said, /PROBE-/);
 });
 
@@ -1711,6 +1742,15 @@ test("standin probe prints usage and keeps a valid baseline shape", ["standin/pr
     baseline.numbers.map((n: { name: string }) => n.name),
     ["waits_suite_ms", "launch_hide_ms"],
   );
+}, "early");
+
+test("too many Chrome launches say how to stay under the cap: a group of the shared stand-in suite", [], () => {
+  const said = overLaunched(LAUNCHES + 1);
+  assert.match(said, /^expected <= 11 Chrome launches across stand\(\), got 12: /);
+  assert.match(said, /add its pages as a group of the shared stand-in suite, a file in standin\/tests\/pages beside limits\.mjs, and read it through whole\(\)/);
+  // What it names is there: the suite's directory, and whole(), running it.
+  assert.ok(existsSync(join(here, "standin/tests/pages/limits.mjs")));
+  assert.match(whole.toString(), /stand\(\["pages"/);
 }, "early");
 
 // What every case runs on, so that a change to one runs them all: the stand-in's runner and pages, what the harness reads a

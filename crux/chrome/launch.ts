@@ -10,7 +10,8 @@
 //
 // It reads the Chrome to run from CHROME and the flags that suit this machine from CHROME_ARGS, as `nerd test` gives
 // them (`nerd guide chrome`), and depends on playwright-core alone, at the version package.json fixes, which brings no
-// browser. Its node_modules are the part's own: `sh ready.sh` in this directory.
+// browser. Its node_modules are the part's own: `sh ready.sh` in this directory. Where it waits on Playwright with no
+// limit of its own, the limit Playwright gives is said there, at the version it was read at (crux#652).
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -94,6 +95,9 @@ function launchArgs(raw: string[]): string[] {
 export async function launch({ reader, args = [], ...options }: Options = {}): Promise<Browser> {
   const { chrome, major } = find();
   const machine = (process.env.CHROME_ARGS ?? "").split(" ").filter(Boolean);
+  // A launch that names no `timeout` waits as Playwright says, since crux gives none: Playwright 1.64.1 gives
+  // chromium.launch 180 s to start Chrome and connect to it (DEFAULT_PLAYWRIGHT_LAUNCH_TIMEOUT, playwright-core's
+  // lib/coreBundle.js), then fails.
   const started = await chromium.launch({
     ...options,
     executablePath: chrome,
@@ -145,6 +149,8 @@ async function asReader(started: Browser): Promise<Browser> {
   const [port, path] = readFileSync(active, "utf8").split("\n");
   // A connection's own temporary directory, where none is given, goes only with a clean close: the profile goes always.
   const connection = { noDefaults: true, isLocal: true, artifactsDir: profile };
+  // crux gives no `timeout` here, so it waits as Playwright says: Playwright 1.64.1 gives chromium.connectOverCDP 30 s
+  // to connect to a Chrome already started (DEFAULT_PLAYWRIGHT_TIMEOUT, playwright-core's lib/coreBundle.js), then fails.
   const browser = await chromium.connectOverCDP(`ws://127.0.0.1:${port}${path}`, connection);
   browser.close = (options) => started.close(options);
   return browser;

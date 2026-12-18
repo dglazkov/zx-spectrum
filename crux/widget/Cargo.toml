@@ -13,6 +13,9 @@ description = "nerd's feedback widget, as `nerd machine telemetry widget` prints
 server = { workspace = true }
 
 [dev-dependencies]
+# The part telemetry, as the part server takes it, for the limits /nerd/feedback holds what the widget sends to
+# (crux#660), which `the_widget_holds_to_the_limits_telemetry_holds` checks this copy's against.
+telemetry = { workspace = true }
 brotli = "8"
 flate2 = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }

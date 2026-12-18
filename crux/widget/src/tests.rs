@@ -30,6 +30,45 @@ fn the_copy_is_nerds() {
     );
 }
 
+/// The number the widget's script gives `name`, as `const NAME = N;`.
+fn widget_const(name: &str) -> usize {
+    let script = std::str::from_utf8(SCRIPT).expect("the widget is UTF-8");
+    let start = format!("const {name} = ");
+    let found: Vec<usize> = script
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix(start.as_str()))
+        .filter_map(|rest| rest.split(';').next()?.trim().parse().ok())
+        .collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "nerd-feedback.js gives {name} as `const {name} = N;` {} times, not once",
+        found.len()
+    );
+    found[0]
+}
+
+/// What the widget cuts and keeps of what it sends is what `/nerd/feedback` holds a post to (crux#660): one set of
+/// numbers, telemetry's, which nerd's widget is checked against here, so that a widget of nerd's with other limits
+/// fails this, not a person's words cut short.
+#[test]
+fn the_widget_holds_to_the_limits_telemetry_holds() {
+    for (name, held) in [
+        ("WORDS_UP_TO", telemetry::WORDS_UP_TO),
+        ("ERRORS", telemetry::ERRORS),
+        ("ERROR_UP_TO", telemetry::ERROR_UP_TO),
+        ("EVENTS", telemetry::FEEDBACK_EVENTS),
+    ] {
+        assert_eq!(
+            widget_const(name),
+            held,
+            "nerd's widget holds {name} to {}, telemetry's /nerd/feedback to {held}: change the part telemetry's \
+             limit in crates/telemetry/src/routes.rs to the widget's",
+            widget_const(name)
+        );
+    }
+}
+
 /// A server of the test's own, on a port of its own, its table the widget and nothing else.
 fn server() -> String {
     let not_found = File::new("", "text/plain", Bytes::from_static(b"not here"));

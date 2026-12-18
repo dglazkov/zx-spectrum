@@ -16,7 +16,10 @@ mod routes;
 pub use error::{error, panics, Error};
 pub use event::{sanitize_kind, Event};
 #[cfg(feature = "routes")]
-pub use routes::{routes, routes_with_hops, BURST, EVENTS, LIMIT, RATE, TRUSTED_HOPS};
+pub use routes::{
+    routes, routes_with_hops, BURST, ERRORS, ERROR_UP_TO, EVENTS, FEEDBACK_EVENTS, LIMIT,
+    PAGE_UP_TO, RATE, TRUSTED_HOPS, WORDS_UP_TO,
+};
 
 use std::io::Write;
 use std::sync::{Arc, Mutex, MutexGuard};

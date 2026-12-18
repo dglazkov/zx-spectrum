@@ -154,6 +154,35 @@ one("CHROME_ARGS and the test's own flags reach Chrome, and its sandbox stays on
   });
 });
 
+// What launch.ts says Playwright waits where crux gives no limit, held to the Playwright installed: a version that moves a
+// limit, or the way launch or connectOverCDP picks it, fails here until launch.ts says so (crux#652).
+test("the limits launch.ts says Playwright gives are the installed Playwright's", () => {
+  const playwright = join(import.meta.dirname, "node_modules/playwright-core");
+  const { version } = JSON.parse(readFileSync(join(playwright, "package.json"), "utf8"));
+  const bundle = readFileSync(join(playwright, "lib/coreBundle.js"), "utf8");
+  // Each default, as the bundle sets it: an expression of numbers alone, as `3 * 60 * 1e3`.
+  const ms = (name: string) => {
+    const set = bundle.match(new RegExp(`\\b${name} = ([\\d.e* ]+);`))?.[1];
+    assert.ok(set, `playwright-core ${version} sets no ${name}`);
+    return set.split("*").reduce((product, n) => product * Number(n), 1);
+  };
+  // Which default each call takes where it is given no timeout: the client's launch, and its connectOverCDP.
+  const body = (from: string, to: string) => {
+    const start = bundle.indexOf(from);
+    assert.ok(start >= 0, `playwright-core ${version} has no ${from}`);
+    return bundle.slice(start, bundle.indexOf(to, start));
+  };
+  assert.match(body("async launch(options = {}) {", "browser._connectToBrowserType"), /new TimeoutSettings\(\)\.launchTimeout\(options\)/);
+  assert.match(body("async connectOverCDP(overloaded, options) {", "_browserFromConnectResult(result"), /new TimeoutSettings\(\)\.timeout\(params2\)/);
+  const installed = { launch: ms("DEFAULT_PLAYWRIGHT_LAUNCH_TIMEOUT") / 1000, connectOverCDP: ms("DEFAULT_PLAYWRIGHT_TIMEOUT") / 1000 };
+  const said = readFileSync(join(import.meta.dirname, "launch.ts"), "utf8").replace(/\n\s*\/\/\s*/g, " ");
+  const stated = Object.fromEntries([...said.matchAll(/Playwright (\S+) gives chromium\.(\w+) (\d+) s\b/g)].map(([, at, call, s]) => [call, { at, s: Number(s) }]));
+  assert.deepEqual(stated, {
+    launch: { at: version, s: installed.launch },
+    connectOverCDP: { at: version, s: installed.connectOverCDP },
+  });
+}, "shared");
+
 test("Chrome as automation leaves it says so", async (t) => {
   const browser = await sharedChrome(false);
   const context = await browser.newContext();

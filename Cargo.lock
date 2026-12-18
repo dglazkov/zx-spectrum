@@ -1570,6 +1570,7 @@ dependencies = [
  "brotli 8.0.4",
  "flate2",
  "server",
+ "telemetry",
  "tokio",
 ]
 

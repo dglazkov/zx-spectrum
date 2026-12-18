@@ -1,7 +1,7 @@
 //! `/nerd/event` and `/nerd/feedback`: what a product's pages send, printed as one line made of its own fields alone.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -30,6 +30,24 @@ pub const RATE: u32 = 60;
 /// How many posts one client may send at once, before it waits on `RATE`.
 pub const BURST: u32 = 30;
 
+/// The most of a person's words `/nerd/feedback` prints, counted as the widget counts them, in UTF-16 code units
+/// (a JavaScript string's `length`): the widget's `WORDS_UP_TO`, which its box holds them to and its post cuts them
+/// to. Longer words are cut to this many, as the widget cuts them, at the last whole character within it.
+pub const WORDS_UP_TO: usize = 4000;
+
+/// The most of the console's errors `/nerd/feedback` prints, the last ones sent: the widget's `ERRORS`.
+pub const ERRORS: usize = 10;
+
+/// The most of one console error `/nerd/feedback` prints, in UTF-16 code units: the widget's `ERROR_UP_TO`. A longer
+/// one is cut as the widget cuts it, to one less and an ellipsis.
+pub const ERROR_UP_TO: usize = 300;
+
+/// The most of a product's events `/nerd/feedback` prints, the last ones sent: the widget's `EVENTS`.
+pub const FEEDBACK_EVENTS: usize = 10;
+
+/// The longest page `/nerd/feedback` prints, in bytes; a longer one, or one that is not a path, is left out.
+pub const PAGE_UP_TO: usize = 2048;
+
 /// How many trusted proxy hops sit in front of the server by default: Cloud Run's load balancer appends one
 /// address at the end of `X-Forwarded-For`.
 pub const TRUSTED_HOPS: usize = 1;
@@ -55,7 +73,9 @@ fn trusted_hops_from(value: Option<&str>) -> usize {
 /// An event sent by a browser a probe drives, its user agent `HeadlessChrome`, a load's or the product's own, is
 /// answered 204 and printed not at all, so that what nerd counts is a reader's (crux#23, crux#55); its feedback is
 /// printed, as a person's words. A client posting more than `RATE` a minute, past a burst of
-/// `BURST`, is answered 429, before its body is read, and printed not at all (crux#38).
+/// `BURST`, is answered 429, before its body is read, and printed not at all (crux#38); an IPv6 client is its /64
+/// (crux#660). Feedback is held to the widget's own limits, `WORDS_UP_TO`, `ERRORS`, `ERROR_UP_TO` and
+/// `FEEDBACK_EVENTS`, its page kept only where it is a path (crux#660).
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     let hops = trusted_hops_from(std::env::var("TRUSTED_PROXY_HOPS").ok().as_deref());
     routes_with_hops(hops)
@@ -124,13 +144,26 @@ fn client(request: &Request, trusted_hops: usize) -> String {
             let tail = &hops[start..];
             if let Some(Some(client_ip)) = tail.first().filter(|_| tail.iter().all(Option::is_some))
             {
-                return client_ip.to_string();
+                return keyed(*client_ip);
             }
         }
     }
     match request.extensions().get::<ConnectInfo<SocketAddr>>() {
-        Some(ConnectInfo(socket)) => socket.ip().to_canonical().to_string(),
+        Some(ConnectInfo(socket)) => keyed(socket.ip()),
         None => "?".to_string(),
+    }
+}
+
+/// The client an address is to the limit: an IPv4 address itself, an IPv4-mapped IPv6 address as IPv4, and any
+/// other IPv6 address its /64, the first 64 bits, as one subscriber is usually given a /64 and may send from any
+/// address of it (crux#660).
+fn keyed(ip: IpAddr) -> String {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            format!("{}/64", Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        }
     }
 }
 
@@ -266,7 +299,11 @@ fn events(body: &Value, probe: bool) -> Option<Vec<String>> {
 }
 
 /// The line of the person's feedback, from the widget: their words, as they wrote them, the page's path, the
-/// product's last events and its console's last errors. None where it has no words, which nerd would drop.
+/// product's last events and its console's last errors, each held to the widget's own limits (`WORDS_UP_TO`,
+/// `ERRORS`, `ERROR_UP_TO`, `FEEDBACK_EVENTS`; crux#660), so that a caller who is not the widget puts no more before
+/// nerd than the widget would. What is over a limit is cut as the widget cuts it, not refused, so that the person's
+/// words reach nerd whatever sent them; a page that is not a path (`PAGE_UP_TO`) is left out. None where it has no
+/// words, which nerd would drop.
 fn feedback(body: &Map<String, Value>) -> Option<String> {
     #[derive(Serialize)]
     struct Line<'a> {
@@ -277,7 +314,7 @@ fn feedback(body: &Map<String, Value>) -> Option<String> {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         events: Vec<&'a str>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
-        errors: Vec<&'a str>,
+        errors: Vec<String>,
     }
     let texts = |field| -> Vec<&str> {
         let list = body.get(field).and_then(Value::as_array);
@@ -290,20 +327,66 @@ fn feedback(body: &Map<String, Value>) -> Option<String> {
     if words.trim().is_empty() {
         return None;
     }
+    let events: Vec<&str> = texts("events")
+        .into_iter()
+        .filter(|name| shaped(name))
+        .collect();
+    let errors: Vec<&str> = texts("errors")
+        .into_iter()
+        .filter(|said| !said.trim().is_empty())
+        .collect();
     let line = Line {
         nerd: "feedback",
-        words,
-        page: body.get("page").and_then(Value::as_str),
-        events: texts("events")
+        words: up_to(words, WORDS_UP_TO),
+        page: body
+            .get("page")
+            .and_then(Value::as_str)
+            .filter(|page| path(page)),
+        events: last(events, FEEDBACK_EVENTS),
+        errors: last(errors, ERRORS)
             .into_iter()
-            .filter(|name| shaped(name))
-            .collect(),
-        errors: texts("errors")
-            .into_iter()
-            .filter(|said| !said.trim().is_empty())
+            .map(|said| {
+                if units(said) > ERROR_UP_TO {
+                    format!("{}…", up_to(said, ERROR_UP_TO - 1))
+                } else {
+                    said.to_string()
+                }
+            })
             .collect(),
     };
     Some(serde_json::to_string(&line).expect("a feedback's line is JSON"))
+}
+
+/// How long `text` is to the widget: its UTF-16 code units, a JavaScript string's `length`.
+fn units(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// The start of `text` of at most `most` UTF-16 code units, ending on a whole character.
+fn up_to(text: &str, most: usize) -> &str {
+    let mut count = 0;
+    for (at, c) in text.char_indices() {
+        count += c.len_utf16();
+        if count > most {
+            return &text[..at];
+        }
+    }
+    text
+}
+
+/// The last `most` of `list`, as the widget keeps the last it heard.
+fn last<T>(mut list: Vec<T>, most: usize) -> Vec<T> {
+    let over = list.len().saturating_sub(most);
+    list.drain(..over);
+    list
+}
+
+/// Whether `page` is a page's path, as the widget sends `location.pathname`: it begins with `/`, holds no
+/// whitespace or control character, and is at most `PAGE_UP_TO` bytes.
+fn path(page: &str) -> bool {
+    page.starts_with('/')
+        && page.len() <= PAGE_UP_TO
+        && !page.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 #[cfg(test)]
@@ -615,6 +698,154 @@ mod tests {
                 post("/nerd/feedback", body).await,
                 (StatusCode::NO_CONTENT, vec![]),
                 "{body}"
+            );
+        }
+    }
+
+    /// The line `feedback` printed before it held the widget's limits (crux#660): each field as it came, in order.
+    fn as_it_came(words: &str, page: &str, events: &[String], errors: &[String]) -> String {
+        format!(
+            r#"{{"nerd":"feedback","words":{},"page":{},"events":{},"errors":{}}}"#,
+            serde_json::to_string(words).unwrap(),
+            serde_json::to_string(page).unwrap(),
+            serde_json::to_string(events).unwrap(),
+            serde_json::to_string(errors).unwrap()
+        )
+    }
+
+    fn body(words: &str, page: &str, events: &[String], errors: &[String]) -> String {
+        serde_json::json!({"words": words, "page": page, "events": events, "errors": errors})
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn feedback_at_the_widgets_limits_is_printed_as_it_came() {
+        assert_eq!(
+            (WORDS_UP_TO, ERRORS, ERROR_UP_TO, FEEDBACK_EVENTS),
+            (4000, 10, 300, 10)
+        );
+        // 4000 UTF-16 code units, as the widget counts them: 1999 characters of two units each, and two of one.
+        let words = format!("{}ab", "😀".repeat(1999));
+        assert_eq!(words.encode_utf16().count(), WORDS_UP_TO);
+        // An error as the widget cuts one: 299 units and an ellipsis; and one of exactly 300.
+        let errors: Vec<String> = (0..ERRORS)
+            .map(|i| match i % 2 {
+                0 => format!("{}…", "e".repeat(ERROR_UP_TO - 1)),
+                _ => format!("Error {i}: {}", "x".repeat(ERROR_UP_TO - 9)),
+            })
+            .collect();
+        assert!(errors
+            .iter()
+            .all(|e| e.encode_utf16().count() == ERROR_UP_TO));
+        let events: Vec<String> = (0..FEEDBACK_EVENTS)
+            .map(|i| format!("song.made{i}"))
+            .collect();
+        for page in [
+            "/",
+            "/song/a%20b",
+            "/x?",
+            &format!("/{}", "p".repeat(PAGE_UP_TO - 1)),
+        ] {
+            assert_eq!(
+                post("/nerd/feedback", &body(&words, page, &events, &errors)).await,
+                (
+                    StatusCode::NO_CONTENT,
+                    vec![as_it_came(&words, page, &events, &errors)]
+                ),
+                "{page}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn feedback_over_the_widgets_limits_is_cut_as_the_widget_cuts_it() {
+        // Words: past 4000 units cut to 4000, at the last whole character, never inside a surrogate pair.
+        let one =
+            |words: &str| serde_json::to_string(&serde_json::json!({"words": words})).unwrap();
+        let printed = |words: &str| {
+            format!(
+                r#"{{"nerd":"feedback","words":{}}}"#,
+                serde_json::to_string(words).unwrap()
+            )
+        };
+        for (sent, kept) in [
+            ("a".repeat(WORDS_UP_TO + 1), "a".repeat(WORDS_UP_TO)),
+            ("a".repeat(LIMIT / 2), "a".repeat(WORDS_UP_TO)),
+            (
+                format!("{}😀", "a".repeat(WORDS_UP_TO - 1)),
+                "a".repeat(WORDS_UP_TO - 1),
+            ),
+            ("é".repeat(WORDS_UP_TO + 5), "é".repeat(WORDS_UP_TO)),
+        ] {
+            assert_eq!(
+                post("/nerd/feedback", &one(&sent)).await,
+                (StatusCode::NO_CONTENT, vec![printed(&kept)]),
+                "{} units",
+                sent.encode_utf16().count()
+            );
+        }
+
+        // Errors: the last 10 kept, each past 300 units cut to 299 and an ellipsis; events, the last 10.
+        let errors: Vec<String> = (0..ERRORS + 3)
+            .map(|i| format!("Error {i:02}: {}", "x".repeat(LIMIT / 40)))
+            .collect();
+        let cut: Vec<String> = errors[3..]
+            .iter()
+            .map(|e| format!("{}…", &e[..ERROR_UP_TO - 1]))
+            .collect();
+        let events: Vec<String> = (0..FEEDBACK_EVENTS + 5)
+            .map(|i| format!("song.made{i}"))
+            .collect();
+        let body =
+            serde_json::json!({"words": "Slow.", "events": events, "errors": errors}).to_string();
+        assert!(body.len() < LIMIT);
+        let (status, lines) = post("/nerd/feedback", &body).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(
+            lines,
+            vec![format!(
+                r#"{{"nerd":"feedback","words":"Slow.","events":{},"errors":{}}}"#,
+                serde_json::to_string(&events[5..]).unwrap(),
+                serde_json::to_string(&cut).unwrap()
+            )]
+        );
+        // 302 units, the 299th the first half of a pair: cut before the pair, never inside it.
+        let long = format!("{}😀😀", "x".repeat(ERROR_UP_TO - 2));
+        let (_, lines) = post(
+            "/nerd/feedback",
+            &serde_json::json!({"words": "Slow.", "errors": [long]}).to_string(),
+        )
+        .await;
+        assert_eq!(
+            lines,
+            vec![format!(
+                r#"{{"nerd":"feedback","words":"Slow.","errors":["{}…"]}}"#,
+                "x".repeat(ERROR_UP_TO - 2)
+            )]
+        );
+
+        // A page that is not a path is left out, and the rest printed.
+        for page in [
+            "song",
+            "https://evil.example/",
+            "javascript:alert(1)",
+            "",
+            "/a b",
+            r"/a\tb",
+            r"/a\nb",
+            r"/a\u0007b",
+            r"/a\u00a0b",
+            r"/a\u2028b",
+            &format!("/{}", "p".repeat(PAGE_UP_TO)),
+        ] {
+            let body = format!(r#"{{"words":"Slow.","page":"{page}"}}"#);
+            assert_eq!(
+                post("/nerd/feedback", &body).await,
+                (
+                    StatusCode::NO_CONTENT,
+                    vec![r#"{"nerd":"feedback","words":"Slow."}"#.to_string()]
+                ),
+                "{page}"
             );
         }
     }
@@ -1000,6 +1231,102 @@ mod tests {
                 .await,
             (StatusCode::TOO_MANY_REQUESTS, vec![])
         );
+    }
+
+    #[tokio::test]
+    async fn probe_one_ipv6_subscriber_is_one_client() {
+        let routes = Clocked::new();
+        let mut answered = 0;
+        for i in 0..1000u32 {
+            let from = format!("2001:db8:1:2::{i:x}");
+            answered += routes.let_in(&from, 1).await;
+        }
+        assert!(
+            answered <= BURST as usize,
+            "{answered} of 1000 posts in one instant from one /64 were let in, the burst is {BURST}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ipv6_client_is_its_64() {
+        let routes = Clocked::new();
+        // Any address of one /64, forwarded or as the socket, in any spelling, draws on the one share.
+        let one = [
+            "2001:db8:1:2::1",
+            "2001:db8:1:2:ffff:ffff:ffff:ffff",
+            "2001:0DB8:0001:0002:abcd::9",
+        ];
+        for i in 0..BURST as usize {
+            assert_eq!(routes.let_in(one[i % one.len()], 1).await, 1, "post {i}");
+        }
+        assert_eq!(routes.let_in("2001:db8:1:2:1234::", 1).await, 0);
+        assert_eq!(
+            routes
+                .send(
+                    None,
+                    Some("[2001:db8:1:2::77]:443"),
+                    Method::POST,
+                    "/nerd/event",
+                    EVENT
+                )
+                .await,
+            (StatusCode::TOO_MANY_REQUESTS, vec![])
+        );
+        // Another /64, even its neighbour, which shares the first 63 bits, has a share of its own.
+        assert_eq!(routes.let_in("2001:db8:1:3::1", BURST as usize).await, 30);
+        assert_eq!(routes.let_in("2001:db8:1:3::2", 1).await, 0);
+        assert_eq!(routes.let_in("2001:db8:2:2::1", 1).await, 1);
+        assert_eq!(
+            routes
+                .send(
+                    None,
+                    Some("[2001:db8:9:9::1]:443"),
+                    Method::POST,
+                    "/nerd/event",
+                    EVENT
+                )
+                .await,
+            (StatusCode::NO_CONTENT, vec![LINE.to_string()])
+        );
+
+        // An IPv4-mapped address stays IPv4: each its own, as its IPv4 address, not the /64 ::ffff:0:0 they share.
+        assert_eq!(routes.let_in("::ffff:192.0.2.1", BURST as usize).await, 30);
+        assert_eq!(routes.let_in("192.0.2.1", 1).await, 0);
+        assert_eq!(routes.let_in("::ffff:192.0.2.2", 1).await, 1);
+        assert_eq!(
+            routes
+                .send(
+                    None,
+                    Some("[::ffff:192.0.2.1]:443"),
+                    Method::POST,
+                    "/nerd/event",
+                    EVENT
+                )
+                .await,
+            (StatusCode::TOO_MANY_REQUESTS, vec![])
+        );
+        assert_eq!(
+            routes
+                .send(
+                    None,
+                    Some("192.0.2.3:443"),
+                    Method::POST,
+                    "/nerd/event",
+                    EVENT
+                )
+                .await,
+            (StatusCode::NO_CONTENT, vec![LINE.to_string()])
+        );
+    }
+
+    #[test]
+    fn a_client_is_keyed_by_its_address_or_its_64() {
+        let key = |ip: &str| keyed(ip.parse().unwrap());
+        assert_eq!(key("2001:db8:1:2:3:4:5:6"), "2001:db8:1:2::/64");
+        assert_eq!(key("2001:db8::1"), "2001:db8::/64");
+        assert_eq!(key("::1"), "::/64");
+        assert_eq!(key("::ffff:203.0.113.7"), "203.0.113.7");
+        assert_eq!(key("203.0.113.7"), "203.0.113.7");
     }
 
     #[test]
