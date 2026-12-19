@@ -10,11 +10,67 @@
 // Every part has a page of its own, and opens it itself (harness.mjs's open), as each asks for another machine.
 
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createServer } from 'vite';
 import { vite } from '../../../crux/chrome/harness.ts';
 import { recordings, root, startStandIns } from '../harness.mjs';
 
 const serve = vite(createServer, { root });
+
+// Cargo.lock, as what it changes: the packages whose entries differ at NERD_BASE and now, each standing for every member of
+// the workspace that builds on it (its own entry, or one of its dependencies', at either end). A change that reaches the
+// machine's module (zx-wasm) or the tool that builds it (crux's wasm) is every part's, and runs them all, as it is
+// shared; one that reaches only the server's members (crates/app, crux's server, telemetry, widget, load) runs the parts
+// that claim that member, by its Cargo.toml; and one that reaches no member the page runs on (zx's cli) runs nothing.
+const MODULE = ['zx-wasm', 'wasm'];
+const members = Object.fromEntries(
+  [...readFileSync(join(root, '..', 'Cargo.toml'), 'utf8').match(/^members = \[([^\]]*)\]/m)[1].matchAll(/"([^"]+)"/g)].map(([, dir]) => [
+    readFileSync(join(root, '..', dir, 'Cargo.toml'), 'utf8').match(/^name = "([^"]+)"/m)[1],
+    dir,
+  ]),
+);
+const RUNS_ON = ['app', 'server', 'telemetry', 'widget', 'load'];
+
+/** Cargo.lock's packages, by `name version`: each entry's text, and the packages it depends on, as the lock names them. */
+function lockOf(text) {
+  const packages = new Map();
+  for (const entry of (text ?? '').split(/^\[\[package\]\]$/m).slice(1)) {
+    const name = entry.match(/^name = "([^"]+)"/m)?.[1];
+    const version = entry.match(/^version = "([^"]+)"/m)?.[1];
+    if (!name) continue;
+    const deps = [...(entry.match(/^dependencies = \[([^\]]*)\]/m)?.[1] ?? '').matchAll(/"([^"]+)"/g)].map(([, dep]) => dep.split(' ').slice(0, 2));
+    packages.set(`${name} ${version}`, { name, entry: entry.trim(), deps });
+  }
+  return packages;
+}
+
+/** The packages each member of the workspace builds on, itself among them, by `name version`. */
+function reachOf(packages) {
+  const key = ([name, version]) => (version ? `${name} ${version}` : [...packages.keys()].find((k) => k.split(' ')[0] === name));
+  const reach = {};
+  for (const name of Object.keys(members)) {
+    const seen = new Set();
+    const go = (k) => {
+      if (!k || seen.has(k) || !packages.has(k)) return;
+      seen.add(k);
+      for (const dep of packages.get(k).deps) go(key(dep));
+    };
+    go(key([name]));
+    reach[name] = seen;
+  }
+  return reach;
+}
+
+function lockStandsFor(was, now) {
+  if (was === null || now === null) return null;
+  const [before, after] = [lockOf(was), lockOf(now)];
+  const changed = [...new Set([...before.keys(), ...after.keys()])].filter((k) => before.get(k)?.entry !== after.get(k)?.entry);
+  const reaches = [reachOf(before), reachOf(after)];
+  const by = (member) => changed.some((k) => reaches.some((reach) => reach[member]?.has(k)));
+  if (MODULE.some(by)) return null;
+  return RUNS_ON.filter(by).map((member) => `${members[member]}/Cargo.toml`);
+}
 
 export default {
   limit: 30,
@@ -23,6 +79,7 @@ export default {
   context: { permissions: ['clipboard-read', 'clipboard-write'] },
   chrome: { args: ['--autoplay-policy=user-gesture-required'] },
   recordings,
+  narrow: { 'Cargo.lock': lockStandsFor },
   // What every part stands on, each as the page does: app.ts, which wires all of it, and what starts it (main.ts,
   // index.html, the dev server and web/app.mjs, which starts the server beside it); the machine, as every crate but the
   // server's is in the module, and what builds it; the clock each part's frames run on; what the page's controls are made
@@ -35,7 +92,9 @@ export default {
   granular: {
     files: ['web/src/**', '!web/src/**/*.test.ts', '!web/src/how/**', '!web/src/fonts/plex-mono-*', '!web/src/fonts/*.txt', 'web/index.html', 'web/public/**', 'web/tests/run.mjs', 'web/tests/harness.mjs', 'web/tests/page/**', 'web/tests/fixtures/**', 'web/vite.config.ts', 'web/app.mjs', 'web/zxdb.mjs', 'web/tools/zxdb-index.mjs', 'web/package-lock.json', 'crates/app/**', 'crux/chrome/**', '!crux/chrome/standin/**', '!crux/chrome/*.test.mts', 'crux/server/**', 'crux/telemetry/**', 'crux/widget/**', 'crux/load/**', 'crux/wasm/**', 'roms/**', 'crates/wasm/src/**', 'crates/wasm/Cargo.toml', 'crates/spectrum/src/**', 'crates/z80/src/**', 'crates/audio/src/**', 'crates/ay/src/**', 'crates/tape/src/**', 'crates/snapshot/src/**', 'crates/unzip/src/**', '!crates/**/tests.rs', 'Cargo.toml', 'Cargo.lock', 'scripts/build-wasm.sh', 'fixtures.txt',
       // crux's own tests, examples and test tools: the page never runs them.
-      '!crux/**/tests/**', '!crux/**/tests.rs', '!crux/**/examples/**', '!crux/**/*.test.mts', '!crux/chrome/dies.mts', '!crux/chrome/report.mjs'],
+      '!crux/**/tests/**', '!crux/**/tests.rs', '!crux/**/examples/**', '!crux/**/*.test.mts', '!crux/chrome/dies.mts', '!crux/chrome/report.mjs',
+      // crux's Dockerfile for a product's build: the page is served by the dev server, never from an image.
+      '!crux/**/Dockerfile.*'],
   },
   serve: async () => {
     // The machine, built if it is missing or stale (cargo is incremental: a moment when nothing changed): the module the

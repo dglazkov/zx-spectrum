@@ -149,11 +149,14 @@ limit = "1m"
 # page never runs: a take of crux that changes only them runs no part (#29). What runs every part is crux/chrome's
 # harness and launch, which every part runs on, and which only nerd's takes of crux's chrome change: such a take is the
 # new harness tried on every part, which is what it is for, so it runs them all on purpose (#35). Since the suite was
-# held granular (#27), every other change narrows: crux/server/src/lib.rs runs 1 part of 43, crux/widget 2.
+# held granular (#27), every other change narrows: crux/server/src/lib.rs runs 1 part of 43, crux/widget 2. Of crux/chrome
+# now, its harness runs one part of each group (crux's sampling), 11 of 43. Cargo.lock runs all only where what changed in
+# it reaches the machine's module or the tool that builds it; else the parts of the server's members it reaches, by their
+# Cargo.toml (3 for a take of crux's widget), or none (suite.mjs's narrow, #42). crux's Dockerfiles are not the page's.
 [[test]]
 name = "web-page"
 run = "cd web && sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/run.mjs page"
-covers = ["web/src/**", "!web/src/**/*.test.ts", "web/index.html", "web/public/**", "web/tests/run.mjs", "web/tests/harness.mjs", "web/tests/page/**", "crux/chrome/**", "!crux/chrome/standin/**", "!crux/chrome/*.test.mts", "web/tests/fixtures/**", "web/vite.config.ts", "web/app.mjs", "crates/app/**", "crux/server/**", "crux/telemetry/**", "crux/widget/**", "crux/load/**", "crux/wasm/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "web/package-lock.json", "roms/**", "crates/wasm/src/**", "crates/wasm/Cargo.toml", "crates/spectrum/src/**", "crates/z80/src/**", "crates/audio/src/**", "crates/ay/src/**", "crates/tape/src/**", "crates/snapshot/src/**", "crates/unzip/src/**", "Cargo.toml", "Cargo.lock", "scripts/build-wasm.sh", "fixtures.txt", "!web/src/how/**", "!web/src/fonts/plex-mono-*", "!web/src/fonts/*.txt", "!crates/**/tests.rs", "!crux/**/tests/**", "!crux/**/tests.rs", "!crux/**/examples/**", "!crux/**/*.test.mts", "!crux/chrome/dies.mts", "!crux/chrome/report.mjs"]
+covers = ["web/src/**", "!web/src/**/*.test.ts", "web/index.html", "web/public/**", "web/tests/run.mjs", "web/tests/harness.mjs", "web/tests/page/**", "crux/chrome/**", "!crux/chrome/standin/**", "!crux/chrome/*.test.mts", "web/tests/fixtures/**", "web/vite.config.ts", "web/app.mjs", "crates/app/**", "crux/server/**", "crux/telemetry/**", "crux/widget/**", "crux/load/**", "crux/wasm/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "web/package-lock.json", "roms/**", "crates/wasm/src/**", "crates/wasm/Cargo.toml", "crates/spectrum/src/**", "crates/z80/src/**", "crates/audio/src/**", "crates/ay/src/**", "crates/tape/src/**", "crates/snapshot/src/**", "crates/unzip/src/**", "Cargo.toml", "Cargo.lock", "scripts/build-wasm.sh", "fixtures.txt", "!web/src/how/**", "!web/src/fonts/plex-mono-*", "!web/src/fonts/*.txt", "!crates/**/tests.rs", "!crux/**/tests/**", "!crux/**/tests.rs", "!crux/**/examples/**", "!crux/**/*.test.mts", "!crux/chrome/dies.mts", "!crux/chrome/report.mjs", "!crux/**/Dockerfile.*"]
 inputs = ["web/src/emulator/zx.wasm"]
 limit = "3m"
 
