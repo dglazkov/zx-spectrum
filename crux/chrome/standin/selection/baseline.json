@@ -1,0 +1,21 @@
+{
+  "main": "selection_starts",
+  "numbers": [
+    {
+      "name": "selection_starts",
+      "unit": "starts",
+      "value": 36,
+      "spread": [
+        36,
+        36
+      ],
+      "better": "lower",
+      "baseline": {
+        "value": 36,
+        "worst": 36
+      },
+      "ideal": 36,
+      "noise": 0
+    }
+  ]
+}

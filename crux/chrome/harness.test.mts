@@ -1,13 +1,16 @@
 // The harness, over a stand-in product of the part's own (standin/, its runner at tests/ and another in web/tests), run as
 // nerd runs a product's page test, with real Chrome: what each part reported, and how the run ended. Then what takes no
 // run to judge. No check here holds the wall clock to a number, so that `nerd test chrome --stalls` passes. The cases
-// share nothing but the runs that several read, each asked for once: a stand-in's run is a process and a Chrome of its own.
+// share the compiled harness and the runs that several read, each asked for once. Each browser run has its own process
+// and Chrome. Browserless file selections can run in isolated workers (selectFiles).
 // Each says what it tests, as touches.mts reads it (crux#227): the stand-in's files it runs on purpose, and the declarations
 // of the harness (harness.ts, time.ts, choose.ts) it is there for, beside those its code names; what changed runs only the
 // cases it touches.
 //
 // sh ready.sh && CHROME=... node_modules/.bin/tsx --test harness.test.mts    (as `nerd test chrome` runs it)
 
+import { createHash } from "node:crypto";
+import { blazerChanges } from "./choose.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -15,6 +18,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, describe, test as one, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { Worker } from "node:worker_threads";
 import { granular as coarseCases, harnessRuns, partFiles, reader, type Shared, told } from "./touches.mts";
 import { cannotTab, chooseGroups, sampling, claimable, coarse, counted, covered, firstFrame, FURTHEST, held, Inconclusive, longestFirst, NEAR, ordered, ranOn, reach, RealTime, runsOn, Skip, type Span, STALLED, STRETCH, standsFor, TOGETHER, took, verdict, vite, within, worst, readSuite, type Suite, flags, runnerArgs } from "./harness.ts";
 
@@ -85,31 +89,28 @@ async function compiledLoader() {
       writeFileSync(outPath, code);
       mapped[pathToFileURL(srcPath).href] = outPath;
     }
+    // A synchronous hook reads the same compiled files in processes and workers without a loader thread per run.
     const hookPath = join(outDir, "hook.mjs");
     writeFileSync(
       hookPath,
       [
         'import { readFileSync } from "node:fs";',
+        'import { registerHooks } from "node:module";',
         `const MAP = ${JSON.stringify(mapped)};`,
-        "export async function load(url, context, nextLoad) {",
+        "registerHooks({ load(url, context, nextLoad) {",
         "  const file = MAP[url];",
         '  if (file) return { format: "module", source: readFileSync(file, "utf8"), shortCircuit: true };',
         "  return nextLoad(url, context);",
-        "}",
+        "} });",
       ].join("\n"),
     );
-    const regPath = join(outDir, "register.mjs");
-    writeFileSync(
-      regPath,
-      `import { register } from "node:module";\nregister(${JSON.stringify(pathToFileURL(hookPath).href)});\n`,
-    );
-    return pathToFileURL(regPath).href;
+    return pathToFileURL(hookPath).href;
   })());
 }
 
 /** The stand-in's runner, with these words and environment, as nerd runs it: how it ended, what it printed, and what it
  * reported, in the order it did. */
-async function stand(args: string[], given: Record<string, string> = {}, runner = "tests/run.mjs") {
+async function stand(args: string[], given: Record<string, string> = {}, { runner = "tests/run.mjs", selection = false } = {}) {
   const browserless =
     new Set(["narrow", "order", "apart", "apartall", "granular", "together", "together-each", "after", "tabplain", "nested", "lonely", "chosen", "served-plain"]).has(args[0]) ||
     args.includes("--chosen") ||
@@ -121,21 +122,30 @@ async function stand(args: string[], given: Record<string, string> = {}, runner 
     if (free-- <= 0) await new Promise<void>((go) => waiting.push(go));
   }
   const report = join(scratch, `report-${++runs}`);
-  const loaderUrl = await compiledLoader();
-  const child = spawn(process.execPath, ["--import", loaderUrl, join(here, "standin", runner), ...args], {
-    env: { ...env, NERD_TEST: "stand-in", NERD_REPORT: report, ...given },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const file = join(here, "standin", runner);
+  const environment = { ...env, NERD_TEST: "stand-in", NERD_REPORT: report, ...given };
   let out = "";
-  child.stdout.on("data", (d) => (out += d));
-  child.stderr.on("data", (d) => (out += d));
-  const code = await new Promise((resolve) => child.on("close", resolve));
-  if (browserless) {
-    lightFree++;
-    lightWaiting.shift()?.();
-  } else {
-    free++;
-    waiting.shift()?.();
+  let code: number | null;
+  try {
+    const execArgv = ["--import", await compiledLoader()];
+    const child = selection
+      ? new Worker(file, { execArgv, argv: args, env: environment, stdout: true, stderr: true })
+      : spawn(process.execPath, [...execArgv, file, ...args], { env: environment, stdio: ["ignore", "pipe", "pipe"] });
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (out += d));
+    code = await new Promise<number | null>((resolve, reject) => {
+      child.once("error", reject);
+      if (child instanceof Worker) child.once("exit", resolve);
+      else child.once("close", resolve);
+    });
+  } finally {
+    if (browserless) {
+      lightFree++;
+      lightWaiting.shift()?.();
+    } else {
+      free++;
+      waiting.shift()?.();
+    }
   }
   const lines = existsSync(report) ? readFileSync(report, "utf8").split("\n").filter(Boolean) : [];
   const parts: Reported[] = lines.map((l) => JSON.parse(l));
@@ -296,8 +306,10 @@ test("a wait that outlives its part's limit is said too", ["standin/tests/pages"
   assert.match(one("limits › begins a wait late").said!, /still going after [\d.]+s.*waiting for locator\('#late'\)/);
 });
 
+// Playwright dims its call log even for an empty COLORTERM. Exercise the same missing #never here in color and
+// in the opening suite without color, whatever terminal runs the test (crux#684).
 test("every kind of wait a part's limit ends says what it waited for", ["standin/tests/waits", "Overran", "waitedFor", "waitOf", "calling", "hearCalls", "within", "ranOut", "waitsPast"], async () => {
-  const { code, out, one } = await stand(["waits"]);
+  const { code, out, one } = await stand(["waits"], { FORCE_COLOR: "1" });
   assert.equal(code, 1, out);
   for (const [name, waited] of [
     ["a selector", /waiting for locator\('#never'\)/],
@@ -533,7 +545,11 @@ test("a failure names an address by its origin and path, never its query or frag
   for (const said of [out, JSON.stringify(parts)]) assert.doesNotMatch(said, /PROBE-/);
 });
 
-const narrow = (changed: string) => stand(["narrow"], { NERD_CHANGED: `${changed}\n` });
+// Only successful file selections opt in. A fresh worker runs the real entry point with its own module cache,
+// environment, streams, exit and report. It uses one of the same four browserless slots. Keep command lines,
+// git bases, refusals, failed reports and pipes in their own processes (crux#685).
+const selectFiles = (suite: "narrow" | "apart" | "granular", given: Record<string, string>) => stand([suite], given, { selection: true });
+const narrow = (changed: string) => selectFiles("narrow", { NERD_CHANGED: `${changed}\n` });
 
 test("a change to what one group covers runs it, and the rest are reported skipped", ["standin/tests/narrow", "choose", "chooseGroups"], async () => {
   for (const file of ["src/one/a.ts", "tests/narrow/one.mjs"]) {
@@ -565,7 +581,7 @@ test("the harness's own files are shared, as a product's copy of it is: its code
   await Promise.all(
     runsOn.map(async (name) => {
       const file = `${basename(here)}/${name}`;
-      const { outcomes, out } = await stand(["narrow"], { NERD_CHANGED: `${file}\n`, STANDIN_ROOT: dirname(here) });
+      const { outcomes, out } = await selectFiles("narrow", { NERD_CHANGED: `${file}\n`, STANDIN_ROOT: dirname(here) });
       assert.deepEqual(outcomes, { "one › runs": "passed", "two › runs": "passed" }, file);
       const why = sampling().includes(name) ? `one part of each group, for ${file}, the harness's own code` : `every group, for ${file}, which they all share`;
       assert.ok(out.includes(why), `${why} in ${out}`);
@@ -575,11 +591,11 @@ test("the harness's own files are shared, as a product's copy of it is: its code
 
 test("the part's own tests and stand-ins run none of a product's parts, though its covers take the part whole", ["standin/tests/narrow", "changesFor", "ranOn", "choose"], async () => {
   const files = ["harness.test.mts", "report.mjs", "standin/tests/narrow/one.mjs"].map((f) => `${basename(here)}/${f}`);
-  const { code, outcomes, out } = await stand(["narrow"], { NERD_CHANGED: `${files.join("\n")}\n`, STANDIN_ROOT: dirname(here) });
+  const { code, outcomes, out } = await selectFiles("narrow", { NERD_CHANGED: `${files.join("\n")}\n`, STANDIN_ROOT: dirname(here) });
   assert.equal(code, 0, out);
   assert.deepEqual(outcomes, { "one › runs": "skipped", "two › runs": "skipped" });
   assert.ok(out.includes("what changed stands for nothing"), out);
-  const beside = await stand(["narrow"], { NERD_CHANGED: `${files[0]}\n${basename(here)}/launch.ts\n`, STANDIN_ROOT: dirname(here) });
+  const beside = await selectFiles("narrow", { NERD_CHANGED: `${files[0]}\n${basename(here)}/launch.ts\n`, STANDIN_ROOT: dirname(here) });
   assert.deepEqual(beside.outcomes, { "one › runs": "passed", "two › runs": "passed" }, "beside one it runs on, all run");
 });
 
@@ -625,6 +641,42 @@ test("word filter matches printed group › title labels as a whole, across toke
   assert.match(miss.out, /No part of narrow has the words "one › runs two"/);
 });
 
+test("blazerChanges: both scripts, the catalog and any companion edit must agree", [], () => {
+  const script = "blazer.js";
+  const manifest = "custom-elements.json";
+  const file = "grid.ts";
+  const tag = "blazer-grid";
+  const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+  const copy = (bytes: string, source: string, setup = "same", inputs: Record<string, string[]> = { [file]: [hash(source), tag] }) => {
+    const body = {
+      schemaVersion: "2.1.0",
+      modules: [{ path: file, declarations: [{ tagName: tag }] }],
+      xBlazer: { version: 1, setup: hash(setup), inputs },
+    };
+    const xBlazerCheck = hash(bytes + "\0" + JSON.stringify(body));
+    return { [script]: bytes, [manifest]: JSON.stringify({ ...body, xBlazerCheck }) };
+  };
+  const before = copy("old()", "old");
+  const after = copy("new()", "new");
+  assert.deepEqual(blazerChanges(before, after), [tag]);
+  assert.deepEqual(blazerChanges({ ...before, [file]: "old" }, { ...after, [file]: "new" }), [tag]);
+  assert.equal(blazerChanges({ ...before, [file]: "old" }, { ...after, [file]: "wrong" }), null);
+  assert.equal(blazerChanges(before, { ...after, [file]: "new" }), null);
+  assert.equal(blazerChanges(before, { ...after, "startup.ts": "added" }), null);
+  const invalidCopies: Record<string, string | null>[] = [
+    {}, { [script]: "new()" }, { ...after, [script]: null }, { ...after, [script]: "other()" },
+    { ...after, [manifest]: "{" }, { ...after, [manifest]: before[manifest] },
+    { ...after, [manifest]: after[manifest].replace(hash("new"), hash("other")) },
+    copy("changed()", "old"), copy("changed()", "new", "different"), copy("changed()", "new", "same", {}),
+    copy("changed()", "new", "same", { [file]: [hash("new"), "blazer-unknown"] }),
+    copy("changed()", "new", "same", { [file]: [hash("new"), tag], "extra.css": [hash("a"), tag] }),
+  ];
+  for (const invalid of invalidCopies) {
+    assert.equal(blazerChanges(before, invalid), null);
+    assert.equal(blazerChanges(invalid, before), null);
+  }
+});
+
 test("a file the suite narrows runs for what its change stands for, read from git at NERD_BASE", ["standin/tests/narrow", "changesFor", "standsFor", "atBase", "choose", "short"], async () => {
   const git = (...args: string[]) => execFileSync("git", ["-C", join(here, "standin"), ...args], { encoding: "utf8" }).trim();
   const head = git("rev-parse", "HEAD");
@@ -662,18 +714,20 @@ test("what a change stands for", [], () => {
 
 const granular = (held: string, given: Record<string, string> = {}, words: string[] = []) => stand(["granular", ...words], { STANDIN_GRANULAR: held, ...given });
 
+const selectGranular = (held: string, given: Record<string, string> = {}) => selectFiles("granular", { STANDIN_GRANULAR: held, ...given });
+
 test("a granular suite with every file claimed runs, and narrows as any suite", ["standin/tests/granular", "standin/granular", "holdGranular", "claimable", "coarse"], async () => {
-  const whole = await granular("granular/**,!granular/loose.ts,!granular/wide.ts");
+  const whole = await selectGranular("granular/**,!granular/loose.ts,!granular/wide.ts");
   assert.equal(whole.code, 0, whole.out);
   assert.deepEqual(Object.values(whole.outcomes), ["passed", "passed", "passed", "passed"]);
-  const one = await granular("granular/**,!granular/loose.ts,!granular/wide.ts", { NERD_CHANGED: "granular/a.ts\n" });
+  const one = await selectGranular("granular/**,!granular/loose.ts,!granular/wide.ts", { NERD_CHANGED: "granular/a.ts\n" });
   assert.equal(one.code, 0, one.out);
   assert.equal(Object.values(one.outcomes).filter((o) => o === "passed").length, 1);
 });
 
 test("a granular suite that holds the harness's directory whole faults none of the part's own files", ["standin/tests/granular", "holdGranular", "claimable", "coarse", "ranOn"], async () => {
   // As a product's granular `files` of crux/** takes in the part's tests and stand-ins, which none of its parts claims.
-  const { code, out } = await granular(`${basename(here)}/**`, { STANDIN_ROOT: dirname(here) });
+  const { code, out } = await selectGranular(`${basename(here)}/**`, { STANDIN_ROOT: dirname(here) });
   assert.equal(code, 0, out);
   assert.ok(!out.includes("claimed by no part"), out);
 });
@@ -695,13 +749,13 @@ test("a granular suite fails on a file changed that its files do not name and no
 });
 
 test("a granular suite skips unclaimed deleted files instead of running every part", ["standin/tests/granular", "holdGranular", "choose", "chooseGroups"], async () => {
-  const onlyGone = await granular("granular/**,!granular/loose.ts,!granular/wide.ts", { NERD_CHANGED: "granular/gone.ts\n" });
+  const onlyGone = await selectGranular("granular/**,!granular/loose.ts,!granular/wide.ts", { NERD_CHANGED: "granular/gone.ts\n" });
   assert.equal(onlyGone.code, 0, onlyGone.out);
   assert.deepEqual(onlyGone.outcomes, { "one › runs": "skipped", "two › runs": "skipped", "three › runs": "skipped", "four › runs": "skipped" });
   assert.ok(!onlyGone.out.includes("which no part covers"), onlyGone.out);
   assert.ok(onlyGone.out.includes("0 parts in 0 groups"), onlyGone.out);
 
-  const withChanged = await granular("granular/**,!granular/loose.ts,!granular/wide.ts", { NERD_CHANGED: "granular/gone.ts\ngranular/a.ts\n" });
+  const withChanged = await selectGranular("granular/**,!granular/loose.ts,!granular/wide.ts", { NERD_CHANGED: "granular/gone.ts\ngranular/a.ts\n" });
   assert.equal(withChanged.code, 0, withChanged.out);
   assert.deepEqual(withChanged.outcomes, { "one › runs": "passed", "two › runs": "skipped", "three › runs": "skipped", "four › runs": "skipped" });
   assert.ok(!withChanged.out.includes("which no part covers"), withChanged.out);
@@ -711,9 +765,9 @@ test("a granular suite fails on a file that runs more than its share, but for on
   const wide = await granular("granular/**,!granular/loose.ts");
   assert.equal(wide.code, 1, wide.out);
   assert.ok(wide.out.includes("granular/wide.ts runs 2 of the 4 parts, more than 25%"), wide.out);
-  const shared = await granular("granular/**,!granular/loose.ts", { STANDIN_SHARED: "granular/wide.ts" });
+  const shared = await selectGranular("granular/**,!granular/loose.ts", { STANDIN_SHARED: "granular/wide.ts" });
   assert.equal(shared.code, 0, shared.out);
-  const more = await granular("granular/**,!granular/loose.ts", { STANDIN_MOST: "0.5" });
+  const more = await selectGranular("granular/**,!granular/loose.ts", { STANDIN_MOST: "0.5" });
   assert.equal(more.code, 0, more.out);
 });
 
@@ -796,14 +850,14 @@ test("granular makes each pattern once, however many files and parts it judges (
 
 test("a harness in web/tests works as one at tests/, its covers from the product's root", ["standin/web", "asPath", "chooseGroups"], async () => {
   const changed = { NERD_CHANGED: "web/src/library/a.ts\n" };
-  const { code, outcomes } = await stand(["nested"], changed, "web/tests/run.mjs");
+  const { code, outcomes } = await stand(["nested"], changed, { runner: "web/tests/run.mjs" });
   assert.equal(code, 0);
   assert.deepEqual(outcomes, { "playback › opens": "skipped", "library › opens": "passed" });
-  const shared = await stand(["nested"], { NERD_CHANGED: "web/tests/run.mjs\n" }, "web/tests/run.mjs");
+  const shared = await stand(["nested"], { NERD_CHANGED: "web/tests/run.mjs\n" }, { runner: "web/tests/run.mjs" });
   assert.deepEqual(shared.outcomes, { "library › opens": "passed", "playback › opens": "passed" });
 });
 
-const apart = (changed: string) => stand(["apart"], { NERD_CHANGED: `${changed}\n` });
+const apart = (changed: string) => selectFiles("apart", { NERD_CHANGED: `${changed}\n` });
 const ofApart = (ran: string[]) => Object.fromEntries(["apart › says one file", "apart › says more", "apart › says none", "wide › says its own", "other › says its own"].map((p) => [p, ran.includes(p) ? "passed" : "skipped"]));
 
 test("a change to what a part says runs that part of its group, and the group's others are reported skipped", ["standin/tests/apart", "chooseGroups", "short"], async () => {
@@ -924,8 +978,8 @@ test("parts side by side take Chrome's one trace in turn, each whole, and one a 
   for (let i = 0; i < traces.length; i += 2) assert.deepEqual([traces[i].trace, traces[i + 1].trace, traces[i + 1].name], ["from", "to", traces[i].name], JSON.stringify(traces));
 });
 
-test("a wait as a page opens is not held to less than the opening is, and a hung opening says what it waited for", ["standin/tests/opening", "within", "Overran", "waitedFor", "FURTHEST", "opened", "waitsPast"], async () => {
-  const { code, out, one } = await stand(["opening"]);
+test("a wait as a page opens is not held to less than the opening is, and a hung opening says what it waited for", ["standin/tests/opening", "within", "Overran", "waitedFor", "waitOf", "FURTHEST", "opened", "waitsPast"], async () => {
+  const { code, out, one } = await stand(["opening"], { FORCE_COLOR: "0" });
   assert.equal(code, 1, out);
   assert.equal(one("kept › opens").outcome, "passed", out);
   const hung = /its page did not open: the page was still (?:opening|starting) after (?:[\d.]+s, its limit|[^,]+: its 2s limit, stretched as the machine kept it from running [\d.]+s), /;
@@ -1733,7 +1787,7 @@ test("firstFrame: the first test-file frame, skipping harness, dependencies, int
   assert.equal(firstFrame({ message: "no stack" }, root), null);
 });
 
-test("standin probe prints usage and keeps a valid baseline shape", ["standin/probe.mjs", "standin/probe.json"], () => {
+test("standin probe prints usage and keeps a valid baseline shape", ["standin/probe.mjs", "standin/probe.json", "standin/selection"], () => {
   const out = execFileSync(process.execPath, [join(here, "standin/probe.mjs"), "--help"], { encoding: "utf8" });
   assert.match(out, /usage: tsx ts\/chrome\/standin\/probe\.mjs/);
   const baseline = JSON.parse(readFileSync(join(here, "standin/probe.json"), "utf8"));
@@ -1742,6 +1796,11 @@ test("standin probe prints usage and keeps a valid baseline shape", ["standin/pr
     baseline.numbers.map((n: { name: string }) => n.name),
     ["waits_suite_ms", "launch_hide_ms"],
   );
+  const usage = execFileSync(process.execPath, [join(here, "standin/selection/probe.mjs"), "--help"], { encoding: "utf8" });
+  assert.match(usage, /usage: .*standin\/selection\/probe\.mjs --json/);
+  const selection = JSON.parse(readFileSync(join(here, "standin/selection/baseline.json"), "utf8"));
+  assert.equal(selection.main, "selection_starts");
+  assert.ok(selection.numbers[0].baseline.worst <= 36);
 }, "early");
 
 test("too many Chrome launches say how to stay under the cap: a group of the shared stand-in suite", [], () => {

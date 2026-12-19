@@ -5,6 +5,7 @@
 //   import { chooseGroups, covered } from "../crux/chrome/harness.ts";
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Options } from "./harness.ts";
@@ -47,6 +48,69 @@ export function chooseGroups<G extends { name: string; parts: { own: string[] }[
 export function standsFor(changed: string[], narrow: Options["narrow"], was: (file: string) => string | null, now: (file: string) => string | null): string[] {
   const files = changed.flatMap((file) => (narrow?.[file] ? (narrow[file](was(file), now(file)) ?? [file]) : [file]));
   return [...new Set(files)];
+}
+
+type BlazerCopy = Record<string, string | null>;
+type Evidence = { version: number; setup: string; inputs: Record<string, string[]> };
+
+/** Opt in with the actual blazer.js and custom-elements.json at each revision, keyed by
+ * their names within the part. Include both texts of any source edit being folded in.
+ * Keep other covers independent. Map every returned tag to the project's own checks and
+ * always exercise the real script. On null or an unmapped tag keep full coverage.
+ *
+ * The build checks this catalog against its sources. Its checksum detects a stale or
+ * mixed copy, assuming both catalogs come from those checked builds. */
+export function blazerChanges(before: BlazerCopy, after: BlazerCopy): string[] | null {
+  const script = "blazer.js";
+  const catalog = "custom-elements.json";
+  const hash = (text: string) => createHash("sha256").update(text);
+  const read = (copy: BlazerCopy): Evidence | null => {
+    const bytes = copy[script];
+    const manifest = copy[catalog];
+    if (!bytes || !manifest) return null;
+    const { xBlazerCheck, ...body } = JSON.parse(manifest);
+    if (hash(bytes).update("\0").update(JSON.stringify(body)).digest("hex") !== xBlazerCheck) return null;
+    const proof: Evidence = body.xBlazer;
+    const valid = (value: string) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+    if (body.schemaVersion !== "2.1.0" || proof?.version !== 1 || !valid(proof.setup)) return null;
+    const tags = new Set<string>();
+    for (const { path, declarations: [{ tagName }] } of body.modules) {
+      if (!/^blazer-[a-z-]+$/.test(tagName) || tags.has(tagName) || path !== tagName.slice(7) + ".ts") return null;
+      if (!proof.inputs[path].slice(1).includes(tagName)) return null;
+      tags.add(tagName);
+    }
+    for (const [path, row] of Object.entries(proof.inputs)) {
+      if (!/^[a-z-]+\.(ts|css)$/.test(path) || !Array.isArray(row) || !valid(row[0])) return null;
+      if (row.length < 2 || row.slice(1).some((tag) => !tags.has(tag))) return null;
+    }
+    return proof;
+  };
+  try {
+    const was = read(before);
+    const now = read(after);
+    if (!was || !now || was.setup !== now.setup || before[script] === after[script]) return null;
+    const files = Object.keys(was.inputs);
+    if (files.length !== Object.keys(now.inputs).length) return null;
+    let edited: string | undefined;
+    for (const file of files) {
+      const [oldHash, ...oldTags] = was.inputs[file];
+      const [newHash, ...newTags] = now.inputs[file];
+      if (oldTags.join() !== newTags.join()) return null;
+      if (oldHash === newHash) continue;
+      if (edited) return null; // Multiple inputs may interact. Keep the whole run.
+      edited = file;
+    }
+    if (!edited) return null;
+    for (const [copy, proof] of [[before, was], [after, now]] as const) {
+      for (const file of Object.keys(copy)) {
+        if (file === script || file === catalog) continue;
+        if (file !== edited || !before[file] || !after[file] || hash(copy[file]!).digest("hex") !== proof.inputs[file][0]) return null;
+      }
+    }
+    return now.inputs[edited].slice(1);
+  } catch {
+    return null; // Missing or unreadable evidence never means nothing changed.
+  }
 }
 
 /** A file of the root's as it was at `base`, by git: null where it was not there. Undefined where git cannot read `base`

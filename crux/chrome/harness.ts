@@ -84,6 +84,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } 
 import { isAbsolute, join, relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, ConsoleMessage, Page, Request, Route, WebError } from "playwright-core";
 import type { Options as ChromeOptions } from "./launch.ts";
 import { atBase, chooseGroups, claimable, coarse, covered, longestFirst, ordered, short, standsFor } from "./choose.ts";
@@ -509,8 +510,9 @@ function hearCalls(browser: Browser) {
 /** What a call that failed, or never ended, was waiting for: its log, under "Call log:" or a line of its own as a wait for
  * an event writes it, or which call it was, for one with none; nothing for a failure that is no call's. */
 function waitOf({ apiName, error }: Partial<Call>): string {
-  const waiting = error?.message.match(/^\s*(?:- )?((?:waiting for|navigating to) .*)$/m)?.[1];
-  const call = apiName ?? error?.message.match(/^(\w+\.\w+): /)?.[1];
+  const message = stripVTControlCharacters(error?.message ?? "");
+  const waiting = message.match(/^\s*(?:- )?((?:waiting for|navigating to) .*)$/m)?.[1];
+  const call = apiName ?? message.match(/^(\w+\.\w+): /)?.[1];
   return waiting ?? (call ? `in ${call}` : "");
 }
 
