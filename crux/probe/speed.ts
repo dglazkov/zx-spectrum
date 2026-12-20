@@ -69,10 +69,14 @@ where the names of its hashed assets changed.
 Each mark is timed after the times and before the weights, in Chrome as the weights are, but as a
 desktop (1280 CSS pixels wide, 800 high), and as the page runs, its frames and all: each page that
 has a mark loaded --loads (10) times, each a first visit, in a context of its own, until it has
-each of its marks, a minute at the most. A mark is on every page, or on PAGE's alone; a load
-slower than three times the median and 200 ms beyond it is noise, as the times' are. A mark's
-ideal is a second, unless --ideal home_ready_ms=800 says another, as it may of any number; --main
-names the main number, where the first page's time is not it.
+each of its marks, a minute at the most. To keep network swings out of a mark, the initial
+document's connection time (DNS, TCP, and TLS) and the median TCP round trip (measured after each
+load, as NAME_ms's is) for each sequential same-origin request wave before the mark are taken from
+each load's time, floored at zero; the raw mark, connect time, wave count, and round trip are
+printed on standard error. A mark is on every page, or on PAGE's alone; a load slower than three
+times the median and 200 ms beyond it is noise, as the times' are. A mark's ideal is a second,
+unless --ideal home_ready_ms=800 says another, as it may of any number; --main names the main
+number, where the first page's time is not it.
 
 --json prints what nerd reads (nerd guide intuition); --write-baseline writes it, with the address
 and pages, to --baseline FILE (probe/speed.json), whose baselines each number is otherwise judged
@@ -192,6 +196,13 @@ export interface MarkOptions {
   flags?: string[];
   /** What each load's deadline is counted on, in milliseconds: the wall clock, unless a test gives its own. */
   clock?: () => number;
+  /**
+   * What measures the network's round trip to the address and port that answered a load, in milliseconds: a TCP
+   * connect, as roundTrip() does, unless a test gives its own.
+   */
+  roundTrip?: (host: string, port: number, deadline: number) => Promise<number>;
+  /** How long one round-trip connect may take before it is given up, in milliseconds: 10 s unless said. */
+  roundTripDeadline?: number;
 }
 
 /** What a browser fetches to show the page, besides the page: each address once. */
@@ -410,10 +421,10 @@ export async function probe(options: ProbeOptions): Promise<Measured[]> {
     if (m.page !== undefined && !options.pages.some((p) => p.name === m.page)) throw new Error(`--mark ${m.page}:${m.name}: there is no page ${m.page}`);
   }
   const fetcher = new Fetcher(options.url, options.clock ?? realClock);
+  const clock = options.clock ?? realClock;
+  const trip = options.roundTrip ?? ((host, port, deadline) => roundTrip(host, port, deadline, clock));
   const measured: Measured[][] = [];
   try {
-    const clock = options.clock ?? realClock;
-    const trip = options.roundTrip ?? ((host, port, deadline) => roundTrip(host, port, deadline, clock));
     for (const page of options.pages) measured.push(await measure(fetcher, page, options.tries ?? 15, options.wake ?? 60000, options.deadline ?? 10000, trip));
   } finally {
     fetcher.close();
@@ -423,7 +434,9 @@ export async function probe(options: ProbeOptions): Promise<Measured[]> {
     : undefined);
   try {
     const timed: Record<string, number[]>[] = marks.length
-      ? await (options.time ?? ((url, pages, marks) => timeMarks(url, pages, marks, { loads: options.loads, browser, flags: options.flags })))(options.url, options.pages, marks)
+      ? await (options.time ?? ((url, pages, marks) => timeMarks(url, pages, marks, {
+        loads: options.loads, browser, flags: options.flags, roundTrip: trip, roundTripDeadline: options.deadline,
+      })))(options.url, options.pages, marks)
       : options.pages.map(() => ({}));
     const weighed = await (options.weigh ?? ((url, pages) => weigh(url, pages, { browser, quiet: options.quiet, flags: options.flags })))(options.url, options.pages);
     return options.pages.flatMap((page, i) => [...measured[i], {
@@ -458,23 +471,101 @@ export const bytesWorst = (bytes: number) => Math.floor(bytes + Math.max(bytes /
 /** The marks a page has: those on every page, and its own. */
 const marksOf = (marks: Mark[], page: Page) => marks.filter((m) => m.page === undefined || m.page === page.name);
 
+/** A request's [start, end] span in milliseconds relative to document navigation, for counting sequential waves. */
+export interface RequestSpan {
+  origin: string;
+  start: number;
+  end: number;
+  stream?: boolean;
+}
+
+/**
+ * Counts non-overlapping same-origin request waves occurring at or before markAt, merging any requests whose
+ * [start, end] intervals overlap or touch. Persistent streams are excluded so an open channel cannot collapse later
+ * waves into one.
+ */
+export function sequentialWaves(spans: RequestSpan[], docOrigin: string, markAt: number): number {
+  const intervals: [number, number][] = [];
+  for (const r of spans) {
+    if (r.stream || r.origin !== docOrigin || r.start > markAt) continue;
+    const end = Math.min(r.end, markAt);
+    if (end >= r.start) intervals.push([r.start, end]);
+  }
+  if (!intervals.length) return 0;
+  intervals.sort((a, b) => a[0] - b[0]);
+  let waves = 1;
+  let currentEnd = intervals[0][1];
+  for (let i = 1; i < intervals.length; i++) {
+    if (intervals[i][0] <= currentEnd) currentEnd = Math.max(currentEnd, intervals[i][1]);
+    else { waves++; currentEnd = intervals[i][1]; }
+  }
+  return waves;
+}
+
+/**
+ * Adjusts a browser mark timing by removing the initial document connection time (DNS, TCP, and TLS) and one network
+ * round trip per sequential same-origin wave, never below zero.
+ */
+export function adjustMark(rawMs: number, docConnectMs: number, waves: number, roundTripMs: number): number {
+  return Math.max(0, rawMs - docConnectMs - waves * roundTripMs);
+}
+
+/** What one load of a page observed for its marks: each mark's raw time and the network facts to adjust it. */
+interface TimedLoad {
+  at: Record<string, number>;
+  docConnectMs: number;
+  docOrigin: string;
+  spans: RequestSpan[];
+  host: string;
+  port: number;
+}
+
 /**
  * Each page's marks, timed in one Chrome, as a desktop, the page running as it does: each page that has a mark
  * loaded options.loads times, one after another, each a first visit in a context of its own, until it has every mark.
- * For each page, each of its marks' times from navigation, in milliseconds, a load each.
+ * Each load's mark times are adjusted for the document's connection time and one median TCP round trip per sequential
+ * same-origin request wave, floored at zero.
  */
 export async function timeMarks(url: string, pages: Page[], marks: Mark[], options: MarkOptions = {}): Promise<Record<string, number[]>[]> {
   const loads = options.loads ?? 10;
   const deadline = options.deadline ?? 60000;
+  const tripDeadline = options.roundTripDeadline ?? 10000;
+  const trip = options.roundTrip ?? ((host: string, port: number, d: number) => roundTrip(host, port, d));
   const timed: Record<string, number[]>[] = pages.map((page) => Object.fromEntries(marksOf(marks, page).map((m) => [m.name, []])));
   if (!pages.some((page) => marksOf(marks, page).length)) return timed;
   return withChrome(options, async (chrome) => {
     for (const [i, page] of pages.entries()) {
       const own = marksOf(marks, page);
       if (!own.length) continue;
+      const href = new URL(page.path, url).href;
+      const runs: TimedLoad[] = [];
+      const trips: number[] = [];
+      const failed: string[] = [];
       for (let n = 0; n < loads; n++) {
-        const at = await timeOne(chrome, new URL(page.path, url).href, own, deadline, options.clock ?? Date.now);
-        for (const m of own) timed[i][m.name].push(at[m.name]);
+        const one = await timeOne(chrome, href, own, deadline, options.clock ?? Date.now);
+        runs.push(one);
+        // Right after the load, so the round trip is the network's as the load met it, at that time of day.
+        try {
+          trips.push(await trip(one.host, one.port, tripDeadline));
+        } catch (e) {
+          failed.push((e as Error).message);
+        }
+      }
+      if (!trips.length) throw new Error(`${page.path}: no round trip measured: ${failed.join(', ')}`);
+      const away = median(trips);
+      for (const m of own) {
+        const raw: number[] = [];
+        const connects: number[] = [];
+        const waveCounts: number[] = [];
+        for (const one of runs) {
+          const rawAt = one.at[m.name];
+          const waves = sequentialWaves(one.spans, one.docOrigin, rawAt);
+          raw.push(rawAt);
+          connects.push(one.docConnectMs);
+          waveCounts.push(waves);
+          timed[i][m.name].push(adjustMark(rawAt, one.docConnectMs, waves, away));
+        }
+        console.error(`speed: ${page.name} ${m.name}: raw ${round(median(raw))} ms, connect ${round(median(connects))} ms, ${round(median(waveCounts))} waves, round trip ${round(away)} ms (${trips.length} connects${failed.length ? `, ${failed.length} failed` : ''})`);
       }
     }
     return timed;
@@ -509,16 +600,38 @@ const MARKING = (named: string[], selected: [string, string][]) => `if (window =
   }
 }`;
 
-/** One load of the page at href, in a context of its own, until it has each of its marks: when each came, from navigation. */
-async function timeOne(chrome: Chrome, href: string, marks: Mark[], deadline: number, clock: () => number): Promise<Record<string, number>> {
+/** One load of the page at href, in a context of its own, until it has each of its marks: when each came, from navigation, and its network spans. */
+async function timeOne(chrome: Chrome, href: string, marks: Mark[], deadline: number, clock: () => number): Promise<TimedLoad> {
   const started = clock();
+  const parsedHref = new URL(href);
   const { browserContextId } = await chrome.send('Target.createBrowserContext', { disposeOnDetach: true });
   const { targetId } = await chrome.send('Target.createTarget', { url: 'about:blank', browserContextId });
   const { sessionId } = await chrome.send('Target.attachToTarget', { targetId, flatten: true });
   const s = (method: string, params = {}) => chrome.send(method, params, sessionId);
   const at: Record<string, number> = {};
   const thrown: string[] = [];
+  type PendingReq = { origin: string; sentTs: number; endTs?: number; stream: boolean };
+  const requests = new Map<string, PendingReq>();
+  const finishedSpans: RequestSpan[] = [];
+  let docReqId: string | undefined;
+  let docSentTs: number | undefined;
+  let docConnectMs: number | undefined;
+  let docOrigin = parsedHref.origin;
+  let host = parsedHref.hostname;
+  let port = Number(parsedHref.port || (parsedHref.protocol === 'https:' ? 443 : 80));
   let failed = '';
+  const originOf = (u: string) => URL.parse(u)?.origin ?? '';
+  const toConnectMs = (timing: { requestTime?: number } | undefined, sentTs: number) =>
+    timing?.requestTime !== undefined ? Math.max(0, (timing.requestTime - sentTs) * 1000) : undefined;
+  const finishReq = (req: PendingReq, endTs: number) => {
+    if (docSentTs === undefined) return;
+    finishedSpans.push({
+      origin: req.origin,
+      start: (req.sentTs - docSentTs) * 1000,
+      end: (endTs - docSentTs) * 1000,
+      stream: req.stream,
+    });
+  };
   const listen = (m: any) => {
     if (m.sessionId !== sessionId) return;
     const p = m.params;
@@ -526,8 +639,40 @@ async function timeOne(chrome: Chrome, href: string, marks: Mark[], deadline: nu
       const [name, ms, error] = JSON.parse(p.payload);
       if (error) failed ||= `${href}: the selector of ${name}: ${error}`;
       else if (!(name in at)) at[name] = ms;
-    } else if (m.method === 'Network.responseReceived' && p.type === 'Document' && p.frameId === targetId && p.response.status !== 200) {
-      failed ||= `${href} answered ${p.response.status} to Chrome`;
+    } else if (m.method === 'Network.requestWillBeSent') {
+      if (docReqId === undefined && p.type === 'Document' && p.frameId === targetId) {
+        docReqId = p.requestId;
+        docSentTs = p.timestamp;
+      }
+      const before = requests.get(p.requestId);
+      if (before && p.redirectResponse) {
+        if (p.requestId === docReqId && docConnectMs === undefined && !p.redirectResponse.connectionReused) {
+          docConnectMs = toConnectMs(p.redirectResponse.timing, before.sentTs);
+        }
+        finishReq(before, p.timestamp);
+      }
+      const reqUrl = p.request.url ?? '';
+      const stream = p.type === 'EventSource' || isFirestoreChannel(reqUrl, p.request.method ?? 'GET');
+      requests.set(p.requestId, { origin: originOf(reqUrl), sentTs: p.timestamp, stream });
+    } else if (m.method === 'Network.responseReceived') {
+      const req = requests.get(p.requestId);
+      if (req && isEventStream(p.response.headers)) req.stream = true;
+      if (p.type === 'Document' && p.frameId === targetId) {
+        if (p.response.status !== 200) failed ||= `${href} answered ${p.response.status} to Chrome`;
+        if (docConnectMs === undefined && !p.response.connectionReused && req) {
+          docConnectMs = toConnectMs(p.response.timing, req.sentTs);
+        }
+        const finalOrigin = originOf(p.response.url ?? '');
+        if (finalOrigin) docOrigin = finalOrigin;
+        if (p.response.remoteIPAddress) host = p.response.remoteIPAddress;
+        if (p.response.remotePort) port = p.response.remotePort;
+      }
+    } else if (m.method === 'Network.loadingFinished' || m.method === 'Network.loadingFailed') {
+      const req = requests.get(p.requestId);
+      if (req) {
+        requests.delete(p.requestId);
+        finishReq(req, p.timestamp);
+      }
     } else if (m.method === 'Runtime.exceptionThrown') {
       thrown.push(p.exceptionDetails.exception?.description?.split('\n')[0] ?? p.exceptionDetails.text);
     }
@@ -554,7 +699,14 @@ async function timeOne(chrome: Chrome, href: string, marks: Mark[], deadline: nu
       }
       await pause(10);
     }
-    return at;
+    const maxMark = Math.max(...Object.values(at));
+    const spans = [...finishedSpans];
+    if (docSentTs !== undefined) {
+      for (const req of requests.values()) {
+        spans.push({ origin: req.origin, start: (req.sentTs - docSentTs) * 1000, end: maxMark, stream: req.stream });
+      }
+    }
+    return { at, docConnectMs: docConnectMs ?? 0, docOrigin, spans, host, port };
   } finally {
     chrome.listeners.delete(listen);
     await chrome.send('Target.closeTarget', { targetId }).catch(() => {});

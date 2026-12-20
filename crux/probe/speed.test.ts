@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import net from 'node:net';
-import { bytesWorst, Chrome, framed, framesOf, headerBlock, idealsFrom, isEventStream, isFirestoreChannel, marksFrom, median, numberNames, pagesFrom, probe, quartiles, QUIET_FLAGS, report, roundTrip, steadied, subresources, timeMarks, valueBytes, weigh, withoutNoise } from './speed.ts';
+import { adjustMark, bytesWorst, Chrome, framed, framesOf, headerBlock, idealsFrom, isEventStream, isFirestoreChannel, marksFrom, median, numberNames, pagesFrom, probe, quartiles, QUIET_FLAGS, report, roundTrip, sequentialWaves, steadied, subresources, timeMarks, valueBytes, weigh, withoutNoise } from './speed.ts';
 import type { Clock, Mark, Measured, Page } from './speed.ts';
 
 let sharedPromise: Promise<Chrome> | undefined;
@@ -1350,6 +1350,97 @@ test('a page that never sets its mark is given up at the deadline, saying what i
       /\/gone answered 404 to Chrome/);
     await assert.rejects(timeMarks(s.url, [{ name: 'home', path: '/' }], [{ name: 'ready', selector: 'body[' }], { loads: 1, browser: await sharedBrowser() }),
       /the selector of ready: SyntaxError/);
+  } finally {
+    await s.close();
+  }
+});
+
+test('sequentialWaves merges overlapping same-origin spans and excludes cross-origin, post-mark, and streaming requests', () => {
+  const origin = 'https://app.example';
+  // Three waves: document [0, 100], parallel assets [110, 200] & [120, 250], touching fetch [250, 260] merges into wave 2,
+  // then later fetch [300, 420] is wave 3. In-flight [310, 900] clamps to markAt=500 and merges into wave 3.
+  assert.equal(sequentialWaves([
+    { origin, start: 0, end: 100 },
+    { origin, start: 110, end: 200 },
+    { origin, start: 120, end: 250 },
+    { origin, start: 250, end: 260 },
+    { origin, start: 300, end: 420 },
+    { origin, start: 310, end: 900 },
+    // Cross-origin request bridging wave 1 and wave 2 must be ignored.
+    { origin: 'https://cdn.other', start: 90, end: 130 },
+    // Persistent stream bridging wave 2 and wave 3 must be ignored.
+    { origin, start: 200, end: 500, stream: true },
+    // Request started after markAt must be ignored.
+    { origin, start: 501, end: 600 },
+  ], origin, 500), 3);
+
+  // An empty set of qualifying spans produces 0 waves.
+  assert.equal(sequentialWaves([{ origin: 'https://cdn.other', start: 0, end: 100 }], origin, 200), 0);
+  // adjustMark subtracts document connect time and one round trip per wave, clamped at zero.
+  assert.equal(adjustMark(640, 90, 3, 35), 445);
+  assert.equal(adjustMark(100, 80, 3, 35), 0);
+});
+
+test('timeMarks subtracts document connect time and median round trip per sequential same-origin wave', async () => {
+  const s = await workingPage(300);
+  const capture = async <T>(fn: () => Promise<T>): Promise<{ value: T; lines: string[] }> => {
+    const lines: string[] = [];
+    const orig = console.error;
+    console.error = (...args: unknown[]) => lines.push(args.join(' '));
+    try {
+      return { value: await fn(), lines };
+    } finally {
+      console.error = orig;
+    }
+  };
+  try {
+    const browser = await sharedBrowser();
+    const port = Number(new URL(s.url).port);
+    // Simulate a 40 ms TCP round trip with one failed connect across 4 loads: median([20, 40, 120]) is 40 ms (mean is 60 ms).
+    const trips = [20, 40, 'refused', 120];
+    const seen: { host: string; port: number; deadline: number }[] = [];
+    const high = await capture(() => timeMarks(s.url, [{ name: 'home', path: '/' }], [{ name: 'instruments' }], {
+      loads: 4,
+      roundTripDeadline: 4321,
+      roundTrip: async (host, p, deadline) => {
+        seen.push({ host, port: p, deadline });
+        const t = trips[seen.length - 1];
+        if (typeof t === 'string') throw new Error(t);
+        return t;
+      },
+      browser,
+    }));
+    assert.deepEqual(seen, Array(4).fill({ host: '127.0.0.1', port, deadline: 4321 }));
+    assert.equal(high.value[0].instruments.length, 4);
+    assert.ok(high.lines.some((l) => /^speed: home instruments: raw [\d.]+ ms, connect [\d.]+ ms, 2 waves, round trip 40 ms \(3 connects, 1 failed\)$/.test(l)),
+      `unexpected stderr: ${high.lines.join('\n')}`);
+
+    // Compare one load's adjusted result against the exact raw, connect, and wave count reported for that same load
+    // so machine load never flakes the assertion.
+    const single = await capture(() => timeMarks(s.url, [{ name: 'home', path: '/' }], [{ name: 'instruments' }], {
+      loads: 1, roundTrip: async () => 100, browser,
+    }));
+    const m = single.lines.join('\n').match(/^speed: home instruments: raw ([\d.]+) ms, connect ([\d.]+) ms, (\d+) waves, round trip 100 ms \(1 connects\)$/);
+    assert.ok(m, `unexpected stderr: ${single.lines.join('\n')}`);
+    const [, raw, connect, waves] = m;
+    assert.equal(Number(waves), 2);
+    const expected = adjustMark(Number(raw), Number(connect), Number(waves), 100);
+    assert.ok(Math.abs(single.value[0].instruments[0] - expected) <= 0.2,
+      `expected ${expected.toFixed(1)} ms from raw ${raw} - connect ${connect} - ${waves}*100, got ${single.value[0].instruments[0].toFixed(1)} ms`);
+
+    // A mark whose RTT subtraction exceeds its raw time floors at 0.
+    const floored = await timeMarks(s.url, [{ name: 'home', path: '/' }], [{ name: 'instruments' }], {
+      loads: 1, roundTrip: async () => 1e6, browser: await sharedBrowser(),
+    });
+    assert.equal(floored[0].instruments[0], 0);
+
+    // With no round trip measured, timing fails, saying why.
+    await assert.rejects(
+      timeMarks(s.url, [{ name: 'home', path: '/' }], [{ name: 'instruments' }], {
+        loads: 2, roundTrip: async () => { throw new Error('unreachable'); }, browser: await sharedBrowser(),
+      }),
+      /^Error: \/: no round trip measured: unreachable, unreachable$/,
+    );
   } finally {
     await s.close();
   }
