@@ -677,6 +677,103 @@ test("blazerChanges: both scripts, the catalog and any companion edit must agree
   }
 });
 
+test("blazerChanges: multiple changed inputs require verified siblings sharing one tag set", [], () => {
+  const script = "blazer.js";
+  const manifest = "custom-elements.json";
+  const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+  const copy = (bytes: string, modules: { path: string; tag: string }[], inputs: Record<string, string[]>, setup = "same") => {
+    const body = {
+      schemaVersion: "2.1.0",
+      modules: modules.map(({ path, tag }) => ({ path, declarations: [{ tagName: tag }] })),
+      xBlazer: { version: 1, setup: hash(setup), inputs },
+    };
+    const xBlazerCheck = hash(bytes + "\0" + JSON.stringify(body));
+    return { [script]: bytes, [manifest]: JSON.stringify({ ...body, xBlazerCheck }) };
+  };
+  const gridModules = [
+    { path: "card-grid.ts", tag: "blazer-card-grid" },
+    { path: "other.ts", tag: "blazer-other" },
+  ];
+  const before = copy("old()", gridModules, {
+    "card-grid.ts": [hash("old ts"), "blazer-card-grid"],
+    "card-grid.css": [hash("old css"), "blazer-card-grid"],
+    "other.ts": [hash("same other"), "blazer-other"],
+  });
+  const after = copy("new()", gridModules, {
+    "card-grid.ts": [hash("new ts"), "blazer-card-grid"],
+    "card-grid.css": [hash("new css"), "blazer-card-grid"],
+    "other.ts": [hash("same other"), "blazer-other"],
+  });
+  const beforeWithBoth = { ...before, "card-grid.ts": "old ts", "card-grid.css": "old css" };
+  const afterWithBoth = { ...after, "card-grid.ts": "new ts", "card-grid.css": "new css" };
+  assert.deepEqual(blazerChanges(beforeWithBoth, afterWithBoth), ["blazer-card-grid"]);
+  // Missing sibling sources fail closed whether omitted from both sides or one side.
+  assert.equal(blazerChanges(before, after), null);
+  assert.equal(blazerChanges({ ...before, "card-grid.ts": "old ts" }, { ...after, "card-grid.ts": "new ts" }), null);
+  assert.equal(blazerChanges({ ...before, "card-grid.ts": "old ts" }, afterWithBoth), null);
+  assert.equal(blazerChanges(beforeWithBoth, { ...after, "card-grid.ts": "new ts" }), null);
+  assert.equal(blazerChanges({ ...beforeWithBoth, "card-grid.css": null }, afterWithBoth), null);
+  assert.equal(blazerChanges(beforeWithBoth, { ...afterWithBoth, "card-grid.css": null }), null);
+  // Tampered sibling bytes or extra unedited/unknown files fail closed.
+  assert.equal(blazerChanges({ ...beforeWithBoth, "card-grid.css": "wrong" }, afterWithBoth), null);
+  assert.equal(blazerChanges(beforeWithBoth, { ...afterWithBoth, "card-grid.css": "wrong" }), null);
+  assert.equal(blazerChanges({ ...beforeWithBoth, "card-grid.ts": "wrong" }, afterWithBoth), null);
+  assert.equal(blazerChanges(beforeWithBoth, { ...afterWithBoth, "card-grid.ts": "wrong" }), null);
+  assert.equal(blazerChanges({ ...beforeWithBoth, "other.ts": "same other" }, { ...afterWithBoth, "other.ts": "same other" }), null);
+  assert.equal(blazerChanges(beforeWithBoth, { ...afterWithBoth, "startup.ts": "added" }), null);
+  // Changing inputs with different or subset tag sets fails closed.
+  const mixedAfter = copy("mixed()", gridModules, {
+    "card-grid.ts": [hash("new ts"), "blazer-card-grid"],
+    "card-grid.css": [hash("old css"), "blazer-card-grid"],
+    "other.ts": [hash("new other"), "blazer-other"],
+  });
+  assert.equal(
+    blazerChanges(
+      { ...before, "card-grid.ts": "old ts", "other.ts": "same other" },
+      { ...mixedAfter, "card-grid.ts": "new ts", "other.ts": "new other" },
+    ),
+    null,
+  );
+  const sharedModules = [
+    { path: "one.ts", tag: "blazer-one" },
+    { path: "two.ts", tag: "blazer-two" },
+  ];
+  const sharedBefore = copy("old()", sharedModules, {
+    "one.ts": [hash("old ts"), "blazer-one", "blazer-two"],
+    "one.css": [hash("old css"), "blazer-two", "blazer-one"],
+    "two.ts": [hash("same two"), "blazer-two"],
+  });
+  const sharedAfter = copy("new()", sharedModules, {
+    "one.ts": [hash("new ts"), "blazer-one", "blazer-two"],
+    "one.css": [hash("new css"), "blazer-two", "blazer-one"],
+    "two.ts": [hash("same two"), "blazer-two"],
+  });
+  assert.deepEqual(
+    blazerChanges(
+      { ...sharedBefore, "one.ts": "old ts", "one.css": "old css" },
+      { ...sharedAfter, "one.ts": "new ts", "one.css": "new css" },
+    ),
+    ["blazer-one", "blazer-two"],
+  );
+  const subsetBefore = copy("old()", sharedModules, {
+    "one.ts": [hash("old ts"), "blazer-one", "blazer-two"],
+    "one.css": [hash("old css"), "blazer-one"],
+    "two.ts": [hash("same two"), "blazer-two"],
+  });
+  const subsetAfter = copy("new()", sharedModules, {
+    "one.ts": [hash("new ts"), "blazer-one", "blazer-two"],
+    "one.css": [hash("new css"), "blazer-one"],
+    "two.ts": [hash("same two"), "blazer-two"],
+  });
+  assert.equal(
+    blazerChanges(
+      { ...subsetBefore, "one.ts": "old ts", "one.css": "old css" },
+      { ...subsetAfter, "one.ts": "new ts", "one.css": "new css" },
+    ),
+    null,
+  );
+});
+
 test("a file the suite narrows runs for what its change stands for, read from git at NERD_BASE", ["standin/tests/narrow", "changesFor", "standsFor", "atBase", "choose", "short"], async () => {
   const git = (...args: string[]) => execFileSync("git", ["-C", join(here, "standin"), ...args], { encoding: "utf8" }).trim();
   const head = git("rev-parse", "HEAD");

@@ -55,6 +55,8 @@ type Evidence = { version: number; setup: string; inputs: Record<string, string[
 
 /** Opt in with the actual blazer.js and custom-elements.json at each revision, keyed by
  * their names within the part. Include both texts of any source edit being folded in.
+ * Multiple changed inputs are allowed when they all map to the same tag set and every
+ * changed input's before and after texts are provided and match xBlazer.inputs.
  * Keep other covers independent. Map every returned tag to the project's own checks and
  * always exercise the real script. On null or an unmapped tag keep full coverage.
  *
@@ -64,6 +66,7 @@ export function blazerChanges(before: BlazerCopy, after: BlazerCopy): string[] |
   const script = "blazer.js";
   const catalog = "custom-elements.json";
   const hash = (text: string) => createHash("sha256").update(text);
+  const tagKey = (list: string[]) => [...new Set(list)].sort().join();
   const read = (copy: BlazerCopy): Evidence | null => {
     const bytes = copy[script];
     const manifest = copy[catalog];
@@ -91,23 +94,29 @@ export function blazerChanges(before: BlazerCopy, after: BlazerCopy): string[] |
     if (!was || !now || was.setup !== now.setup || before[script] === after[script]) return null;
     const files = Object.keys(was.inputs);
     if (files.length !== Object.keys(now.inputs).length) return null;
-    let edited: string | undefined;
+    const edited: string[] = [];
+    let target: string | undefined;
     for (const file of files) {
+      if (!Object.hasOwn(now.inputs, file)) return null;
       const [oldHash, ...oldTags] = was.inputs[file];
       const [newHash, ...newTags] = now.inputs[file];
-      if (oldTags.join() !== newTags.join()) return null;
+      const oldKey = tagKey(oldTags);
+      if (oldKey !== tagKey(newTags)) return null;
       if (oldHash === newHash) continue;
-      if (edited) return null; // Multiple inputs may interact. Keep the whole run.
-      edited = file;
+      if (target !== undefined && oldKey !== target) return null; // Inputs affecting different controls may interact. Keep the whole run.
+      target = oldKey;
+      edited.push(file);
     }
-    if (!edited) return null;
+    if (!edited.length) return null;
+    const changed = new Set(edited);
+    if (edited.length > 1 && edited.some((file) => typeof before[file] !== "string" || typeof after[file] !== "string")) return null;
     for (const [copy, proof] of [[before, was], [after, now]] as const) {
       for (const file of Object.keys(copy)) {
         if (file === script || file === catalog) continue;
-        if (file !== edited || !before[file] || !after[file] || hash(copy[file]!).digest("hex") !== proof.inputs[file][0]) return null;
+        if (!changed.has(file) || typeof before[file] !== "string" || typeof after[file] !== "string" || hash(copy[file]!).digest("hex") !== proof.inputs[file][0]) return null;
       }
     }
-    return now.inputs[edited].slice(1);
+    return [...new Set(now.inputs[edited[0]].slice(1))];
   } catch {
     return null; // Missing or unreadable evidence never means nothing changed.
   }
