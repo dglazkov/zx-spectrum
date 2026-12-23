@@ -20,6 +20,7 @@ import { after, describe, test as one, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import { granular as coarseCases, harnessRuns, partFiles, reader, type Shared, told } from "./touches.mts";
+import { keeping, seen, wall } from "./time.ts";
 import { cannotTab, chooseGroups, sampling, claimable, coarse, counted, covered, firstFrame, FURTHEST, held, Inconclusive, longestFirst, NEAR, ordered, ranOn, reach, RealTime, runsOn, Skip, type Span, STALLED, STRETCH, standsFor, TOGETHER, took, verdict, vite, within, worst, readSuite, type Suite, flags, runnerArgs } from "./harness.ts";
 
 // Held as the file is read, each with what it claims, and run side by side at its end: node:test goes one at a time but in
@@ -165,41 +166,41 @@ const stalledWaits = () => (stallsWaitsRun ??= stand(["stalls-waits"]));
 let stallsLongRun: ReturnType<typeof stand> | undefined;
 const stalledLong = () => (stallsLongRun ??= stand(["stalls-long"]));
 
-test("a stall made on purpose reports inconclusive, and fails nothing", ["standin/tests/stalls", "RealTime", "inTime", "verdict", "STALLED", "watch", "overslept", "seen", "seeing", "sightings", "wall", "worst", "TOGETHER", "cpuWaited", "kept", "endOf", "heard"], async () => {
+test("a stall made on purpose reports inconclusive, and fails nothing", ["standin/tests/stalls", "RealTime", "inTime", "verdict", "STALLED", "watch", "overslept", "seen", "seeing", "sightings", "wall", "worst", "TOGETHER", "cpuWaited", "kept", "keeping", "endOf", "heard"], async () => {
   const { out, one } = await stalled();
   const part = one("stalled › judges real time");
   assert.equal(part.outcome, "inconclusive", out);
   assert.match(part.said!, /the ticks came late.*kept it from running \d+ ms, so this measured the machine/);
 }, "first");
 
-test("a stall that has only just ended is counted", ["standin/tests/stalls", "RealTime", "inTime", "verdict", "counted", "watch", "overslept", "seen", "sightings", "kept", "endOf"], async () => {
+test("a stall that has only just ended is counted", ["standin/tests/stalls", "RealTime", "inTime", "verdict", "counted", "watch", "overslept", "seen", "sightings", "kept", "keeping", "endOf"], async () => {
   const { out, parts } = await stalled();
   const endings = parts.filter((p) => p.part.startsWith("stalled › judges real time as a stall ends"));
   assert.equal(endings.length, 4, out);
   assert.deepEqual([...new Set(endings.map((p) => p.outcome))], ["inconclusive"], out);
 });
 
-test("a part a stall only slowed passes past its limit", ["standin/tests/stalls", "within", "reach", "watch", "overslept", "kept", "ranOut", "endOf"], async () => {
+test("a part a stall only slowed passes past its limit", ["standin/tests/stalls", "within", "reach", "watch", "overslept", "kept", "keeping", "ranOut", "endOf"], async () => {
   const { out, one } = await stalled();
   assert.equal(one("stalled › is only slowed").outcome, "passed", out);
 });
 
-test("a part the machine kept past three times its limit passes", ["standin/tests/stalls", "within", "reach", "STRETCH", "watch", "overslept", "kept", "ranOut", "endOf"], async () => {
+test("a part the machine kept past three times its limit passes", ["standin/tests/stalls", "within", "reach", "STRETCH", "watch", "overslept", "kept", "keeping", "ranOut", "endOf"], async () => {
   const { out, one } = await stalled();
   assert.equal(one("stalled › is kept past three times its limit").outcome, "passed", out);
 });
 
-test("a wait begun on a machine that kept the run is not held to less than the part is", ["standin/tests/stalls-waits", "within", "FURTHEST", "watch", "kept", "waitsPast", "ranOut"], async () => {
+test("a wait begun on a machine that kept the run is not held to less than the part is", ["standin/tests/stalls-waits", "within", "FURTHEST", "watch", "kept", "keeping", "waitsPast", "ranOut"], async () => {
   const { out, one } = await stalledWaits();
   assert.equal(one("stalled › waits through a stall").outcome, "passed", out);
 }, "first");
 
-test("a wait begun before the machine is looked at is not held to less than the part is", ["standin/tests/stalls-waits", "within", "FURTHEST", "watch", "kept", "waitsPast", "ranOut"], async () => {
+test("a wait begun before the machine is looked at is not held to less than the part is", ["standin/tests/stalls-waits", "within", "FURTHEST", "watch", "kept", "keeping", "waitsPast", "ranOut"], async () => {
   const { out, one } = await stalledWaits();
   assert.equal(one("stalled › begins a wait before the machine is looked at").outcome, "passed", out);
 });
 
-test("a hang the machine kept still fails, saying what it waited for and what was kept", ["standin/tests/stalls-waits", "within", "reach", "waitedFor", "took", "cpuWaited", "pressure", "kept", "ranOut", "endOf"], async () => {
+test("a hang the machine kept still fails, saying what it waited for and what was kept", ["standin/tests/stalls-waits", "within", "reach", "waitedFor", "took", "cpuWaited", "pressure", "kept", "keeping", "ranOut", "endOf"], async () => {
   const { code, out, one } = await stalledWaits();
   assert.equal(code, 1, out);
   const part = one("stalled › hangs after a stall");
@@ -234,6 +235,15 @@ test("a judgment that says when it was late is inconclusive only where the machi
   assert.equal(one("moments › late at no moment it names").outcome, "failed", out);
 }, "first");
 
+test("a thread that waited for a CPU counts for as long as it waited, whatever the run's others did (crux#753)", ["standin/tests/moments", "inTime", "verdict", "held", "watch", "sightings", "keeping", "measured", "gathered", "Tally", "most"], async () => {
+  const { out, one } = await momentsOf();
+  const part = one("threads › late as one thread waited for a CPU and others ran");
+  assert.equal(part.outcome, "inconclusive", out);
+  const said = /^inconclusive: a late buffer: its thread waited ([\d.]+) ms, and was seen to wait ([\d.]+); while it ran, the machine kept it from running (\d+) ms/.exec(part.said!);
+  const [waited, saw, kept] = said!.slice(1).map(Number);
+  assert.ok(waited >= STALLED && Math.abs(waited - saw) < 1 && kept >= Math.floor(saw), part.said);
+});
+
 test("a suite asks which late moments the machine delayed, and what a part that passed returned is reported where the suite says", ["standin/tests/pages", "standin/tests/moments", "delayed", "held", "sightings", "endOf"], async () => {
   const { out, one } = await momentsOf();
   const part = one("moments › judges what the machine did not delay");
@@ -248,6 +258,36 @@ test("a suite's own inconclusive is reported with its words, and excuses no erro
   const wrote = one("moments › knows it measured the machine, and its page wrote an error");
   assert.equal(wrote.outcome, "failed", out);
   assert.match(wrote.said!, /another process had the GPU \(and the page reported: .*written to the console/);
+});
+
+test("a judgment of real time as a page opens is judged as a part's is, on the first page and on one after a failed part (crux#747)", ["standin/tests/moments", "inTime", "RealTime", "Inconclusive", "verdict", "sightings", "opened", "unopened", "measured"], async () => {
+  const { out, one } = await momentsOf();
+  const late = /^inconclusive: its page did not open: storage opened late; while it opened, the machine kept it from running \d+ ms, so this measured the machine$/;
+  const inconclusive = (name: string, said: RegExp) => {
+    assert.equal(one(name).outcome, "inconclusive", out);
+    assert.match(one(name).said!, said);
+  };
+  for (const name of ["opens late › one", "opens late › another", "starts late › one", "opens late and writes what is meant › one"]) inconclusive(name, late);
+  inconclusive("knows as it opens › one", /^inconclusive: its page did not open: another process had the disk$/);
+  // The first of three fails on its page, whichever the seed puts there, and the page for the two after it opens late.
+  const again = ["one", "another", "a third"].map((title) => `opens late again › ${title}`);
+  const failed = again.filter((name) => one(name).outcome === "failed");
+  assert.equal(failed.length, 1, out);
+  assert.match(one(failed[0]).said!, /^a part that failed/);
+  for (const name of again) if (name !== failed[0]) inconclusive(name, late);
+});
+
+test("a page that does not open fails its parts for an error of the page's, a moment the machine did not delay, or what is no judgment of real time (crux#747)", ["standin/tests/moments", "verdict", "held", "heard", "opened", "unopened", "failDetail"], async () => {
+  const { code, out, one } = await momentsOf();
+  assert.equal(code, 1, out);
+  for (const [name, said] of [
+    ["opens late and writes › one", /^its page did not open: storage opened late \(and the page reported: .*written as it opened\)/],
+    ["late where the machine kept nothing › one", /^its page did not open: storage opened late at .*tests\/moments\/opening\.mjs:\d+:\d+/],
+    ["breaks beside a stall › one", /^its page did not open: this is the code's at .*tests\/moments\/opening\.mjs:\d+:\d+/],
+  ] as const) {
+    assert.equal(one(name).outcome, "failed", out);
+    assert.match(one(name).said!, said);
+  }
 });
 
 // The stand-in's suite of every way a part ends, run once: each case reads it.
@@ -1691,7 +1731,7 @@ test("ordered: a seed's order, whichever parts are left of a group", ["numbers",
 /** A wait of `ms` a tenth of a second long, from `from`. */
 const span = (from: number, ms: number): Span => ({ from, to: from + 100, ms });
 
-test("verdict: only a judgment of real time, only on a machine that stalled", [], () => {
+test("verdict: only a judgment of real time, only on a machine that stalled", ["Tally"], () => {
   const on = (failure: Error | null, kept: number) => verdict(failure, [span(5000, kept)], 0, 10_000);
   assert.equal(on(null, 500), "passed");
   assert.equal(on(new RealTime("late"), 500), "inconclusive");
@@ -1703,7 +1743,7 @@ test("verdict: only a judgment of real time, only on a machine that stalled", []
   assert.equal(verdict(new RealTime("late"), [], 0, 10_000), "failed");
 });
 
-test("verdict: a quiet machine's waits over a long part excuse nothing", [], () => {
+test("verdict: a quiet machine's waits over a long part excuse nothing", ["Tally", "most"], () => {
   const quiet = Array.from({ length: 170 }, (_, i) => span(i * 100, 0.5)); // 85 ms over 17 s
   assert.equal(verdict(new RealTime("late"), quiet, 0, 17_000), "failed");
   assert.equal(verdict(new RealTime("late"), [...quiet, span(8000, STALLED)], 0, 17_000), "inconclusive");
@@ -1713,7 +1753,33 @@ test("verdict: a quiet machine's waits over a long part excuse nothing", [], () 
   assert.equal(verdict(new RealTime("late", []), [span(8000, 500)], 0, 17_000), "failed");
 });
 
-test("worst: the most kept together, while the part went on", [], () => {
+/** What threads waited in a tenth of a second from `from`, each by its id, beside `ms` of the run's as a whole. */
+const waits = (from: number, threads: Record<number, number>, ms = 0): Span => ({ ...span(from, ms), threads: Object.entries(threads).map(([id, waited]) => [Number(id), waited]) });
+
+test("worst, held: one thread's waits are added up, and no other's to them, nor to the run's as a whole (crux#753)", ["Tally", "most"], () => {
+  const both = (spans: Span[], kept: number) => {
+    assert.equal(worst(spans, 0, 10_000), kept);
+    assert.equal(held({ at: 1000, ms: 1000 }, spans), kept >= STALLED);
+  };
+  both([waits(300, { 7: STALLED }, 5)], STALLED);
+  both([waits(300, { 7: 10 }), waits(500, { 7: 10 }), waits(700, { 7: 10 })], 30);
+  both([waits(300, { 7: 10 }), waits(500, { 8: 11 }), waits(700, { 9: 10 })], 11);
+  both([waits(300, { 7: 20, 8: 20, 9: 20 }, 9), waits(500, {}, 9)], 20);
+  both([waits(300, { 7: 20 }, 25), waits(500, { 7: 4 }, 6)], 31);
+  assert.equal(worst([waits(0, { 7: 20 }), waits(TOGETHER, { 7: 15 }), waits(TOGETHER + 100, { 8: 5 })], 0, 10_000), 20, "no more than a second apart");
+  assert.equal(verdict(new RealTime("late"), Array.from({ length: 100 }, (_, i) => waits(i * 100, { [i % 5]: 10 })), 0, 10_000), "failed", "many threads that each waited a little");
+});
+
+test("keeping: what one thread waited since, however little the run as a whole was kept (crux#753)", ["gathered", "most", "Tally"], () => {
+  const [before, long] = [wall() - 1000, 3_600_000];
+  seen.push(waits(before, { [-1]: 2 * long }));
+  const waited = keeping();
+  assert.ok(waited() < long, "what was kept before is not counted");
+  seen.push(waits(wall(), { [-1]: long / 2, [-2]: long }), waits(wall(), { [-1]: long }));
+  assert.equal(waited(), 1.5 * long);
+});
+
+test("worst: the most kept together, while the part went on", ["Tally"], () => {
   assert.equal(worst([], 0, 1000), 0);
   const spans = [span(0, 10), span(900, 10), span(TOGETHER, 15), span(5000, 12)];
   assert.equal(worst(spans, 0, 10_000), 25);
@@ -1723,7 +1789,7 @@ test("worst: the most kept together, while the part went on", [], () => {
   assert.equal(worst([{ from: 0, to: 4000, ms: 3990 }], 2000, 2500), 3990, "a stall longer than that counts whole");
 });
 
-test("held: kept near the moment, for as long as stalls it, or half its length where that is less", [], () => {
+test("held: kept near the moment, for as long as stalls it, or half its length where that is less", ["Tally", "most"], () => {
   const moment = { at: 1000, ms: 200 };
   assert.equal(held(moment, [span(850, STALLED)]), true);
   assert.equal(held(moment, [span(850, STALLED - 1)]), false);

@@ -373,13 +373,15 @@ export function claimsOf(cases: Case[], text: (file: string) => string) {
   return out;
 }
 
-/** Every file of the part, from its directory, what is installed left out. */
+/** Every file of the part, from its directory, but what is installed and the part's own README. */
 export function partFiles(dir = here): string[] {
   const walk = (from: string): string[] =>
     readdirSync(join(dir, from), { withFileTypes: true }).flatMap((entry) => {
       const path = from ? `${from}/${entry.name}` : entry.name;
       // What is installed, however it is there: a link to another's node_modules too.
       if (entry.name === "node_modules") return [];
+      // What the part says to who changes it: no test reads it, and no product takes it (crux#752).
+      if (path === "README.md") return [];
       return entry.isDirectory() ? walk(path) : [path];
     });
   return walk("").map((p) => p.split(sep).join("/"));

@@ -5,8 +5,11 @@
 // node_modules/.bin/tsx --test touches.test.mts    (as `nerd test chrome` runs it)
 
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { suite, test as one, type TestContext } from "node:test";
-import { blocks, changedLines, claimsOf, code, fileRuns, granular, harnessRuns, imported, names, type Shared, skipFor, told, touched } from "./touches.mts";
+import { blocks, changedLines, claimsOf, code, fileRuns, granular, harnessRuns, imported, names, partFiles, type Shared, skipFor, told, touched } from "./touches.mts";
 
 // Each case is skipped where what changed touches nothing this file tests.
 const skip = skipFor("touches.test.mts");
@@ -172,6 +175,19 @@ test("fileRuns: a file claimed whole runs for what it claims, what all share and
 test("told: the part's files of what nerd gives, from its directory", () => {
   assert.deepEqual(told("ts/chrome/harness.ts\nts/chrome/standin/serve.mjs\nts/load/load.ts\n", "ts/chrome/"), ["harness.ts", "standin/serve.mjs"]);
   assert.deepEqual(told("", "ts/chrome/"), []);
+});
+
+test("partFiles: all but what is installed and the part's own README, which no case can claim", () => {
+  const dir = mkdtempSync(join(tmpdir(), "part-"));
+  try {
+    for (const file of ["README.md", "harness.ts", "node_modules/a/index.js", "standin/README.md", "standin/b.ts"]) {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), "");
+    }
+    assert.deepEqual(partFiles(dir).sort(), ["harness.ts", "standin/README.md", "standin/b.ts"]);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 });
 
 test("granular: what no case claims, and what more than a quarter of them claim but is not shared", () => {

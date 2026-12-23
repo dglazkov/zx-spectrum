@@ -1,6 +1,12 @@
 // The harness's time and stalls (crux#615): what the machine kept a run from running, how far that stretches a part's
 // limit, and when a judgment of real time that failed measured the machine and is inconclusive. harness.ts re-exports
-// what a product imports of it, and starts the thread (`watch`) that counts what was kept.
+// what a product imports of it, and starts the threads (`watch`) that count what was kept.
+//
+// What was kept is counted two ways, and the most of them is what counts (`most`): of the run as a whole, by what it
+// overslept and by its CPU pressure, and of each of its threads, by what Linux says it waited for a CPU (crux#753). The
+// pressure alone says too little: Linux averages it over the CPUs the run uses, so that 25 ms the audio's thread waited
+// read as 7 beside others that ran. One thread's waits are added up, and never one's to another's, as many threads that
+// each waited a little made nothing late.
 //
 //   import { delayed, inTime, Inconclusive } from "../crux/chrome/harness.ts";
 
@@ -12,8 +18,9 @@ import { MessageChannel, type MessagePort, receiveMessageOnPort, Worker } from "
  * page is `performance.timeOrigin` and what `performance.now()` or a frame's time says. */
 export type Late = { at: number; ms: number };
 
-/** What the machine kept from the run between two looks, in ms, `from` and `to` as `Late` says `at`. */
-export type Span = { from: number; to: number; ms: number };
+/** What the machine kept from the run between two looks, in ms, `from` and `to` as `Late` says `at`: `ms` of the run as a
+ * whole, and in `threads`, by their ids, what each of its threads that waited for a CPU had waited. */
+export type Span = { from: number; to: number; ms: number; threads?: [id: number, ms: number][] };
 
 /** A judgment of real time that did not hold: such a part measures the machine as well as the code. Failed while the
  * machine kept the run from running, it is inconclusive; failed on a machine that kept nothing from it, it fails. One
@@ -84,35 +91,35 @@ function cpuWaited(): number | null {
   }
 }
 
-/** By the thread `watch` starts: what this process has overslept, in ms, the turns taken at counting it, and the looks at
- * what it has waited for a CPU. */
+/** By the threads `watch` starts: what this process has overslept, in ms, the turns taken at counting it, the looks at
+ * what it has waited for a CPU, and the id of the thread that takes the turns. */
 export let overslept: Int32Array | null = null;
 
-/** What that thread has seen the machine keep from the run, and what it says it by. */
+/** What those threads have seen the machine keep from the run, and what each says it by. */
 export const seen: Span[] = [];
-let seeing: MessagePort | null = null;
+let seeing: MessagePort[] = [];
 
 /** Starts a thread that sleeps 10 ms at a time and counts what it overslept. A stall, as `nerd test --stalls` makes one
- * and a frozen machine does, holds a process with nothing waiting for a CPU, so the pressure above never sees it; and a
- * thread of its own is not late for what a part's synchronous code keeps the main thread from. It looks at the pressure
- * every 100 ms too, and says when it saw what the machine kept. */
+ * and a frozen machine does, holds a process with nothing waiting for a CPU, so no count of that sees it; and a thread of
+ * its own is not late for what a part's synchronous code keeps the main thread from. Another looks every 100 ms at the
+ * pressure and at each thread's own wait, and says when it saw what the machine kept: it is not the first, which would
+ * count as overslept the time a look takes, as the files of a Chrome's threads are first opened. */
 export function watch() {
-  overslept = new Int32Array(new SharedArrayBuffer(12));
-  const { port1, port2 } = new MessageChannel();
-  seeing = port1;
-  const counts = `
+  overslept = new Int32Array(new SharedArrayBuffer(16));
+  const shared = `
     const { workerData: { overslept, port, pressure } } = require("node:worker_threads");
-    const { readFileSync } = require("node:fs");
+    const { closeSync, openSync, readFileSync, readlinkSync, readSync } = require("node:fs");
     const idle = new Int32Array(new SharedArrayBuffer(4));
     const wall = (at) => performance.timeOrigin + at;
-    const total = () => {
+    const self = () => {
       try {
-        return Number(/^some .*total=(\\d+)/m.exec(readFileSync(pressure, "utf8"))[1]) / 1000;
+        return Number(readlinkSync("/proc/thread-self").split("/").pop());
       } catch {
         return 0;
       }
-    };
-    let [looked, waited] = [performance.now(), total()];
+    };`;
+  const turns = `
+    Atomics.store(overslept, 3, self());
     for (let from = performance.now(); ; ) {
       Atomics.wait(idle, 0, 0, 10);
       const now = performance.now();
@@ -122,56 +129,146 @@ export function watch() {
         port.postMessage({ from: wall(from), to: wall(now), ms: late });
       }
       from = now;
-      if (now - looked >= 100) {
-        const all = total();
-        if (all > waited) port.postMessage({ from: wall(looked), to: wall(now), ms: all - waited });
-        [looked, waited] = [now, all];
-        Atomics.add(overslept, 2, 1);
-      }
       Atomics.add(overslept, 1, 1);
     }`;
-  new Worker(counts, { eval: true, workerData: { overslept, port: port2, pressure }, transferList: [port2], execArgv: [] }).unref();
+  // A thread's file is held open, as opening it costs 50 times what reading it does. Its second number is its wait, in ns.
+  // One that ends takes with it what it waited since the last look.
+  const looks = `
+    const total = () => {
+      try {
+        return Number(/^some .*total=(\\d+)/m.exec(readFileSync(pressure, "utf8"))[1]) / 1000;
+      } catch {
+        return 0;
+      }
+    };
+    const own = self();
+    const text = Buffer.alloc(64);
+    const files = new Map();
+    const drop = (id) => {
+      closeSync(files.get(id).fd);
+      files.delete(id);
+    };
+    const each = (first) => {
+      let ids = [];
+      try {
+        ids = readFileSync(pressure.replace(/cpu\\.pressure$/, "cgroup.threads"), "utf8").split("\\n").filter(Boolean).map(Number);
+      } catch {}
+      const live = new Set(ids);
+      for (const id of [...files.keys()]) if (!live.has(id)) drop(id);
+      const waits = [];
+      for (const id of ids) {
+        // The two of watch() are of no part's work, and what the one that takes turns waits is what it oversleeps.
+        if (id === own || id === Atomics.load(overslept, 3)) continue;
+        // Its file may be of one that has gone, whose id this one has: the second try opens its own.
+        for (let tries = 0; tries < 2; tries++) {
+          try {
+            if (!files.has(id)) files.set(id, { fd: openSync("/proc/" + id + "/schedstat", "r"), waited: first ? null : 0 });
+            const file = files.get(id);
+            const all = Number(text.latin1Slice(0, readSync(file.fd, text, 0, 64, 0)).split(" ")[1]) / 1e6;
+            // A wait too short to say is said with the next.
+            if (file.waited !== null && all - file.waited < 0.1) break;
+            if (file.waited !== null) waits.push([id, all - file.waited]);
+            file.waited = all;
+            break;
+          } catch {
+            if (files.has(id)) drop(id);
+          }
+        }
+      }
+      return waits;
+    };
+    let [looked, waited] = [performance.now(), total()];
+    each(true);
+    for (;;) {
+      Atomics.add(overslept, 2, 1);
+      Atomics.wait(idle, 0, 0, 100);
+      const [from, all, threads] = [looked, total(), each(false)];
+      looked = performance.now();
+      if (all > waited || threads.length) port.postMessage({ from: wall(from), to: wall(looked), ms: Math.max(all - waited, 0), threads });
+      waited = all;
+    }`;
+  seeing = [turns, looks].map((counts) => {
+    const { port1, port2 } = new MessageChannel();
+    new Worker(shared + counts, { eval: true, workerData: { overslept, port: port2, pressure }, transferList: [port2], execArgv: [] }).unref();
+    return port1;
+  });
 }
 
-/** Once the thread has counted all that has kept this run so far: what wakes a part as a stall ends may wake ahead of
+/** Once a thread has counted all that has kept this run so far: what wakes a part as a stall ends may wake ahead of
  * it, by as long as a busy machine likes. It counts a turn after it read the clock, so the first turn from here may have
- * read it before now, and the second has not. `which` is 2 for its looks at the pressure, in place of its turns. */
+ * read it before now, and the second has not. `which` is 2 for the looks at what waited for a CPU, in place of the turns. */
 export async function counted(turns = overslept, which = 1) {
   if (!turns) return;
   const from = Atomics.load(turns, which);
   while (Atomics.load(turns, which) - from < 2) await sleep(1); // the thread looked for, not a wait
 }
 
-/** How long, in ms, this run has been kept from running, all told. */
+/** How long, in ms, this run as a whole has been kept from running, all told. */
 export const kept = () => (cpuWaited() ?? 0) + (overslept?.[0] ?? 0);
 
 /** Now, in ms since the epoch, as a page's `performance` says it. */
 export const wall = () => performance.timeOrigin + performance.now();
 
-/** All the machine has been seen to keep from the run, once the thread has looked since now. */
+/** All the threads have said they saw, so far. */
+function gathered(): Span[] {
+  for (const port of seeing) for (let said = receiveMessageOnPort(port); said; said = receiveMessageOnPort(port)) seen.push(said.message);
+  return seen;
+}
+
+/** All the machine has been seen to keep from the run, once the threads have looked since now. */
 export async function sightings(): Promise<Span[]> {
   await counted();
   await counted(overslept, 2);
-  for (let said = seeing && receiveMessageOnPort(seeing); said; said = receiveMessageOnPort(seeing!)) seen.push(said.message);
-  return seen;
+  return gathered();
+}
+
+/** What some spans kept, added up: of the run as a whole, and of each of its threads on its own. */
+class Tally {
+  whole = 0;
+  threads = new Map<number, number>();
+  add(span: Span, sign = 1) {
+    this.whole += sign * span.ms;
+    for (const [id, ms] of span.threads ?? []) this.threads.set(id, (this.threads.get(id) ?? 0) + sign * ms);
+  }
+  /** The most of them: with `of`, of the run and the threads that one says alone. */
+  most(of?: Span): number {
+    const waits = of ? (of.threads ?? []).map(([id]) => this.threads.get(id)!) : this.threads.values();
+    let most = this.whole;
+    for (const ms of waits) most = Math.max(most, ms);
+    return most;
+  }
+}
+
+/** The most `spans` kept from the run as a whole, or from any one of its threads, in ms. */
+export function most(spans: Span[]): number {
+  const tally = new Tally();
+  for (const span of spans) tally.add(span);
+  return tally.most();
+}
+
+/** Counts from now what is kept from the run: what it gives says how long, in ms, so far. */
+export function keeping(): () => number {
+  const [before, from] = [kept(), wall()];
+  return () => Math.max(kept() - before, most(gathered().filter((s) => s.to > from)));
 }
 
 /** The most the machine kept from the run in any `TOGETHER` ms between `from` and `to`. */
 export function worst(spans: Span[], from: number, to: number): number {
   const during = spans.filter((s) => s.to > from && s.from < to).sort((a, b) => a.from - b.from);
-  let [most, sum, first] = [0, 0, 0];
+  const tally = new Tally();
+  let [top, first] = [0, 0];
   for (const span of during) {
-    sum += span.ms;
-    while (span.from - during[first].from >= TOGETHER) sum -= during[first++].ms;
-    most = Math.max(most, sum);
+    tally.add(span);
+    while (span.from - during[first].from >= TOGETHER) tally.add(during[first++], -1);
+    top = Math.max(top, tally.most(span));
   }
-  return most;
+  return top;
 }
 
 /** Whether the machine delayed a late moment: near it, it kept the run from running for `STALLED` ms, or for half as long
  * as the moment took where that is less. */
 export function held({ at, ms }: Late, spans: Span[]): boolean {
-  const kept = spans.filter((s) => s.to > at - ms - NEAR && s.from < at + NEAR).reduce((sum, s) => sum + s.ms, 0);
+  const kept = most(spans.filter((s) => s.to > at - ms - NEAR && s.from < at + NEAR));
   return kept >= Math.min(STALLED, ms / 2) && kept > 0;
 }
 
@@ -195,7 +292,7 @@ export class Overran extends Error {}
 /** `work`, or a failure once it has had `seconds`, or as far as `reach` takes that where the machine has kept the run
  * from running since it began. What `work` does after that is left to it. `now` is the clock it judges by, in ms; its
  * timers only say when to look. */
-export function within<T>(work: Promise<T>, seconds: number, what: string, waited: () => number = kept, from = waited(), now = () => performance.now()): Promise<T> {
+export function within<T>(work: Promise<T>, seconds: number, what: string, waited: () => number = keeping(), from = waited(), now = () => performance.now()): Promise<T> {
   let timer: NodeJS.Timeout;
   work.catch(() => undefined);
   const t0 = now();

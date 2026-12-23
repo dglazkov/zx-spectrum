@@ -68,10 +68,12 @@
 // - Each part is held to a limit of its own, seconds, its suite's unless it says. On a machine that kept the run from
 //   running it has three times that and all the machine kept from it, up to ten times its limit, where one that hangs
 //   on a busy machine still fails. A wait on the page ends with the part, saying what it waited for.
-// - A page's opening is held to `opening`, seconds, in the same way, and says what it waited for where it ran out.
+// - A page's opening is held to `opening`, seconds, in the same way, and says what it waited for where it ran out. Each
+//   part of a page that did not open fails, or is inconclusive where the opening's judgment of real time is, as below.
 // - A judgment of real time (`inTime`) that fails where the machine kept the run from running for STALLED ms of one second
 //   is inconclusive, and fails nothing: it measured the machine. Waits of a fraction of a ms, which a quiet machine adds up
-//   to more than that over a long part, excuse nothing. One that says when it was late is inconclusive only where the
+//   to more than that over a long part, excuse nothing. The run is kept as long as any one of its threads is, whatever
+//   its others did meanwhile (crux#753). One that says when it was late is inconclusive only where the
 //   machine kept the run from running near each of those moments: `inTime(!late.length, "late frames", late)`.
 // - A suite that allows some late moments asks which the machine delayed (`delayed`) and judges the rest; and what it knows
 //   of the machine and the harness does not, as others' use of the GPU, it says by throwing `Inconclusive`.
@@ -88,7 +90,7 @@ import { stripVTControlCharacters } from "node:util";
 import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, ConsoleMessage, Page, Request, Route, WebError } from "playwright-core";
 import type { Options as ChromeOptions } from "./launch.ts";
 import { atBase, chooseGroups, claimable, coarse, covered, longestFirst, ordered, short, standsFor } from "./choose.ts";
-import { FURTHEST, Inconclusive, kept, Overran, overslept, RealTime, seen, sightings, Skip, took, verdict, wall, watch, within } from "./time.ts";
+import { FURTHEST, Inconclusive, keeping, Overran, overslept, RealTime, seen, sightings, Skip, type Span, took, verdict, wall, watch, within } from "./time.ts";
 
 // What a product imports of the harness, by the name it has always had here, from the files it is split into (crux#615):
 // time.ts, time and stalls; choose.ts, what a run chooses to run and in what order.
@@ -714,10 +716,10 @@ async function opened(here: Here, suite: Suite, group: Group, closing: () => Pro
   waitsPast(here, opening);
   const inOpening = async <T>(doing: () => T | Promise<T>, what: string) => {
     const calls: Calls = { pending: new Set(), failed: null };
-    const from = kept();
+    const waited = keeping();
     const work = calling.run(calls, async () => doing());
     try {
-      return await within(work, opening, what, kept, from);
+      return await within(work, opening, what, waited, 0);
     } catch (e) {
       if (e instanceof Overran) e.message += await waitedFor(work, calls, closing, opening);
       throw e;
@@ -733,10 +735,10 @@ async function opened(here: Here, suite: Suite, group: Group, closing: () => Pro
  * it, what it waited for, as a wait outlives the part's limit and says so once its page is gone. */
 async function ranOut(doing: () => unknown, limit: number, closing: () => Promise<void>): Promise<{ detail: unknown; failure: Error | null }> {
   const calls: Calls = { pending: new Set(), failed: null };
-  const from = kept();
+  const waited = keeping();
   const work = calling.run(calls, async () => doing());
   try {
-    return { detail: await within(work, limit, "still going", kept, from), failure: null };
+    return { detail: await within(work, limit, "still going", waited, 0), failure: null };
   } catch (e) {
     const failure = e instanceof Error ? e : new Error(String(e));
     if (failure instanceof Overran) failure.message += await waitedFor(work, calls, closing, limit);
@@ -830,12 +832,27 @@ function failDetail(text: string, failure: Error, root: string): { message: stri
   return { message: text ? `${text}\n${where}` : where, where };
 }
 
+/** What an inconclusive part says: `said`, and for a judgment of real time, how long the machine kept the run while it `did`. */
+function measured(said: string, failure: Error, waited: number, did: "ran" | "opened"): string {
+  return `inconclusive: ${said}${failure instanceof RealTime ? `; while it ${did}, the machine kept it from running ${waited} ms, so this measured the machine` : ""}`;
+}
+
+/** Why a unit's page did not open, as each part it was to run is reported. */
+type Unopened = { outcome: "failed" | "inconclusive"; message: string; where?: string };
+
+/** How the parts of a page that did not open, for `failure`, between `from` and `to`, are reported (crux#747): inconclusive
+ * where a part that ended so would be, and failed for all else, a `Skip` too, as an opening has no part of its own to skip. */
+function unopened(failure: Error, spans: Span[], from: number, to: number, waited: number, root: string): Unopened {
+  const said = `its page did not open: ${failure.message}`;
+  if (verdict(failure, spans, from, to) === "inconclusive") return { outcome: "inconclusive", message: measured(said, failure, waited, "opened") };
+  return { outcome: "failed", ...failDetail(said, failure, root) };
+}
+
 /** How a part that ended is reported, and the line that says it: inconclusive where it measured the machine, and how long
  * it took, and what kept it, where it failed or passed. */
 function endOf(label: string, outcome: Result["outcome"], ms: number, waited: number, limit: number, failure: Error | null, detail: unknown, says?: boolean, root = ""): { result: Result; line: string } {
   if (outcome === "inconclusive") {
-    const kept = failure instanceof RealTime ? `; while it ran, the machine kept it from running ${waited} ms, so this measured the machine` : "";
-    const message = `inconclusive: ${failure!.message}${kept}`;
+    const message = measured(failure!.message, failure!, waited, "ran");
     return { result: { label, outcome, ms, message }, line: `INCONCLUSIVE  ${label}  (${took(ms)})\n      ${message}` };
   }
   const busy = `${waited ? `, kept from running ${waited} ms` : ""}${ms > limit * 1000 ? `: past its ${limit}s limit, stretched as the machine kept it` : ""}`;
@@ -1001,7 +1018,6 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
       here.page = here.context = null as never;
     };
     const fresh = async () => {
-      await closing();
       if (browser) {
         const tab = group.tab ?? suite.tab;
         const context = await contextFor(browser, suite, group, parts);
@@ -1022,25 +1038,37 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
       start = await opened(here, suite, group, closing);
     };
 
-    let broken: Error | null = null;
-    await places.run(here, async () => {
+    /** Closes the page there was and opens a fresh one, for `next` and the parts after it: null, or why it did not open.
+     * An error the page reported as it opened is judged by the `reports` of `next`, as one from an opening that held is. */
+    const reopen = async (next: Part): Promise<Unopened | null> => {
+      await closing();
+      const [from, kept] = [wall(), keeping()];
       try {
         await fresh();
+        return null;
       } catch (e) {
-        broken = e as Error;
+        const to = wall();
+        const threw = e instanceof Error ? e : new Error(String(e));
+        if (threw instanceof RealTime) await sightings();
+        const waited = Math.round(kept());
+        return unopened(heard(threw, errors.splice(0), next.reports)!, seen, from, to, waited, root);
       }
+    };
+
+    await places.run(here, async () => {
+      let broken = await reopen(parts[0]);
       for (const [i, p] of parts.entries()) {
         const label = `${group.name} › ${p.title}`;
         if (broken) {
-          const { message, where } = failDetail(`its page did not open: ${(broken as Error).message}`, broken as Error, root);
-          results.push({ label, outcome: "failed", ms: 0, message, ...(where ? { where } : {}) });
-          part(label, 0, "failed", message);
-          say(`FAIL  ${label}\n      ${message.split("\n").join("\n      ")}`);
+          const { outcome, message } = broken;
+          results.push({ label, ms: 0, ...broken });
+          part(label, 0, outcome, message);
+          say(`${outcome === "failed" ? "FAIL" : "INCONCLUSIVE"}  ${label}\n      ${message.split("\n").join("\n      ")}`);
           continue;
         }
         const limit = limitOf(p, group);
         const t0 = performance.now();
-        const [from, kept0] = [wall(), kept()];
+        const [from, kept] = [wall(), keeping()];
         waitsPast(here, limit);
         let { detail, failure } = await ranOut(() => p.fn(here), limit, closing);
         // A trace it left going is no trace for the next part to wait on.
@@ -1048,7 +1076,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
         const ms = performance.now() - t0;
         const to = wall();
         if (failure instanceof RealTime) await sightings();
-        const waited = Math.round(kept() - kept0);
+        const waited = Math.round(kept());
         failure = heard(failure, errors.splice(0), p.reports);
         failure = await leftBy(suite, group, here.page, start, failure);
         const { result, line } = endOf(label, verdict(failure, seen, from, to), ms, waited, limit, failure, detail, suite.says, root);
@@ -1056,13 +1084,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
         part(label, ms / 1000, result.outcome, result.message);
         say(line);
         // A page a part failed on is no page to start the next on.
-        if (failure && !(failure instanceof Skip) && i < parts.length - 1) {
-          try {
-            await fresh();
-          } catch (e) {
-            broken = e as Error;
-          }
-        }
+        if (failure && !(failure instanceof Skip) && i < parts.length - 1) broken = await reopen(parts[i + 1]);
       }
       await closing();
       try {
@@ -1097,8 +1119,8 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
       }),
     );
   }
-  // Wait for at least one watch loop turn so `from` is recorded before any part starts.
-  while (Atomics.load(overslept!, 1) < 1) await sleep(1);
+  // Wait for at least one turn and one look of the watch so `from` is recorded before any part starts.
+  while (Atomics.load(overslept!, 1) < 1 || Atomics.load(overslept!, 2) < 1) await sleep(1);
 
   if (sideBySide > 1) {
     await sideways(units.filter((u) => u.group.alone), 1);
