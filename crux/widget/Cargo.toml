@@ -7,6 +7,10 @@ license = "Apache-2.0"
 publish = false
 description = "nerd's feedback widget, as `nerd machine telemetry widget` prints it, served by the part server at /nerd-feedback.js."
 
+# It has no documentation test to run, so cargo test starts no rustdoc for it. One that is added needs this gone.
+[lib]
+doctest = false
+
 [dependencies]
 # The part server, where the product's workspace says it is: `server = { path = "crux/server" }` in its
 # [workspace.dependencies], as crux's own says `crates/server`.

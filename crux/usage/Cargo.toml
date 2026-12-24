@@ -7,6 +7,10 @@ license = "Apache-2.0"
 publish = false
 description = "What people do on a product's pages, counted as its usage.json lists it: the script with the list, the hash a page's policy allows it by, and the check of the list."
 
+# It has no documentation test to run, so cargo test starts no rustdoc for it. One that is added needs this gone.
+[lib]
+doctest = false
+
 [dependencies]
 base64 = "0.22"
 ring = "0.17"

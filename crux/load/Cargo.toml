@@ -7,6 +7,10 @@ license = "Apache-2.0"
 publish = false
 description = "Each load of a product's pages, measured in the browser and sent to /nerd/event: the script, its tag for a view, and the hash a page's policy allows it by."
 
+# It has no documentation test to run, so cargo test starts no rustdoc for it. One that is added needs this gone.
+[lib]
+doctest = false
+
 [dependencies]
 base64 = "0.22"
 ring = "0.17"
