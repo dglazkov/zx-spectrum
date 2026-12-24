@@ -4,16 +4,16 @@
   {
    "name": "home_bytes",
    "unit": "B",
-   "value": 2142,
+   "value": 3642,
    "spread": [
-    2142,
-    2142
+    3642,
+    3642
    ],
    "better": "lower",
    "noise": 0,
    "baseline": {
-    "value": 2142,
-    "worst": 2142
+    "value": 3642,
+    "worst": 3642
    },
    "ideal": 14000
   },
@@ -52,32 +52,32 @@
   {
    "name": "home_weight",
    "unit": "B",
-   "value": 531808,
+   "value": 533263,
    "spread": [
-    531808,
-    531808
+    533263,
+    533263
    ],
    "better": "lower",
    "noise": 0,
    "baseline": {
-    "value": 531808,
-    "worst": 531808
+    "value": 533263,
+    "worst": 533263
    },
    "ideal": 14000
   },
   {
    "name": "how_bytes",
    "unit": "B",
-   "value": 4909,
+   "value": 6473,
    "spread": [
-    4909,
-    4909
+    6473,
+    6473
    ],
    "better": "lower",
    "noise": 0,
    "baseline": {
-    "value": 4909,
-    "worst": 4909
+    "value": 6473,
+    "worst": 6473
    },
    "ideal": 14000
   },
@@ -116,16 +116,16 @@
   {
    "name": "how_weight",
    "unit": "B",
-   "value": 232947,
+   "value": 234510,
    "spread": [
-    232947,
-    232947
+    234510,
+    234510
    ],
    "better": "lower",
    "noise": 0,
    "baseline": {
-    "value": 232947,
-    "worst": 232947
+    "value": 234510,
+    "worst": 234510
    },
    "ideal": 14000
   }
