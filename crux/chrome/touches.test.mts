@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { suite, test as one, type TestContext } from "node:test";
-import { blocks, changedLines, claimsOf, code, fileRuns, granular, harnessRuns, imported, names, partFiles, type Shared, skipFor, told, touched } from "./touches.mts";
+import { blocks, changedLines, claimsOf, code, fileRuns, granular, harnessRuns, imported, names, type Of, partFiles, type Shared, skipFor, told, toldFrom, touched } from "./touches.mts";
 
 // Each case is skipped where what changed touches nothing this file tests.
 const skip = skipFor("touches.test.mts");
@@ -175,6 +175,47 @@ test("fileRuns: a file claimed whole runs for what it claims, what all share and
 test("told: the part's files of what nerd gives, from its directory", () => {
   assert.deepEqual(told("ts/chrome/harness.ts\nts/chrome/standin/serve.mjs\nts/load/load.ts\n", "ts/chrome/"), ["harness.ts", "standin/serve.mjs"]);
   assert.deepEqual(told("", "ts/chrome/"), []);
+});
+
+test("toldFrom: every file nerd gives, by its path from a directory, one outside it too", () => {
+  assert.deepEqual(toldFrom("", "ts/usage/usage.ts\nts/chrome/launch.ts\nCargo.lock\n", "ts/usage/"), ["usage.ts", "../chrome/launch.ts", "../../Cargo.lock"]);
+  assert.deepEqual(toldFrom("", "", "ts/usage/"), []);
+});
+
+// Another part's test, as ts/usage's is (crux#780): b.test.mts, of b.ts, whose cases claim files outside its directory too.
+test("an Of: another part's test file is narrowed and held as the harness's is, by what it says of itself", () => {
+  const dir = mkdtempSync(join(tmpdir(), "of-"));
+  try {
+    const put: Record<string, string> = {
+      "b/b.ts": "const x = 1;\n\nconst y = 2;\n",
+      "b/b.test.mts": `test("one", ["x", "../a/a.ts"], () => {});\ntest("two", ["y"], () => {});\ntest("whole", ["b.ts"], () => {});\n`,
+      "b/built.js": "",
+      "a/a.ts": "",
+    };
+    for (const [file, text] of Object.entries(put)) {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), text);
+    }
+    const of: Of = { dir: join(dir, "b"), tests: "b.test.mts", modules: ["b.ts"], others: ["GUIDE.md"], most: 0.4 };
+    const all = [{ name: "one", claims: ["x", "../a/a.ts"] }, { name: "two", claims: ["y"] }, { name: "whole", claims: ["b.ts"] }];
+    const shared = { ...none, files: ["built.js"] };
+    const change = (file: string, now = "", cases = all) =>
+      ran(harnessRuns(cases, shared, [file], { was: () => put[`b/${file}`] ?? null, now: () => now }, undefined, of));
+    assert.deepEqual(change("b.ts", put["b/b.ts"].replace("1", "3")), ["one", "whole"], "a declaration, and the case that claims the module whole");
+    assert.deepEqual(change("b.ts", `// Said.\n\n${put["b/b.ts"]}`), ["one", "whole"], "a comment is of the declaration below it");
+    assert.deepEqual(change("../a/a.ts"), ["one"], "outside its directory");
+    assert.deepEqual(change("GUIDE.md"), [], "another test's");
+    assert.equal(change("built.js").length, 3, "shared");
+    assert.equal(change("../a/new.ts").length, 3, "no case's");
+    assert.equal(change("package.json").length, 3, "what the harness's files all share is not this one's");
+    assert.deepEqual(granular(all, shared, ["b.ts", "b.test.mts", "built.js", "GUIDE.md", "../a/a.ts"], undefined, of), []);
+    assert.deepEqual(granular(all, shared, ["../a/new.ts"], undefined, of), ["../a/new.ts is claimed by no case: claim it in the cases that test it"]);
+    const wide = all.map((c) => ({ ...c, claims: [...c.claims, "y"].filter((claim, i, list) => list.indexOf(claim) === i) }));
+    assert.match(granular(wide, shared, [], undefined, of).join(), /^b\.ts's y runs 3 of the 3 cases, more than 40%/);
+    assert.throws(() => granular([{ name: "one", claims: ["../a/gone.ts"] }], shared, [], undefined, of), /^Error: b\.test\.mts: "one" claims \.\.\/a\/gone\.ts, which is not there: no file or directory of .*\/b is at/);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 });
 
 test("partFiles: all but what is installed and the part's own README, which no case can claim", () => {

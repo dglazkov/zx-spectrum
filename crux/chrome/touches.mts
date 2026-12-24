@@ -18,10 +18,13 @@
 //
 // Held to it as a granular suite is: `granular` names each file, declaration and helper that no case claims, or that more
 // than a quarter of harness.test.mts's cases claim and is not said to be shared, counting cases and no clock.
+//
+// Another part's node:test file is narrowed the same way (crux#780): it says itself in an `Of`, as ts/usage/usage.test.mts
+// does, whose cases claim files outside its directory too, by their paths from there.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, sep } from "node:path";
+import { join, posix, sep } from "node:path";
 
 const here = import.meta.dirname;
 
@@ -39,6 +42,24 @@ export const SHARED = ["package.json", "package-lock.json", "touches.mts"];
 /** The files read a block at a time: the harness's, whose declarations the cases claim, and its test's. */
 export const HARNESS = ["harness.ts", "time.ts", "choose.ts"];
 const TESTS = "harness.test.mts";
+
+/** A test file whose cases are narrowed, and what it is read with; every path in it is from `dir`. */
+export type Of = {
+  dir: string;
+  /** The test file, read a block at a time. */
+  tests: string;
+  /** What it tests that is read a block at a time too: its cases claim the declarations in it. */
+  modules: string[];
+  /** What another test holds, so that a change to it runs no case here that doesn't claim it. */
+  others: string[];
+  /** What every case runs on beside what its `Shared` says, as other test files of its part do. */
+  everyone?: string[];
+  /** The most of the cases, of 1, that `granular` lets a file, declaration or helper run and not be shared: a quarter when not said. */
+  most?: number;
+};
+
+/** The harness's own test. */
+const HARNESSES: Of = { dir: here, tests: TESTS, modules: HARNESS, others: Object.values(FILES).flat(), everyone: SHARED };
 
 /** Whether `path`, from the part's directory, is `claim` or in it. */
 export const holds = (claim: string, path: string) => path === claim || path.startsWith(`${claim}/`);
@@ -226,9 +247,9 @@ export type Case = { name: string; claims: string[] };
 
 /** The named declarations of the harness, each with its file, those of a file `text` gives nothing for left out. A name
  * declared in two of its files is refused: a case claims a declaration by its name alone. */
-export function declarations(text: (file: string) => string | undefined): { file: string; name: string }[] {
+export function declarations(text: (file: string) => string | undefined, modules = HARNESS): { file: string; name: string }[] {
   const out: { file: string; name: string }[] = [];
-  for (const file of HARNESS) {
+  for (const file of modules) {
     const read = text(file);
     if (read === undefined) continue;
     for (const b of blocks(read)) {
@@ -247,8 +268,8 @@ export type Shared = { files: string[]; declarations: string[]; helpers: string[
 type Read = { was: (file: string) => string | null; now: (file: string) => string | null } | undefined;
 
 /** The part's directory from the root of its repository, as NERD_CHANGED names its files: "ts/chrome/" in crux. */
-function prefix(): string {
-  const shown = spawnSync("git", ["-C", here, "rev-parse", "--show-prefix"], { encoding: "utf8" });
+function prefix(dir = here): string {
+  const shown = spawnSync("git", ["-C", dir, "rev-parse", "--show-prefix"], { encoding: "utf8" });
   return shown.status === 0 ? shown.stdout.trim() : "";
 }
 
@@ -261,16 +282,21 @@ export function told(changed = process.env.NERD_CHANGED ?? "", at = prefix()): s
     .map((f) => f.slice(at.length));
 }
 
+/** Every changed file, as nerd gives them, by its path from `dir`, a file outside it too: none when the test runs whole. */
+export function toldFrom(dir: string, changed = process.env.NERD_CHANGED ?? "", at = prefix(dir)): string[] {
+  return changed.split("\n").filter(Boolean).map((f) => posix.relative(at, f));
+}
+
 /** The part's files as they were at `base` and as they are, or undefined where git cannot read `base`. */
-export function reader(base = process.env.NERD_BASE): Read {
-  const git = (...args: string[]) => spawnSync("git", ["-C", here, ...args], { encoding: "utf8", maxBuffer: 1 << 26 });
+export function reader(base = process.env.NERD_BASE, dir = here): Read {
+  const git = (...args: string[]) => spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", maxBuffer: 1 << 26 });
   if (!base || git("cat-file", "-e", `${base}^{commit}`).status !== 0) return undefined;
   return {
     was: (file) => {
       const shown = git("show", `${base}:./${file}`);
       return shown.status === 0 ? shown.stdout : null;
     },
-    now: (file) => (existsSync(join(here, file)) ? readFileSync(join(here, file), "utf8") : null),
+    now: (file) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), "utf8") : null),
   };
 }
 
@@ -289,21 +315,24 @@ export function skipFor(file: string): { skip?: string } {
   return fileRuns(file, told()) ? {} : { skip: "what changed touches nothing it tests" };
 }
 
-/** The harness's cases that `changed` runs, and why; the declarations of the harness and helpers of harness.test.mts each
- * case claims are its `claims` and what its code names. */
-export function harnessRuns(cases: Case[], shared: Shared, changed: string[], read: Read, text = (file: string) => readFileSync(join(here, file), "utf8")) {
+/** The cases that `changed` runs, of the harness's or of `of`'s, and why; the declarations of the harness and helpers of
+ * harness.test.mts each case claims are its `claims` and what its code names. A case that claims a module by its path runs
+ * for any change to it. */
+export function harnessRuns(cases: Case[], shared: Shared, changed: string[], read: Read, text = (file: string) => readFileSync(join(of.dir, file), "utf8"), of = HARNESSES) {
   const all = { run: new Set(cases.map((c) => c.name)), because: "every case" };
   if (!changed.length) return all;
-  const claims = claimsOf(cases, text);
+  const claims = claimsOf(cases, text, of);
   const run = new Set<string>();
   for (const file of changed) {
     const whole = (why: string) => ({ ...all, because: `every case, for ${file}, ${why}` });
-    if (SHARED.includes(file) || shared.files.some((s) => holds(s, file))) return whole("which they all share");
-    if (HARNESS.includes(file) || file === TESTS) {
+    if (of.everyone?.includes(file) || shared.files.some((s) => holds(s, file))) return whole("which they all share");
+    const by = cases.filter((c) => claims.get(c.name)!.paths.some((p) => holds(p, file)));
+    for (const c of by) run.add(c.name);
+    if (of.modules.includes(file) || file === of.tests) {
       if (!read) return whole("as git cannot read NERD_BASE");
       const t = touched(read.was(file), read.now(file));
       if (t.all) return whole("in what every case runs on");
-      if (HARNESS.includes(file)) {
+      if (of.modules.includes(file)) {
         const now = read.now(file)!;
         const named = new Set([...t.named, ...blocks(now).filter((b) => b.kind === "named" && [...t.imports].some((n) => names(b.text, n))).map((b) => b.name)]);
         const sharedHit = [...named].filter((n) => shared.declarations.includes(n));
@@ -317,33 +346,30 @@ export function harnessRuns(cases: Case[], shared: Shared, changed: string[], re
       }
       continue;
     }
-    const by = cases.filter((c) => claims.get(c.name)!.paths.some((p) => holds(p, file)));
-    if (!by.length && harnesses(file)) return whole("which no case claims");
-    if (!harnesses(file) && !Object.values(FILES).flat().some((c) => holds(c, file))) return whole("which no case claims");
-    for (const c of by) run.add(c.name);
+    if (!by.length && !of.others.some((c) => holds(c, file))) return whole("which no case claims");
   }
   return { run, because: `what ${changed.length > 3 ? `${changed.slice(0, 3).join(", ")} and ${changed.length - 3} more` : changed.join(", ")} touches` };
 }
 
 /** Why a claim of what is not a file of the part nor a named declaration of the harness is refused, and the way out:
  * a type of the harness, which the type check holds and no case can claim; or a declaration or path that is gone. */
-function unclaimable(claim: string, text: (file: string) => string): string {
-  if (isPath(claim)) return `which is not there: no file or directory of ts/chrome is at ${claim}. Remove the claim, or put back what it names`;
-  const type = HARNESS.find((file) => {
+function unclaimable(claim: string, text: (file: string) => string, { dir, modules }: Of): string {
+  if (isPath(claim)) return `which is not there: no file or directory of ${dir.split(sep).slice(-2).join("/")} is at ${claim}. Remove the claim, or put back what it names`;
+  const type = modules.find((file) => {
     const read = text(file);
     return read !== undefined && blocks(read).some((b) => b.kind === "type" && b.name === claim);
   });
   if (type) return `which is not there to claim: it is a type of ${type}, and types can't be claimed, as the type check holds them. Drop the claim`;
-  return `which is not there: no declaration of ${HARNESS.join(", ")} is named ${claim}. Remove the claim, or put back what it names`;
+  return `which is not there: no declaration of ${modules.join(", ")} is named ${claim}. Remove the claim, or put back what it names`;
 }
 
 /** What each case claims: the files its claims name, the declarations of the harness its claims say or its code names,
  * and the helpers of harness.test.mts its code names, by way of the helpers that name them. */
-export function claimsOf(cases: Case[], text: (file: string) => string) {
-  const declared = declarations(text).map((d) => d.name);
-  const tests = blocks(text(TESTS));
+export function claimsOf(cases: Case[], text: (file: string) => string, of = HARNESSES) {
+  const declared = declarations(text, of.modules).map((d) => d.name);
+  const tests = blocks(text(of.tests));
   const helpers = tests.filter((b) => b.kind === "named");
-  const exported = imported(text(TESTS));
+  const exported = imported(text(of.tests));
   // Each helper, with the helpers whose code names it, and theirs.
   const through = new Map(helpers.map((h) => [h.name, new Set([h.name])]));
   for (let more = true; more; ) {
@@ -358,9 +384,9 @@ export function claimsOf(cases: Case[], text: (file: string) => string) {
   const out = new Map<string, { paths: string[]; declarations: string[]; helpers: string[] }>();
   for (const c of cases) {
     const block = tests.find((b) => b.kind === "case" && b.name === c.name);
-    if (!block) throw new Error(`${TESTS}: no case "${c.name}" is a block of its own, from a line that starts test("…"`);
+    if (!block) throw new Error(`${of.tests}: no case "${c.name}" is a block of its own, from a line that starts test("…"`);
     for (const claim of c.claims) {
-      if (isPath(claim) ? !existsSync(join(here, claim)) : !declared.includes(claim)) throw new Error(`${TESTS}: "${c.name}" claims ${claim}, ${unclaimable(claim, text)}`);
+      if (isPath(claim) ? !existsSync(join(of.dir, claim)) : !declared.includes(claim)) throw new Error(`${of.tests}: "${c.name}" claims ${claim}, ${unclaimable(claim, text, of)}`);
     }
     const named = [...exported].filter((n) => declared.includes(n) && names(block.text, n));
     const helped = [...through].filter(([, set]) => [...set].some((n) => names(block.text, n))).map(([name]) => name);
@@ -388,25 +414,25 @@ export function partFiles(dir = here): string[] {
 }
 
 /** What keeps the test from running only what a change touches, a line each: a file, declaration of the harness or helper
- * of harness.test.mts that no case claims, or that more than a quarter of the harness's cases claim and is not shared. */
-export function granular(cases: Case[], shared: Shared, files: string[], text = (file: string) => readFileSync(join(here, file), "utf8")): string[] {
-  const claims = claimsOf(cases, text);
-  const most = cases.length / 4;
+ * of harness.test.mts that no case claims, or that more than a quarter of the harness's cases claim and is not shared;
+ * or the same of `of`'s, by its `most`. */
+export function granular(cases: Case[], shared: Shared, files: string[], text = (file: string) => readFileSync(join(of.dir, file), "utf8"), of = HARNESSES): string[] {
+  const claims = claimsOf(cases, text, of);
+  const share = of.most ?? 0.25;
   const wrong: string[] = [];
   // The cases that claim it are named, so that a case whose claim tipped it over is found among them (crux#596).
   const judge = (what: string, by: string[], unclaimed = true) => {
     if (!by.length && unclaimed) wrong.push(`${what} is claimed by no case: claim it in the cases that test it`);
-    if (by.length > most)
-      wrong.push(`${what} runs ${by.length} of the ${cases.length} cases, more than 25%: split what holds them, or say it is shared; claimed by ${by.map((n) => JSON.stringify(n)).join(", ")}`);
+    if (by.length > cases.length * share)
+      wrong.push(`${what} runs ${by.length} of the ${cases.length} cases, more than ${Math.floor(share * 100)}%: split what holds them, or say it is shared; claimed by ${by.map((n) => JSON.stringify(n)).join(", ")}`);
   };
   const count = (has: (c: { paths: string[]; declarations: string[]; helpers: string[] }) => boolean) => cases.filter((c) => has(claims.get(c.name)!)).map((c) => c.name);
   for (const file of files) {
-    if (HARNESS.includes(file) || file === TESTS || SHARED.includes(file) || shared.files.some((s) => holds(s, file))) continue;
-    if (Object.values(FILES).flat().some((c) => holds(c, file))) continue;
-    if (Object.keys(FILES).includes(file)) continue;
+    if (of.modules.includes(file) || file === of.tests || shared.files.some((s) => holds(s, file))) continue;
+    if (of.everyone?.includes(file) || of.others.some((c) => holds(c, file))) continue;
     judge(file, count((c) => c.paths.some((p) => holds(p, file))));
   }
-  for (const d of declarations(text)) if (!shared.declarations.includes(d.name)) judge(`${d.file}'s ${d.name}`, count((c) => c.declarations.includes(d.name)));
-  for (const b of blocks(text(TESTS))) if (b.kind === "named" && !shared.helpers.includes(b.name)) judge(`${TESTS}'s ${b.name}`, count((c) => c.helpers.includes(b.name)), false);
+  for (const d of declarations(text, of.modules)) if (!shared.declarations.includes(d.name)) judge(`${d.file}'s ${d.name}`, count((c) => c.declarations.includes(d.name)));
+  for (const b of blocks(text(of.tests))) if (b.kind === "named" && !shared.helpers.includes(b.name)) judge(`${of.tests}'s ${b.name}`, count((c) => c.helpers.includes(b.name)), false);
   return wrong;
 }

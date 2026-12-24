@@ -6,18 +6,23 @@
 // product's test hears its page by, heard.ts, and a misspelt probe failing a page's test through the part chrome's
 // harness.
 //
+// Run for what changed, only the cases that claim it run, and the rest are reported skipped (crux#780), as the part chrome's
+// touches.mts says: usage.ts and this file are read a declaration at a time, and any other file as a whole. A case's
+// claims are what it is there to test: files, by their paths from here, and declarations of usage.ts.
+//
 // sh ../chrome/ready.sh, then: CHROME=... ../chrome/node_modules/.bin/tsx --test usage.test.mts   (from anywhere: it runs
 // `cargo run -p usage --example page` in its directory, and installs the part's esbuild by ready.sh)
 
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { after, before, test } from "node:test";
+import { after, before, test as one } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
 import { hide, launch } from "../chrome/launch.ts";
+import { granular, harnessRuns, type Of, partFiles, reader, type Shared, toldFrom } from "../chrome/touches.mts";
 import { heard } from "./heard.ts";
 
 type Browser = Awaited<ReturnType<typeof launch>>;
@@ -25,13 +30,37 @@ type Page = Parameters<typeof hide>[0];
 type Line = { nerd: string; name: string; kind?: string; n?: number; ms?: number; visit?: string; browser?: string };
 
 const here = import.meta.dirname;
+
+// Files outside this directory, as cases claim them.
+/** Whether this is a product's copy: there every part is beside the others, and in crux the crates are in crates/ (crux#788). */
+const TAKEN = existsSync(join(here, "../server"));
+/** Where the part `name`, a crate, is. */
+const crate = (name: string) => (TAKEN ? `../${name}` : `../../crates/${name}`);
+/** What the crates of the pages' server are chosen and built by, any of the workspace's among it. */
+const BUILT_OF = ["../../Cargo.toml", "../../Cargo.lock", "Cargo.toml"];
+/** What serves the script, and what builds that: with the list as a file, and inline by its hash. */
+const SERVED = [...BUILT_OF, crate("server"), "src/lib.rs"];
+/** What prints an event, and gives a browser its ID. */
+const TELEMETRY = crate("telemetry");
+/** What starts Chrome and hides a tab, which its own test holds: claimed where a case is about those, or by way of heard.ts. */
+const LAUNCH = "../chrome/launch.ts";
+/** The part chrome's harness, which one case runs. */
+const HARNESS = ["../chrome/harness.ts", "../chrome/time.ts", "../chrome/choose.ts"];
+/** What chooses and reports every case here, which their own tests hold: that they run here at all, any one case shows. */
+const RUNS_BY = ["../chrome/touches.mts", "../chrome/report.mjs"];
+
+const cases: [string, string[], () => void | Promise<void>][] = [];
+/** Holds a case, with what it claims, until all are read. */
+const test = (name: string, claims: string[], fn: () => void | Promise<void>) => void cases.push([name, claims, fn]);
+
 const LIST = JSON.parse(readFileSync(join(here, "examples/usage.json"), "utf8"));
 const NEW_YORK = "America/New_York";
 
 let server: ChildProcess, browser: Browser, base: string;
 const lines: Line[] = [];
 
-before(async () => {
+/** Starts what serves the pages, and Chrome. */
+async function starts() {
   server = spawn("cargo", ["run", "--locked", "-q", "-p", "usage", "--example", "page"], {
     cwd: here,
     env: { ...process.env, PORT: "0" },
@@ -49,12 +78,12 @@ before(async () => {
     });
   });
   browser = await launch({ reader: true });
-}, { timeout: 300_000 });
+}
 
-after(async () => {
+async function ends() {
   await browser?.close();
   try { process.kill(-server.pid!, "SIGKILL"); } catch {}
-});
+}
 
 /** Waits for `what` to give something, and gives it. */
 async function until<T>(what: () => T | Promise<T>, words: string): Promise<NonNullable<T>> {
@@ -117,7 +146,7 @@ const event = (name: string, more: Partial<Line> = {}) => ({ nerd: "event", name
 const hit = (page: Page, name: string, more?: object) => page.evaluate(([name, more]) => window.nerdUsage.hit(name as string, more as object), [name, more] as const);
 const during = (page: Page, name: string, on: boolean) => page.evaluate(([name, on]) => window.nerdUsage.during(name as string, on as boolean), [name, on] as const);
 
-test("nerd-usage.js is what usage.ts builds to", () => {
+test("nerd-usage.js is what usage.ts builds to", ["usage.ts", "nerd-usage.js", "package.json", "package-lock.json", "ready.sh", ...RUNS_BY], () => {
   const ready = spawnSync("sh", ["ready.sh"], { cwd: here, encoding: "utf8" });
   assert.equal(ready.status, 0, ready.stderr);
   const built = spawnSync(join(here, "node_modules/.bin/esbuild"), ["usage.ts", "--minify", "--format=iife", "--target=es2020", "--log-level=error"], { cwd: here, encoding: "utf8" });
@@ -128,7 +157,7 @@ test("nerd-usage.js is what usage.ts builds to", () => {
   assert.ok(size <= 2048, `${size} bytes gzipped, where 2,048 is the most`);
 });
 
-test("each way a probe goes off, in a shadow root too, and each way it counts", async () => {
+test("each way a probe goes off, in a shadow root too, and each way it counts", [...SERVED, TELEMETRY, "had", "tell", "kindOf"], async () => {
   const t = await tab();
   await t.page.goto(base);
   // A button that stops the click it takes, twice; and one in a shadow root, clicked on what is inside it.
@@ -176,7 +205,7 @@ test("each way a probe goes off, in a shadow root too, and each way it counts", 
   assert.deepEqual(t.errors, []);
 });
 
-test("inline under a policy that allows it by its hash, on a page some probes are for", async () => {
+test("inline under a policy that allows it by its hash, on a page some probes are for", [...SERVED, "here"], async () => {
   const t = await tab();
   await t.page.goto(`${base}/inline/`);
   await hit(t.page, "thing.made");
@@ -185,7 +214,7 @@ test("inline under a policy that allows it by its hash, on a page some probes ar
   assert.deepEqual(t.errors, [], "and the policy refuses nothing");
 });
 
-test("only a browser whose time zone names a place outside Europe is asked for an ID", async () => {
+test("only a browser whose time zone names a place outside Europe is asked for an ID", [TELEMETRY, ...BUILT_OF, "EUROPE", "zone", "asks"], async () => {
   const none = ["Europe/Berlin", "Europe/Moscow", "Atlantic/Reykjavik", "Atlantic/Canary", "Atlantic/Madeira", "Atlantic/Azores",
     "Atlantic/Faroe", "Arctic/Longyearbyen", "Asia/Nicosia", "Asia/Famagusta", "Africa/Ceuta", "Indian/Reunion", "UTC", "Etc/GMT+5"];
   const asked = [NEW_YORK, "Atlantic/Bermuda", "Africa/Cairo", "Asia/Tokyo", "America/Argentina/Buenos_Aires"];
@@ -208,7 +237,7 @@ test("only a browser whose time zone names a place outside Europe is asked for a
   assert.equal(t.posts[0].url.search, `?visit=${t.visit()}`);
 });
 
-test("a first visit that does five things at once is one browser, the same on the next visit, and another in another profile", async () => {
+test("a first visit that does five things at once is one browser, the same on the next visit, and another in another profile", [LAUNCH, TELEMETRY, ...BUILT_OF, "asks", "settled"], async () => {
   const visitIn = async (of: Browser) => {
     const t = await tab({ of });
     await t.page.goto(`${base}/inline/`);
@@ -234,7 +263,7 @@ test("a first visit that does five things at once is one browser, the same on th
   }
 });
 
-test("the rest wait for the first's answer, and a page hidden before it asks for no second ID", async () => {
+test("the rest wait for the first's answer, and a page hidden before it asks for no second ID", [TELEMETRY, ...BUILT_OF, "asks", "begun", "settled"], async () => {
   const profile = await launch({ reader: true });
   try {
     const t = await tab({ of: profile });
@@ -268,7 +297,7 @@ test("the rest wait for the first's answer, and a page hidden before it asks for
   }
 });
 
-test("a page opened in a tab behind counts as it is shown, and one rendered ahead as it is come to", async () => {
+test("a page opened in a tab behind counts as it is shown, and one rendered ahead as it is come to", [LAUNCH], async () => {
   const t = await tab();
   const over = await hide(t.page);
   await t.page.goto(base);
@@ -294,7 +323,7 @@ test("a page opened in a tab behind counts as it is shown, and one rendered ahea
   assert.equal((await ahead.done()).length, 1);
 });
 
-test("a probe counted by time adds up what it was on, hidden too, and sends it every 5 minutes and as the page is hidden", async () => {
+test("a probe counted by time adds up what it was on, hidden too, and sends it every 5 minutes and as the page is hidden", ["clocks", "read", "times", "called", "tell"], async () => {
   const t = await tab();
   // The page's own clock, stopped, so that each time is exact.
   await t.page.clock.install({ time: new Date("2026-12-23T12:00:00Z") });
@@ -339,7 +368,7 @@ test("a probe counted by time adds up what it was on, hidden too, and sends it e
   await t.page.close();
 });
 
-test("events gather for 5 seconds, in lists of up to 16, one post at a time, 200 a visit at most", async () => {
+test("events gather for 5 seconds, in lists of up to 16, one post at a time, 200 a visit at most", ["LIST", "left", "begun", "gather", "beacon"], async () => {
   const t = await tab();
   // The most posts out at once, as the page has them.
   await t.page.addInitScript(`window.most = 0; let out = 0; const fetched = window.fetch;
@@ -373,7 +402,7 @@ test("events gather for 5 seconds, in lists of up to 16, one post at a time, 200
   assert.deepEqual(t.errors, []);
 });
 
-test("a page left for another sends what it had gathered", async () => {
+test("a page left for another sends what it had gathered", ["leave", "beacon"], async () => {
   const t = await tab();
   await t.page.goto(base);
   await t.lines(1);
@@ -384,40 +413,45 @@ test("a page left for another sends what it had gathered", async () => {
   await t.page.close();
 });
 
-// The page's own listener is added before the script's, or after it, when the script's last list is out already.
-for (const way of ["by a link", "as its tab is closed"]) {
-  for (const on of ["visibilitychange", "pagehide"]) {
-    test(`what a page counts in its own ${on} listener arrives, left ${way}`, async () => {
-      for (const first of [true, false]) {
-        const t = await tab();
-        const listen = `(${on === "pagehide" ? "window" : "document"}).addEventListener("${on}", () => {
-          window.nerdUsage.hit("thing.kept", { kind: "left", n: 1 });
-          window.nerdUsage.hit("thing.kept", { kind: "left", n: 2 });
-        });`;
-        if (first) await t.page.addInitScript(`if (location.pathname === "/") { ${listen} }`);
-        await t.page.goto(base);
-        await t.lines(1);
-        const visit = t.visit();
-        if (!first) await t.page.evaluate(listen);
-        const gone = first ? "its listener before the script's" : "its listener after the script's";
-        if (way === "by a link") {
-          await t.page.evaluate(() => document.body.insertAdjacentHTML("beforeend", '<a id="away" href="/inline/">Away</a>'));
-          await t.page.locator("#away").click();
-          await t.page.waitForURL("**/inline/");
-        } else {
-          // As a person closes it, so that the page is told.
-          await t.page.close({ runBeforeUnload: true });
-        }
-        const kept = () => lines.filter((line) => line.visit === visit && line.name === "thing.kept");
-        await until(() => kept().length >= 2, `both events counted in ${on}, ${gone}`);
-        assert.deepEqual(kept().map((line) => line.n), [1, 2], gone);
-        if (!t.page.isClosed()) await t.page.close();
-      }
-    });
+/** What a page counts in its own listener of `on` arrives, the page left in this way. The listener is added before the
+ * script's, or after it, when the script's last list is out already. */
+async function arrives(on: "visibilitychange" | "pagehide", way: "by a link" | "as its tab is closed") {
+  for (const first of [true, false]) {
+    const t = await tab();
+    const listen = `(${on === "pagehide" ? "window" : "document"}).addEventListener("${on}", () => {
+      window.nerdUsage.hit("thing.kept", { kind: "left", n: 1 });
+      window.nerdUsage.hit("thing.kept", { kind: "left", n: 2 });
+    });`;
+    if (first) await t.page.addInitScript(`if (location.pathname === "/") { ${listen} }`);
+    await t.page.goto(base);
+    await t.lines(1);
+    const visit = t.visit();
+    if (!first) await t.page.evaluate(listen);
+    const gone = first ? "its listener before the script's" : "its listener after the script's";
+    if (way === "by a link") {
+      await t.page.evaluate(() => document.body.insertAdjacentHTML("beforeend", '<a id="away" href="/inline/">Away</a>'));
+      await t.page.locator("#away").click();
+      await t.page.waitForURL("**/inline/");
+    } else {
+      // As a person closes it, so that the page is told.
+      await t.page.close({ runBeforeUnload: true });
+    }
+    const kept = () => lines.filter((line) => line.visit === visit && line.name === "thing.kept");
+    await until(() => kept().length >= 2, `both events counted in ${on}, ${gone}`);
+    assert.deepEqual(kept().map((line) => line.n), [1, 2], gone);
+    if (!t.page.isClosed()) await t.page.close();
   }
 }
 
-test("what is counted while a page is hidden or left goes at once, a listener's in one post, and gathers again once it is back", async () => {
+test("what a page counts in its own visibilitychange listener arrives, left by a link", ["going", "leave", "beacon"], () => arrives("visibilitychange", "by a link"));
+
+test("what a page counts in its own pagehide listener arrives, left by a link", ["going", "leave", "beacon"], () => arrives("pagehide", "by a link"));
+
+test("what a page counts in its own visibilitychange listener arrives, left as its tab is closed", ["going", "leave", "beacon"], () => arrives("visibilitychange", "as its tab is closed"));
+
+test("what a page counts in its own pagehide listener arrives, left as its tab is closed", ["going", "leave", "beacon"], () => arrives("pagehide", "as its tab is closed"));
+
+test("what is counted while a page is hidden or left goes at once, a listener's in one post, and gathers again once it is back", ["going", "gather", "leave", "beacon"], async () => {
   const t = await tab();
   await t.page.clock.install({ time: new Date("2026-12-23T12:00:00Z") });
   await t.page.goto(base);
@@ -443,7 +477,7 @@ test("what is counted while a page is hidden or left goes at once, a listener's 
   await t.page.close();
 });
 
-test("a post that fails is dropped without a word, and the next asks for the ID again", async () => {
+test("a post that fails is dropped without a word, and the next asks for the ID again", ["settled", "gather"], async () => {
   const t = await tab();
   await t.page.clock.install();
   await t.page.route("**/nerd/event*", (route) => (t.posts.length === 1 ? route.abort() : route.continue()));
@@ -459,7 +493,7 @@ test("a post that fails is dropped without a word, and the next asks for the ID 
   await t.page.close();
 });
 
-test("a wrong call is said in the console, counts nothing, and says no kind", async () => {
+test("a wrong call is said in the console, counts nothing, and says no kind", ["KIND", "wrong", "called"], async () => {
   const t = await tab();
   await t.page.goto(base);
   await hit(t.page, "thing.maid", { kind: "anna" });
@@ -487,7 +521,7 @@ const listing = (page: Page, probes: { name: string; on: string; count?: string;
   page.route("**/nerd-usage.js", (route) =>
     route.fulfill({ contentType: "text/javascript", body: `${readFileSync(join(here, "nerd-usage.js"), "utf8")}nerdUsage.start(${JSON.stringify({ probes })});` }));
 
-test("an open counted every time is once an opening, and time adds up only on its page", async () => {
+test("an open counted every time is once an opening, and time adds up only on its page", ["had", "clocks", "times", "here"], async () => {
   const t = await tab();
   await listing(t.page, [{ name: "a", on: "open", count: "every" }, { name: "b", on: "code", count: "time", page: "/elsewhere/" }]);
   await t.page.goto(base);
@@ -499,7 +533,7 @@ test("an open counted every time is once an opening, and time adds up only on it
   assert.deepEqual((await t.done()).map(said), [event("a")]);
 });
 
-test("a page of / is the front page alone, any other is the start of a path, and none is every page", async () => {
+test("a page of / is the front page alone, any other is the start of a path, and none is every page", ["here", "called"], async () => {
   for (const [path, names] of [["/", ["every", "front"]], ["/inline/", ["every", "inline"]]] as const) {
     const t = await tab();
     // Its own clock, as Playwright's is the whole context's: a test before this one may have left it standing.
@@ -559,7 +593,7 @@ const reads = (page: Page) => page.evaluate(() => (window as unknown as { told: 
 const LONG = `<div class="writing"><p style="height: 1000px">First</p><p id="last" style="height: 4000px">Last</p></div><p id="comments" style="height: 5000px">Comments</p>`;
 const SHORT = `<div class="writing" data-usage-kind="short">All of it</div>`;
 
-test("a long page is read once its foot comes up into view, once a visit, and a short one as it opens whole", async () => {
+test("a long page is read once its foot comes up into view, once a visit, and a short one as it opens whole", ["reach", "kindOf"], async () => {
   // And in a browser that knows no scrollMargin, which it passes over.
   for (const older of [false, true]) {
     const t = await tab();
@@ -584,7 +618,7 @@ test("a long page is read once its foot comes up into view, once a visit, and a 
   assert.equal((await short.done()).length, 1);
 });
 
-test("a page's own end is reached though its height is a fraction of a pixel, and so is an empty mark", async () => {
+test("a page's own end is reached though its height is a fraction of a pixel, and so is an empty mark", ["VIEW", "reach"], async () => {
   for (const [body, on] of [
     [`<div class="writing" style="height: 3000.4px">Words</div>`, "reach .writing"],
     [`<p style="height: 3000px">Words</p><i id="end"></i>`, "reach #end"],
@@ -600,7 +634,7 @@ test("a page's own end is reached though its height is a fraction of a pixel, an
   }
 });
 
-test("a page opened at its end, by its address, by Back or again, isn't read until a person comes down to it", async () => {
+test("a page opened at its end, by its address, by Back or again, isn't read until a person comes down to it", ["reach", "scrolled", "still"], async () => {
   // Its end is in view with the start of the last paragraph, for either way to say what is read.
   const body = `<div class="writing"><p style="height: 3000px">First</p><p id="last" style="height: 100px">Last</p></div><p style="height: 3000px">Comments</p>`;
   for (const [on, smooth] of [["reach #last", ""], ["reach .writing", "<style>html { scroll-behavior: smooth }</style>"]]) {
@@ -629,7 +663,7 @@ test("a page opened at its end, by its address, by Back or again, isn't read unt
   }
 });
 
-test("an end jumped past isn't read, nor one come up to from below", async () => {
+test("an end jumped past isn't read, nor one come up to from below", ["reach"], async () => {
   const t = await tab();
   await reading(t.page, LONG);
   await t.page.goto(`${base}/read/`);
@@ -642,7 +676,7 @@ test("an end jumped past isn't read, nor one come up to from below", async () =>
   await t.page.close();
 });
 
-test("a page in a tab behind isn't looked at until it is shown", async () => {
+test("a page in a tab behind isn't looked at until it is shown", ["reach"], async () => {
   const t = await tab();
   await reading(t.page, SHORT);
   const over = await hide(t.page);
@@ -655,7 +689,7 @@ test("a page in a tab behind isn't looked at until it is shown", async () => {
   await t.page.close();
 });
 
-test("a page is looked at once its pictures have their height", async () => {
+test("a page is looked at once its pictures have their height", ["reach"], async () => {
   const t = await tab();
   await reading(t.page, `<div class="writing"><img src="/read/tall.svg">Words</div>`);
   let draw = () => {};
@@ -676,7 +710,7 @@ test("a page is looked at once its pictures have their height", async () => {
   await t.page.close();
 });
 
-test("what is read may be drawn late, and in place of another", async () => {
+test("what is read may be drawn late, and in place of another", ["reach"], async () => {
   const t = await tab();
   await reading(t.page, `<main></main>`);
   await t.page.goto(`${base}/read/`);
@@ -699,7 +733,7 @@ test("what is read may be drawn late, and in place of another", async () => {
   await t.page.close();
 });
 
-test("what is read may scroll in an element of the page, one in a shadow root too", async () => {
+test("what is read may scroll in an element of the page, one in a shadow root too", ["VIEW", "reach", "scrolled"], async () => {
   for (const [body, scroller] of [
     [`<main style="height: 400px; overflow: auto">${LONG}</main>`, "document.querySelector('main')"],
     [`<x-shell><template shadowrootmode="open"><div style="height: 400px; overflow: auto"><slot></slot></div></template>${LONG}</x-shell>`, "document.querySelector('x-shell').shadowRoot.querySelector('div')"],
@@ -725,7 +759,7 @@ test("what is read may scroll in an element of the page, one in a shadow root to
   }
 });
 
-test("a page may say in its markup which page it is, for every way a probe goes off", async () => {
+test("a page may say in its markup which page it is, for every way a probe goes off", ["here"], async () => {
   const probes = [
     { name: "front", on: "open", page: "/read/" },
     { name: "search", on: "open", page: "/search/" },
@@ -744,7 +778,7 @@ test("a page may say in its markup which page it is, for every way a probe goes 
   }
 });
 
-test("a page whose first event comes as it is left sends it by beacon, and asks for the ID", async () => {
+test("a page whose first event comes as it is left sends it by beacon, and asks for the ID", ["asks", "begun", "times", "leave"], async () => {
   const t = await tab();
   await listing(t.page, [{ name: "b", on: "code", count: "time" }]);
   await t.page.clock.install();
@@ -759,7 +793,7 @@ test("a page whose first event comes as it is left sends it by beacon, and asks 
   await t.page.close();
 });
 
-test("a selector no browser can read is said, and the rest of the list counts", async () => {
+test("a selector no browser can read is said, and the rest of the list counts", ["wrong", "reach"], async () => {
   const t = await tab();
   await listing(t.page, [{ name: "a", on: "click ..b" }, { name: "r", on: "reach ..b" }, { name: "c", on: "click #press" }]);
   await t.page.goto(base);
@@ -768,7 +802,7 @@ test("a selector no browser can read is said, and the rest of the list counts", 
   assert.deepEqual(t.errors, ["nerdUsage: a has a bad selector", "nerdUsage: r has a bad selector"]);
 });
 
-test("Chrome as automation drives it counts nothing, and still says a wrong call", async () => {
+test("Chrome as automation drives it counts nothing, and still says a wrong call", [LAUNCH, "wrong"], async () => {
   const t = await tab();
   const cdp = await t.page.context().newCDPSession(t.page);
   await cdp.send("Emulation.setAutomationOverride", { enabled: true });
@@ -788,7 +822,7 @@ test("Chrome as automation drives it counts nothing, and still says a wrong call
 });
 
 // The five events of Dawn's own sender (synth-exp's web/src/daw/telemetry.ts, Dec 23, 2026), and that sender as it is.
-test("the events a page sends by a sender of its own print the same lines by hit", async () => {
+test("the events a page sends by a sender of its own print the same lines by hit", [TELEMETRY, ...BUILT_OF], async () => {
   const events: [string, object][] = [
     ["recordings.heard", { kind: "library", n: 3, ms: 1234.5678 }],
     ["recordings.unheard", { kind: "track", n: 1 }],
@@ -818,7 +852,7 @@ test("the events a page sends by a sender of its own print the same lines by hit
   await t.page.close();
 });
 
-test("a misspelt probe fails a page's test through the harness", async () => {
+test("a misspelt probe fails a page's test through the harness", [...HARNESS, "misspelt/run.mjs", "misspelt/page", "wrong"], async () => {
   const run = spawn(join(here, "../chrome/node_modules/.bin/tsx"), [join(here, "misspelt/run.mjs"), "page"], {
     // As nerd runs it, and nothing of what nerd says of this test.
     env: { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("NERD_"))), NERD_TEST: "misspelt", USAGE_BASE: base },
@@ -832,7 +866,7 @@ test("a misspelt probe fails a page's test through the harness", async () => {
   assert.match(out, /FAIL +calls › a name misspelt/);
 });
 
-test("heard says each probe that went off with its kinds, and fails for one that never did", async () => {
+test("heard says each probe that went off with its kinds, and fails for one that never did", ["heard.ts", LAUNCH], async () => {
   const context = browser.contexts()[0];
   const page = await context.newPage();
   const usage = await heard(page, LIST, { timeoutMs: 500 });
@@ -874,7 +908,7 @@ test("heard says each probe that went off with its kinds, and fails for one that
   }
 });
 
-test("a product's test reads to the end as the guide says", async () => {
+test("a product's test reads to the end as the guide says", ["heard.ts", LAUNCH], async () => {
   // A Chrome of its own, whose clock no test before has touched.
   const profile = await launch({ reader: true });
   try {
@@ -891,7 +925,7 @@ test("a product's test reads to the end as the guide says", async () => {
   }
 });
 
-test("heard hears, once, what a page posts as it is left for another", async () => {
+test("heard hears, once, what a page posts as it is left for another", ["heard.ts", LAUNCH], async () => {
   const context = browser.contexts()[0];
   for (const answer of [false, true]) {
     const page = await context.newPage();
@@ -925,7 +959,7 @@ test("heard hears, once, what a page posts as it is left for another", async () 
   }
 });
 
-test("heard fails for an event the page posts by code of its own, as it is left or hidden too, and not for page speed's (crux#768)", async () => {
+test("heard fails for an event the page posts by code of its own, as it is left or hidden too, and not for page speed's (crux#768)", ["heard.ts", LAUNCH], async () => {
   const context = browser.contexts()[0];
   const own = (name: string) => `navigator.sendBeacon("/nerd/event", ${JSON.stringify(JSON.stringify({ name }))})`;
   for (const answer of [false, true]) {
@@ -947,3 +981,45 @@ test("heard fails for an event the page posts by code of its own, as it is left 
     await page.close();
   }
 });
+
+// What every case runs on, so that a change to one runs them all: the pages, their list and the Playwright that opens them;
+// what usage.ts counts and posts every event by; and what a case here opens a page and reads its lines by. nerd-usage.js is
+// among them, as every page runs it, but where usage.ts changed with it: what that touched says then what runs, and the
+// first case that the one is built of the other.
+const SHARED: Shared = {
+  files: ["nerd-usage.js", "examples", "../chrome/package.json", "../chrome/package-lock.json", "../chrome/ready.sh"],
+  declarations: ["doc", "hidden", "visit", "probes", "queue", "send", "next", "post", "put", "count"],
+  helpers: ["cases", "test", "here", "server", "starts", "ends", "lines", "until", "tab", "said", "event", "hit", "NEW_YORK"],
+};
+const OF: Of = {
+  dir: here,
+  tests: "usage.test.mts",
+  modules: ["usage.ts"],
+  // What `cargo test -p usage` holds, which runs before this.
+  others: ["src/tests.rs", "GUIDE.md"],
+  // `listing`, by which a case gives its page a list of its own, is what 14 of the 37 are written with.
+  most: 0.4,
+};
+
+// Which cases what changed touches, the rest skipped; none, where the test would run more than that.
+const claimed = cases.map(([name, claims]) => ({ name, claims }));
+const told = toldFrom(here);
+const changed = told.filter((file) => file !== "nerd-usage.js" || !told.includes("usage.ts"));
+// A product's test covers files that no case here can know of, as what it runs tsx by: one of those runs every case, by
+// harnessRuns, and fails nothing (crux#788). In crux, a file its covers name is one to claim.
+const held = changed.filter((file) => existsSync(join(here, file)) && !(TAKEN && file.startsWith("../")));
+const wrong = granular(claimed, SHARED, [...partFiles(here), ...held], undefined, OF);
+const { run: touched, because } = harnessRuns(claimed, SHARED, changed, reader(undefined, here), undefined, OF);
+console.log(`usage.test.mts runs ${touched.size} of its ${cases.length} cases: ${because}.`);
+if (wrong.length) {
+  const said = `the test runs more than a change touches:\n${wrong.map((line) => `  ${line}`).join("\n")}`;
+  console.error(`granular: ${said}`);
+  process.exitCode = 1;
+  one("granular", () => assert.fail(said));
+}
+// Every case but the first opens a page.
+if (!wrong.length && cases.slice(1).some(([name]) => touched.has(name))) {
+  before(starts, { timeout: 300_000 });
+  after(ends);
+}
+for (const [name, , fn] of cases) one(name, wrong.length ? { skip: "granular failed" } : touched.has(name) ? {} : { skip: "what changed touches nothing it tests" }, fn);
