@@ -16,7 +16,7 @@ import { skipFor } from "./touches.mts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import type { Browser, Page } from "playwright-core";
-import { chromeProcess, hide, launch, type Options, readerAgent } from "./launch.ts";
+import { chromeProcess, hide, launch, type Options, ownEvents, ownPosted, readerAgent } from "./launch.ts";
 
 // What uses the environment goes first, by `one`, with nothing beside it; the rest are held as the file is read, and run side by side at its end: node:test goes one at a time but in a suite that says otherwise.
 // Each case is skipped where what changed touches nothing this file tests (crux#227).
@@ -354,6 +354,23 @@ async function death(t: TestContext, as: string, how: string, signal?: NodeJS.Si
   // But for what tsx compiled, and the scratch of Chrome's own processes, which a process killed cannot clear.
   return () => gone(() => readdirSync(tmp).filter((name) => !/^(tsx-|com\.google\.Chrome\.)/.test(name)));
 }
+
+test("ownEvents: a post of an event that names no visit, but for page speed's, by its events' names alone (crux#768)", () => {
+  const at = "https://a.example/nerd/event";
+  const said = (body: unknown, url = at, method = "POST") => ownEvents({ method, url, body: typeof body === "string" ? body : JSON.stringify(body) }).join(", ") || null;
+  assert.equal(said({ name: "song.made", kind: "drums" }), "song.made");
+  assert.equal(said([{ name: "a" }, { name: "b" }, { name: "a" }, { name: "load.fcp" }]), "a, b");
+  assert.equal(said({ name: "loaded" }), "loaded");
+  const unread = "an event whose name can't be read";
+  for (const body of ["not json", "null", "3", "[null]", {}, { name: "Anna's song" }, { name: 3 }, { name: "x".repeat(65) }]) assert.equal(said(body), unread, JSON.stringify(body));
+  assert.deepEqual(ownEvents({ method: "POST", url: at, body: null }), [unread]);
+  assert.match(ownPosted(["a", "b"]), /^it posted a, b to \/nerd\/event with no visit, .* part usage /);
+  for (const query of ["?visit=", "?visit=0123456789abcde", "?visit=0123456789abcdef0", "?visit=0123456789ABCDEF", "?browser=1", "?visits=0123456789abcdef"]) assert.equal(said({ name: "a" }, at + query), "a", query);
+  for (const query of ["?visit=0123456789abcdef", "?visit=0123456789abcdef&browser=1"]) assert.equal(said({ name: "a" }, at + query), null, query);
+  assert.equal(said([{ name: "load.fcp" }, { name: "load.cls" }]), null);
+  assert.equal(said({ name: "a" }, at, "OPTIONS"), null);
+  assert.equal(said({ name: "a" }, "https://a.example/nerd/feedback"), null);
+}, "shared");
 
 for (const as of ["automation", "reader"]) {
   test(`a test that throws leaves nothing of Chrome, ${as}'s`, async (t) => {

@@ -16,6 +16,12 @@ test("is hidden, and leaves the tab over it", async ({ page }) => {
   await hide(page);
   if ((await page.evaluate("document.visibilityState")) !== "hidden") throw new Error("it was not hidden");
 });
+test("posts an event of its own as it is hidden", async ({ page, context }) => {
+  await page.evaluate(() => document.addEventListener("visibilitychange", () => navigator.sendBeacon("/nerd/event", '{"name":"song.left"}')));
+  const posted = context.waitForEvent("request");
+  await hide(page);
+  await posted;
+});
 test("waits for what never comes", { limit: 0.5 }, ({ page }) => page.waitForSelector("#never"));
 test("never ends", { limit: 0.5 }, () => new Promise(() => undefined));
 test("leaves a route on its context", async ({ context }) => {

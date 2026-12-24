@@ -148,7 +148,7 @@ fn checked_probes(list: &Map<String, Value>, wrong: &mut Vec<String>) -> Vec<Map
         let on = text(probe, "on");
         if !on.is_some_and(goes_off) {
             wrong.push(format!(
-                "{who}'s on is not open, click SELECTOR, input SELECTOR or code"
+                "{who}'s on is not open, click SELECTOR, input SELECTOR, reach SELECTOR or code"
             ));
         }
         match probe.get("count").map(|count| count.as_str()) {
@@ -243,9 +243,12 @@ fn text<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     object.get(key).and_then(Value::as_str)
 }
 
-/// Whether an `on` is one the script knows: `open`, `code`, or `click` or `input`, a space and a selector on one line.
+/// Whether an `on` is one the script knows: `open`, `code`, or `click`, `input` or `reach`, a space and a selector on
+/// one line.
 fn goes_off(on: &str) -> bool {
-    let selector = on.strip_prefix("click ").or(on.strip_prefix("input "));
+    let selector = ["click ", "input ", "reach "]
+        .iter()
+        .find_map(|&act| on.strip_prefix(act));
     matches!(on, "open" | "code")
         || selector.is_some_and(|selector| {
             !selector.trim().is_empty() && !selector.contains(char::is_control)

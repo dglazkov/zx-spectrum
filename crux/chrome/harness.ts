@@ -65,9 +65,21 @@
 //   context made waits until the trace before it completes, and a trace a part leaves going is ended as the part ends.
 // - What a suite's module keeps for the group running, as its page, it takes from `current()`.
 // - An error thrown in a page or written to its console fails the part it came in, in any page of the part's context.
+// - So does an event a page posts to /nerd/event by code of its own (crux#768): one that names no visit, as every post of
+//   crux's part usage does, whoever answers it, a server or a route of the test's. Page speed's, by the part load, names none
+//   and is let through. A part that means such a post says so in `reports`, as for an error: { reports: [/posted song\.made/] }.
+//   What a page posts as it is left for another is heard by usage's heard.ts alone, as `hear` says.
 // - Each part is held to a limit of its own, seconds, its suite's unless it says. On a machine that kept the run from
 //   running it has three times that and all the machine kept from it, up to ten times its limit, where one that hangs
 //   on a busy machine still fails. A wait on the page ends with the part, saying what it waited for.
+// - So it is in a suite with `browser: false` whose parts start their own Chrome by `launch` (crux#776), whose calls are heard
+//   as the harness's own are. Its `open` hands over the page, as `Object.assign(current(), { browser, context, page })`, and
+//   the harness closes it where a limit ends a part, and at no other time. A wait on a page it was not given is named by
+//   what the call was given and its line in the test, and its page is left open.
+// - A wait that has gone on for `waiting` seconds, 10 when not said, is told of then, as a part's limit may be minutes away
+//   and stretch to ten times that (crux#775): a line on stdout that begins "waiting", with the part, the call and what it
+//   waits for, its line in the test, and some of the page's text. So is a part, as one that polls, that has asked nothing
+//   new of its page for as long. It is told once, and ends nothing: a part that is only slow passes as it did.
 // - A page's opening is held to `opening`, seconds, in the same way, and says what it waited for where it ran out. Each
 //   part of a page that did not open fails, or is inconclusive where the opening's judgment of real time is, as below.
 // - A judgment of real time (`inTime`) that fails where the machine kept the run from running for STALLED ms of one second
@@ -82,6 +94,7 @@
 //   a runner's are the defaults of all its suites, and suite.mjs says what is its own.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { subscribe } from "node:diagnostics_channel";
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -121,6 +134,9 @@ export type Options = {
   limit?: number;
   /** How many seconds a page may take to open, a limit that stretches as a part's does: 60 when not given. */
   opening?: number;
+  /** How many seconds one wait of a part, or of a page's opening, goes on before the run says what it waits for, with some
+   * of its page's text, and lets it go on: 10 when not given (crux#775). */
+  waiting?: number;
   /** How many groups run side by side: 4 when not given. */
   parallel?: number;
   /** Files every group shares, from the root: a change to one runs them all. */
@@ -158,7 +174,7 @@ export type Options = {
   each?: boolean;
   /** What the page asks of other servers: where a suite says this, what none of them answers fails the part. */
   recordings?: Recording[];
-  /** No Chrome: its parts open their own, or none. */
+  /** No Chrome: its parts open their own, by `launch`, or none. */
   browser?: false;
   /** Reports what each part that passed returned too, as what it measured: nerd prints and keeps it, where it is else only printed here. */
   says?: boolean;
@@ -182,7 +198,8 @@ type GroupOptions = Pick<Options, "limit" | "open" | "start" | "neutral" | "neut
 type PartOptions = {
   why?: string;
   limit?: number;
-  /** Patterns of what the part makes the page say on purpose: whatever else it says fails it, as always. */
+  /** Patterns of what the part makes the page say on purpose, an event it posts by code of its own among it: whatever else
+   * it says fails it, as always. */
   reports?: RegExp[];
   /** The context of a part of an `each` group, over its suite's and group's. */
   context?: BrowserContextOptions;
@@ -486,21 +503,41 @@ async function answerFrom(context: BrowserContext, base: string, recordings: Rec
   }
 }
 
-/** A call of Playwright's, as it tells its instrumentation: its name, as locator.click, and its failure once it has one. */
-type Call = { apiName: string; error?: Error };
+/** A call of Playwright's, as it tells its instrumentation: its name, as locator.click, its failure once it has one, what
+ * it says of itself where it waits for an event, and the lines of the test it was made from, the innermost first. */
+type Call = { apiName: string; error?: Error; title?: string; frames?: { file: string; line: number; column: number; function?: string }[] };
+/** A call as it began: with what it was given, and when, by `performance.now()`. */
+type Begun = { call: Call; params: { selector?: string; expression?: string; url?: string }; at: number };
 /** The calls of a part, or of a page's opening, that have begun and not ended, and the first to fail since `failed` was
- * last cleared. */
-type Calls = { pending: Set<Call>; failed: Call | null };
+ * last cleared; and for `tellsWaits`, the last to begin, the places in the test calls were made from, and when one was
+ * first made from a new place, or the work began. */
+type Calls = { pending: Map<Call, Begun>; failed: Call | null; last: Begun | null; places: Set<string>; moved: number };
 
 /** Whose calls are whose: kept by the work that makes them, as parts run side by side in one browser, and what a part
  * stopped at its limit still does after it is no call of the next one's. */
 const calling = new AsyncLocalStorage<Calls>();
 
+/** What `hearCalls` hears by already: Playwright has one for all the browsers it starts. */
+const hearing = new WeakSet<object>();
+
 /** Hears each call of `browser`'s pages begin and end, by the listener Playwright's own test runner hears its steps by: no
  * public one says which wait is pending. Playwright is at one exact version, and "every kind of wait" fails where it went. */
 function hearCalls(browser: Browser) {
-  (browser as any)._instrumentation.addListener({
-    onApiCallBegin: (call: Call) => calling.getStore()?.pending.add(call),
+  const instrumentation = (browser as any)._instrumentation;
+  if (hearing.has(instrumentation)) return;
+  hearing.add(instrumentation);
+  instrumentation.addListener({
+    onApiCallBegin: (call: Call, asked?: { params?: Begun["params"] }) => {
+      const calls = calling.getStore();
+      if (!calls) return;
+      const begun = { call, params: asked?.params ?? {}, at: performance.now() };
+      calls.pending.set(call, begun);
+      calls.last = begun;
+      const place = (call.frames ?? []).map((f) => `${f.file}:${f.line}:${f.column}`).join();
+      if (calls.places.has(place)) return;
+      calls.places.add(place);
+      calls.moved = begun.at;
+    },
     onApiCallEnd: (call: Call) => {
       const calls = calling.getStore();
       calls?.pending.delete(call);
@@ -523,13 +560,18 @@ function waitOf({ apiName, error }: Partial<Call>): string {
  * `finally` asks of a closed page, or a catch's own words, every call pending is named, as any of them may have held it
  * (crux#371). Where none was, as between a poll's looks, the first call to fail on the closed page is, or else the part's
  * own failure, as that of a wait begun as its page opened.
+ * A call that `closing` did not end, as one on a page of the suite's that the harness was not given, has no failure to say
+ * it: it is named by what it was given, and where none was pending, the last to begin is (crux#776).
  * The part has as long again as its limit to end, a second at most, stretched as its limit was by what the machine keeps
  * from it: synth-exp's dawn at a load of 67 said nothing of a part held 1m56s (crux#226). What fails as its page closes
  * ends within milliseconds of it, and a part held to a quarter second is not kept four times that for one that never
  * does (crux#611). One that has not ended by then says so, and where no call of its own was pending, that what it waited
  * for is not known, as nothing read is no news. */
-async function waitedFor(work: Promise<unknown>, calls: Calls, closing: () => Promise<void>, limit: number): Promise<string> {
-  const pending = [...calls.pending];
+async function waitedFor(here: Here, work: Promise<unknown>, calls: Calls, closing: () => Promise<void>, limit: number, root: string): Promise<string> {
+  const given = !!here.page;
+  // Said now, as `closing` takes the page a locator is written by.
+  const pending = new Map([...calls.pending.values()].map((begun) => [begun.call, `in ${askedFor(begun, here.page, root)}`]));
+  const last = !given && calls.last ? `, its last call ${askedFor(calls.last, here.page, root)}` : "";
   calls.failed = null;
   await closing();
   const ended = await within(
@@ -537,11 +579,94 @@ async function waitedFor(work: Promise<unknown>, calls: Calls, closing: () => Pr
     Math.min(limit, 1),
     "",
   ).catch(() => undefined);
-  const thrown = pending.find((call) => call.error && call.error === ended);
-  const held = thrown ? [thrown] : pending.length ? pending : calls.failed ? [calls.failed as Call] : ended ? [{ error: ended }] : [];
-  const waits = [...new Set(held.map(waitOf))].filter(Boolean).join(" and ");
+  const thrown = [...pending.keys()].find((call) => call.error && call.error === ended);
+  const held = thrown ? [thrown] : pending.size ? [...pending.keys()] : calls.failed ? [calls.failed as Call] : ended ? [{ error: ended }] : [];
+  const waits = [...new Set(held.map((call) => (call.error ? waitOf(call) : pending.get(call as Call)!)))].filter(Boolean).join(" and ");
   if (ended !== undefined) return waits ? `, ${waits}` : "";
-  return pending.length ? `, ${waits}, and still going after its page closed` : ", and still going after its page closed, so what it waited for is not known";
+  const still = given ? "and still going after its page closed" : calls.last ? "and still going, as the harness was given no page of its to close" : "and still going";
+  return pending.size ? `, ${waits}, ${still}` : `, ${still}, so what it waited for is not known${last}`;
+}
+
+/** Reads some of what a page shows, run in it: the text of what is drawn, in the open shadow roots of its elements too, as
+ * Lit draws there and innerText does not look, and of 2,000 nodes at most, as the page may be judged by its frames. It is
+ * a string, as a product's tsc may know no `document`, and tsx names a function's inner ones by a helper no page has. */
+const SHOWS = `(() => {
+  const words = [];
+  const left = document.body ? [document.body] : [];
+  for (let looked = 0; left.length && looked < 2000; looked++) {
+    const node = left.pop();
+    if (node.nodeType === Node.TEXT_NODE) {
+      const on = node.parentElement ?? node.getRootNode().host;
+      if (node.data.trim() && (!on || getComputedStyle(on).visibility === "visible")) words.push(node.data);
+    } else if (node.nodeType === Node.ELEMENT_NODE && getComputedStyle(node).display !== "none") {
+      const given = node.localName === "slot" ? node.assignedNodes() : [];
+      left.push(...[...(given.length ? given : (node.shadowRoot ?? node).childNodes)].reverse());
+    }
+  }
+  return words.join(" ");
+})()`;
+
+/** `text` on one line, and where it is longer than `most`, its start and its end, as an error or a message is often last. */
+function piece(text: string, most: number): string {
+  const line = stripVTControlCharacters(text).replace(/\s+/g, " ").trim();
+  const end = Math.floor(most / 3);
+  return line.length > most ? `${line.slice(0, most - end).trimEnd()} … ${line.slice(-end).trimStart()}` : line;
+}
+
+/** Some of what the page of `here` shows, and any other page of its context, to say beside a wait. A page that does not
+ * answer in 2 s is said to, as its script may be what holds the part; one being traced is let be, as it is counted. */
+async function showing(here: Here): Promise<string> {
+  if (!here.page) return "The harness was given no page of its to read";
+  if (tracesHeld(here).size) return "Its page is being traced, so its text was not read";
+  const pages = [here.page, ...here.context.pages().filter((page) => page !== here.page)].slice(0, 3);
+  const shown = pages.map(async (page) => {
+    const text = page.evaluate(SHOWS).then((all) => piece(`${all}`, 300)).then((some) => (some ? `says "${some}"` : "shows no text"));
+    const late = sleep(2000, "did not answer in 2s", { ref: false }); // the most a line is held up, not a wait
+    return await Promise.race([text, late]).catch(() => "could not be read");
+  });
+  return (await Promise.all(shown)).map((what, i) => `${i ? "another page" : "Its page"} ${what}`).join("; ");
+}
+
+/** What a call waits for, as it goes on, when no failure of its own says it yet: its name, the element, event, script or
+ * address it was given, and the line of the test it is on. With no `page` to write a locator by, it is as Playwright keeps
+ * it. */
+function askedFor({ call, params }: Begun, page: Page | null, root: string): string {
+  const { selector, expression, url } = params;
+  const what = selector ? `${page?.locator(selector) ?? selector}` : (expression ?? url ?? call.title?.replace(/^Wait for /, ""));
+  const stack = (call.frames ?? []).map((f) => `    at ${f.function || "<anonymous>"} (${f.file}:${f.line}:${f.column})`).join("\n");
+  const where = firstFrame({ stack }, root);
+  return `${call.apiName}${what ? `, for ${piece(what, 160)}` : ""}${where ? `, ${where}` : ""}`;
+}
+
+/** What tells of a wait: whose it is, after how many seconds, the root its lines are said from, and what says the line. */
+type Telling = { label: string; after: number; root: string; say: (line: string) => void };
+
+/** Tells of each wait of `calls` once it has gone on for `after` seconds, and of work that has asked nothing new of its page
+ * for as long, as a poll, whose every look is a short call from one place (crux#775). It stops and fails nothing. Gives
+ * what ends it. */
+function tellsWaits(here: Here, calls: Calls, { label, after, root, say }: Telling): () => void {
+  const told = new Set<Call>();
+  let toldOf: number | null = null;
+  let over = false;
+  const look = async () => {
+    if (!here.page && !calls.last) return; // a suite with no Chrome, or none asked anything yet
+    const now = performance.now();
+    const gone = (since: number) => now - since >= after * 1000;
+    const fresh = [...calls.pending.values()].filter(({ call, at }) => gone(at) && !told.has(call));
+    let line: string;
+    if (fresh.length) line = `${took(now - fresh[0].at)} in ${fresh.map((begun) => askedFor(begun, here.page, root)).join(", and in ")}`;
+    else if (toldOf === calls.moved || !gone(calls.moved)) return;
+    else line = `${took(now - calls.moved)} with nothing new asked of its page${calls.last ? `, last ${askedFor(calls.last, here.page, root)}` : ""}`;
+    for (const { call } of fresh) told.add(call);
+    toldOf = calls.moved;
+    const shown = await showing(here);
+    if (!over) say(`waiting  ${label}: ${line}. ${shown}`);
+  };
+  const looks = setInterval(() => void look().catch(() => undefined), after * 100); // when to look, ten times in `after`
+  return () => {
+    over = true;
+    clearInterval(looks);
+  };
 }
 
 // --- Running a suite -------------------------------------------------------------------------------------------------
@@ -694,55 +819,63 @@ function asked(m: ConsoleMessage): string | undefined {
 }
 
 /** Hears, in `said`, what fails a part in any page of `context`, as its popups and its own pages are the part's too: an
- * error thrown, and an error written to the console, or a warning where `warnings` says. Gives what stops hearing. */
-function hear(context: BrowserContext, warnings: boolean | undefined, said: Said[]): () => void {
+ * error thrown, an error written to the console, or a warning where `warnings` says, and an event posted by code of the
+ * page's own, as `ownEvents` says of a request (crux#768). Gives what stops hearing.
+ *
+ * It hears a request as Playwright does, which is not told what a page posts once it is left for another. DevTools' Fetch
+ * is, and usage's heard.ts, which every product's test of its usage.json uses, hears by that; but with it on, a page of 300
+ * modules took half as long again to load (215 ms to 347 ms, Chrome 156), and by this no longer. */
+function hear(context: BrowserContext, warnings: boolean | undefined, { ownEvents, ownPosted }: typeof import("./launch.ts"), said: Said[]): () => void {
   const kinds = warnings ? ["error", "warning"] : ["error"];
   const threw = (e: WebError) => said.push({ words: `pageerror: ${e.error().message}` });
   const wrote = (m: ConsoleMessage) => {
     if (kinds.includes(m.type()) && !/favicon/.test(`${m.text()} ${m.location().url}`)) said.push({ words: `console ${m.type()}: ${m.text()}`, of: asked(m) });
   };
+  const sent = (r: Request) => {
+    const own = ownEvents({ method: r.method(), url: r.url(), body: r.postData() });
+    if (own.length) said.push({ words: ownPosted(own) });
+  };
   context.on("weberror", threw);
   context.on("console", wrote);
+  context.on("request", sent);
   return () => {
+    context.off("request", sent);
     context.off("weberror", threw);
     context.off("console", wrote);
   };
 }
 
-/** Opens a unit's page as its group or suite says, and gives how `start` found it, each held to the suite's `opening` as a
- * part is to its limit, saying what it waited for where it ran out. */
-async function opened(here: Here, suite: Suite, group: Group, closing: () => Promise<void>): Promise<unknown> {
-  const opening = suite.opening ?? 60;
-  waitsPast(here, opening);
-  const inOpening = async <T>(doing: () => T | Promise<T>, what: string) => {
-    const calls: Calls = { pending: new Set(), failed: null };
-    const waited = keeping();
-    const work = calling.run(calls, async () => doing());
-    try {
-      return await within(work, opening, what, waited, 0);
-    } catch (e) {
-      if (e instanceof Overran) e.message += await waitedFor(work, calls, closing, opening);
-      throw e;
-    }
-  };
-  const open = group.open ?? suite.open;
-  if (open) await inOpening(() => open(here.page, here.base), "the page was still opening");
-  const start = group.start ?? suite.start;
-  return start ? await inOpening(() => start(here.page), "the page was still starting") : null;
-}
-
-/** What a part's work came to within its limit: what it gave, or what it failed with, which says, where the limit ended
- * it, what it waited for, as a wait outlives the part's limit and says so once its page is gone. */
-async function ranOut(doing: () => unknown, limit: number, closing: () => Promise<void>): Promise<{ detail: unknown; failure: Error | null }> {
-  const calls: Calls = { pending: new Set(), failed: null };
+/** `doing`, held to a limit of `seconds`: a wait of it told of as it goes on (`tellsWaits`), and where the limit ended it,
+ * the failure says what it waited for, as a wait outlives the limit and says so once its page is gone. */
+async function heldTo<T>(here: Here, doing: () => T | Promise<T>, seconds: number, what: string, closing: () => Promise<void>, telling: Telling): Promise<T> {
+  const calls: Calls = { pending: new Map(), failed: null, last: null, places: new Set(), moved: performance.now() };
   const waited = keeping();
   const work = calling.run(calls, async () => doing());
   try {
-    return { detail: await within(work, limit, "still going", waited, 0), failure: null };
+    return await within(work, seconds, what, waited, 0).finally(tellsWaits(here, calls, telling));
   } catch (e) {
-    const failure = e instanceof Error ? e : new Error(String(e));
-    if (failure instanceof Overran) failure.message += await waitedFor(work, calls, closing, limit);
-    return { detail: undefined, failure };
+    if (e instanceof Overran) e.message += await waitedFor(here, work, calls, closing, seconds, telling.root);
+    throw e;
+  }
+}
+
+/** Opens a unit's page as its group or suite says, and gives how `start` found it, each held to the suite's `opening` as a
+ * part is to its limit, saying what it waited for where it ran out. */
+async function opened(here: Here, suite: Suite, group: Group, closing: () => Promise<void>, telling: Telling): Promise<unknown> {
+  const opening = suite.opening ?? 60;
+  waitsPast(here, opening);
+  const open = group.open ?? suite.open;
+  if (open) await heldTo(here, () => open(here.page, here.base), opening, "the page was still opening", closing, telling);
+  const start = group.start ?? suite.start;
+  return start ? await heldTo(here, () => start(here.page), opening, "the page was still starting", closing, telling) : null;
+}
+
+/** What a part's work came to within its limit: what it gave, or what it failed with. */
+async function ranOut(here: Here, doing: () => unknown, limit: number, closing: () => Promise<void>, telling: Telling): Promise<{ detail: unknown; failure: Error | null }> {
+  try {
+    return { detail: await heldTo(here, doing, limit, "still going", closing, telling), failure: null };
+  } catch (e) {
+    return { detail: undefined, failure: e instanceof Error ? e : new Error(String(e)) };
   }
 }
 
@@ -784,7 +917,7 @@ export function firstFrame(failure: { message?: string; stack?: string }, root =
   const at = message ? stack.indexOf(message) : -1;
   const lines = (at >= 0 ? stack.slice(at + message.length) : stack).split("\n");
   const harnessFiles = new Set(["harness.ts", "time.ts", "choose.ts", "launch.ts"].flatMap((f) => [join(import.meta.dirname, f), join(import.meta.dirname, `${f}.mjs`)]));
-  const boundary = new Set(["heard", "leftBy", "ranOut", "opened", "runUnit", "sideways", "run"]);
+  const boundary = new Set(["heard", "leftBy", "heldTo", "ranOut", "opened", "runUnit", "sideways", "run"]);
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed.startsWith("at ")) continue;
@@ -996,11 +1129,14 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
   process.on("unhandledRejection", () => undefined);
   watch();
 
+  // Every Chrome `launch` starts from here on is heard, the suite's own too, one its `serve` starts among them (crux#776): it
+  // says so on this channel, as a suite with no browser loads neither launch.ts nor playwright-core.
+  subscribe("crux.chrome.launch", (browser) => hearCalls(browser as Browser));
   const served = suite.serve ? await suite.serve({ whole, chosen: chosen.map(({ group, parts }) => ({ group: group.name, parts: parts.map((p) => p.title) })) }) : null;
   const base = served?.base ?? "";
   // Load launch.ts (and playwright-core) only when the suite actually runs a browser.
-  const browser = suite.browser === false ? null : await (await import("./launch.ts")).launch(suite.chrome);
-  if (browser) hearCalls(browser);
+  const chrome = suite.browser === false ? null : await import("./launch.ts");
+  const browser = chrome && (await chrome.launch(suite.chrome));
 
   const results: Result[] = [];
   const began = performance.now();
@@ -1017,13 +1153,20 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
       away = null;
       here.page = here.context = null as never;
     };
-    const fresh = async () => {
+    /** `closing`, where a limit ended what was going: a page of the suite's own is closed too, so that what waits on it
+     * fails and says what for. At any other time it is the suite's to close, or to keep for its next part (crux#776). */
+    const cutOff = async () => {
+      if (!away) await within(Promise.resolve(here.page?.close()), 10, "the page was still closing").catch(() => undefined);
+      await closing();
+    };
+    const telling = (label: string): Telling => ({ label, after: suite.waiting ?? 10, root, say });
+    const fresh = async (next: Part) => {
       if (browser) {
         const tab = group.tab ?? suite.tab;
         const context = await contextFor(browser, suite, group, parts);
         here.context = context;
         tracesInTurn(context);
-        const deaf = hear(context, group.warnings ?? suite.warnings, (errors = []));
+        const deaf = hear(context, group.warnings ?? suite.warnings, chrome!, (errors = []));
         // A tab's context outlives it, and its tabs go one at a time: all it holds now is this unit's.
         away = !tab
           ? () => context.close()
@@ -1035,7 +1178,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
         if (suite.recordings) await answerFrom(context, base, suite.recordings, suite.dir, errors);
         here.page = await context.newPage();
       }
-      start = await opened(here, suite, group, closing);
+      start = await opened(here, suite, group, cutOff, telling(`${group.name} › ${next.title}, as its page opens`));
     };
 
     /** Closes the page there was and opens a fresh one, for `next` and the parts after it: null, or why it did not open.
@@ -1044,7 +1187,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
       await closing();
       const [from, kept] = [wall(), keeping()];
       try {
-        await fresh();
+        await fresh(next);
         return null;
       } catch (e) {
         const to = wall();
@@ -1070,7 +1213,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
         const t0 = performance.now();
         const [from, kept] = [wall(), keeping()];
         waitsPast(here, limit);
-        let { detail, failure } = await ranOut(() => p.fn(here), limit, closing);
+        let { detail, failure } = await ranOut(here, () => p.fn(here), limit, cutOff, telling(label));
         // A trace it left going is no trace for the next part to wait on.
         await endTraces(here);
         const ms = performance.now() - t0;

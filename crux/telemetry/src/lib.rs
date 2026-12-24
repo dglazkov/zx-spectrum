@@ -8,8 +8,9 @@
 //!   each opening, and each line then has `visit`. With `&browser=1` after it, each has `browser` too, 32 digits the
 //!   server draws and keeps in the cookie `nerd_browser` for 365 days: `HttpOnly`, `SameSite=Strict`,
 //!   `Path=/nerd/event`, and `Secure` where `X-Forwarded-Proto` says `https`, so that a proxy in front must set it
-//!   and pass `Cookie` and `Set-Cookie` on. That stores an ID in a person's browser, so ask for it only where the
-//!   product means to count browsers. A page that asks for neither gets no cookie, and its lines have neither field.
+//!   and pass `Cookie` and `Set-Cookie` on. That stores an ID in a person's browser: the part `usage`, which every
+//!   product's pages count with, asks for it on every page, but where the browser's time zone is Europe's or names no
+//!   place (crux#765). A page that asks for neither gets no cookie, and its lines have neither field, as page speed's.
 //! - An error the server cannot mend: a handler returns `Result<_, telemetry::Error>`, and `?` keeps the error and
 //!   its stack, logged once, at severity ERROR, as the request is answered 500; or `telemetry::error(&err)` where
 //!   it is caught outside a request, as in a job.

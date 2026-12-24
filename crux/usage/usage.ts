@@ -17,6 +17,17 @@
 // - `open` goes off as the page is first shown, not as it is opened in a background tab or rendered ahead.
 // - A selector is matched along the event's composed path, by one listener on the document, as the event comes in, so
 //   that it reaches into open shadow roots and a page that stops the event is counted all the same.
+// - `reach` goes off as the foot of what its selector first matches comes up into view (crux#770). The page is left as
+//   it is: a mark put in at the foot would be in the way of its :last-child, its gaps and what renders it. The element
+//   is watched whole, by a view with no top, all of it being in that as its foot is above the view's; so a tall one
+//   isn't read before its foot, and a foot jumped past, above the view, isn't one seen.
+//   What is in view at the first look counts only where nothing the element is in is scrolled: a link to its last
+//   paragraph, or Back, opens a page there. The first look is once the page is shown and has loaded, as by then Chrome
+//   has gone to where the address or Back says, and the pictures over the foot have their height.
+//   Where CSS scrolls smoothly, the page glides there after it has loaded: what comes into view on a page opened at an
+//   element of it (:target) and scrolled itself, counts only once its first scroll has ended.
+//   A page may draw what is read later, or another in its place, so each change of its elements looks for it again.
+// - A page is its path, or what its <html data-usage-page> says it is, where the path can't tell (crux#770).
 // - A probe counted by time adds up the time between on and off, and sends what it has added every 5 minutes, as the
 //   page is hidden or left, and as it goes off in a hidden page. No one stretch is over 6 minutes, as that timer never
 //   lets one be: more is a machine that slept, or a page the browser froze.
@@ -48,6 +59,8 @@ declare global {
 const KIND = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 /** The most events in one post, as the part telemetry takes them. */
 const LIST = 16;
+/** The view a foot is watched by: no top, and a pixel more at its sides and foot, as a page's height is rounded. */
+const VIEW = "1e7px 1px 1px";
 /** The places of Europe whose time zones aren't named Europe/, by both names where a zone has two; those of its
  * countries' regions far from it, where its law holds too, among them. */
 const EUROPE =
@@ -55,10 +68,9 @@ const EUROPE =
 
 // Named once, as the minifier keeps every "document" whole.
 const doc = document;
-const now = () => performance.now();
 const hidden = () => doc.visibilityState == "hidden";
 
-const visit = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
+const visit = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => (b + 256).toString(16).slice(1)).join("");
 /** The time zone, a place: one with no slash, as UTC, CET or none, names no place. */
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
 const asks = zone.includes("/") && !EUROPE.test(zone);
@@ -72,12 +84,11 @@ const clocks = new Map<string, { ms: number; since?: number }>();
 let left = 200;
 const queue: ({ name: string } & More)[] = [];
 /** The first event has gone; a post is out; the next is timed. */
-let begun = false, out = false, timed = false;
-/** The page is being left, which pagehide says, in Chrome before the page is hidden; and what is queued goes by beacon
- * as the code that runs now returns. */
-let going = false, soon = false;
+let begun: boolean | undefined, out: boolean | undefined, timed: boolean | undefined;
+/** The page is being left, which pagehide says, in Chrome before the page is hidden. */
+let going: boolean | undefined;
 /** The server has answered a post, so that a browser that keeps an ID has it; an ask is out that isn't answered. */
-let settled = false, unsure = false;
+let settled: boolean | undefined, unsure: boolean | undefined;
 
 const wrong = (name: string, why: string) => console.error(`nerdUsage: ${name} ${why}`);
 const tell = (name: string) => (window as { nerdFeedback?: { event(name: string): void } }).nerdFeedback?.event(name);
@@ -117,21 +128,13 @@ function put(event: { name: string } & More) {
   if (navigator.webdriver || !left) return;
   left--;
   queue.push(event);
-  if (begun) return going || hidden() ? last() : gather();
+  // By beacon once what runs now has returned: the first of several that wait so takes the whole queue.
+  if (begun) return going || hidden() ? queueMicrotask(beacon) : gather();
   begun = true;
   post();
 }
 
-/** Posts all there is by beacon, once what runs now has returned. */
-function last() {
-  if (soon) return;
-  soon = true;
-  queueMicrotask(() => {
-    soon = false;
-    beacon();
-  });
-}
-
+/** Posts all there is by beacon. */
 function beacon() {
   while (queue.length) {
     const list = next();
@@ -147,14 +150,20 @@ function leave() {
 }
 
 /** Whether the page is one the probe counts on: "/" is the front page alone, as every path begins so (crux#766). */
-const here = ({ page }: Probe) => !page || (page == "/" ? location.pathname == page : location.pathname.startsWith(page));
+function here({ page }: Probe) {
+  const at = doc.documentElement.dataset.usagePage || location.pathname;
+  return !page || (page == "/" ? at == page : at.startsWith(page));
+}
+
+/** What an element says of which kind it is. */
+const kindOf = (at: Element) => ({ kind: at.getAttribute("data-usage-kind") ?? undefined });
 
 /** A probe goes off. */
 function count(probe: Probe, { kind, n, ms }: More = {}) {
   if (!here(probe)) return;
   const { name } = probe;
   if (kind != null && !KIND.test(kind)) {
-    wrong(name, "has a kind that isn't lower-case letters, digits, dots, dashes and underscores, 64 at most: counted without it");
+    wrong(name, "has a bad kind");
     kind = undefined;
   }
   if (probe.count != "every") {
@@ -170,15 +179,15 @@ function count(probe: Probe, { kind, n, ms }: More = {}) {
 function called(name: string, timing: boolean): Probe | void {
   const probe = probes.get(name);
   if (!probe) return wrong(name, "isn't in usage.json");
-  if (probe.on != "code") return wrong(name, `goes off on ${probe.on}, not by a call`);
-  if ((probe.count == "time") != timing) return wrong(name, timing ? "isn't counted by time: call hit" : "is counted by time: call during");
+  if (probe.on != "code") return wrong(name, "isn't on code");
+  if ((probe.count == "time") != timing) return wrong(name, `takes ${timing ? "hit" : "during"}`);
   return probe;
 }
 
 /** Adds the time since the clock was last read, where it is on. */
 function read(clock: { ms: number; since?: number }) {
-  if (clock.since === undefined) return;
-  const at = now();
+  if (clock.since == null) return;
+  const at = performance.now();
   clock.ms += Math.min(at - clock.since, 36e4);
   clock.since = at;
 }
@@ -194,34 +203,64 @@ function times() {
   }
 }
 
+/** Whether anything a node is in, as the page is drawn, is scrolled down. */
+const scrolled = (node: any): boolean => !!node && (node.scrollTop > 0 || scrolled(node.assignedSlot || node.parentNode || node.host));
+
+/** The page's own first scroll has ended, or the browser tells no such end. An element's isn't told here: one in a shadow
+ * root is told to no one outside it, so that waiting for it would never end. */
+let still = !("onscrollend" in doc);
+
+/** Has the probe go off as the foot of the first match comes up into view. */
+function reach(probe: Probe, selector: string) {
+  let at: Element | null | undefined, looked: Element | undefined;
+  const look = new IntersectionObserver((seen) => {
+    const { target, intersectionRatio, boundingClientRect } = seen.pop()!;
+    if (intersectionRatio == 1 && boundingClientRect.bottom >= 0 && (target == looked ? still || !scrollY || !doc.querySelector(":target") : !scrolled(target))) count(probe, kindOf(target));
+    looked = target;
+  }, { rootMargin: VIEW, scrollMargin: VIEW, threshold: 1 });
+  const find = () => {
+    const found = doc.querySelector(selector);
+    if (found == at) return;
+    look.disconnect();
+    if ((at = found)) look.observe(at);
+  };
+  new MutationObserver(find).observe(doc, { childList: true, subtree: true });
+  find();
+}
+
 window.nerdUsage ||= {
   start(list) {
     if (probes.size) return;
     const opens: Probe[] = [];
     const watched: [string, string, Probe][] = [];
+    const ends: [Probe, string][] = [];
     for (const probe of list.probes) {
       probes.set(probe.name, probe);
       if (probe.on == "open") opens.push(probe);
-      const [, type, selector] = /^(click|input) (.+)$/.exec(probe.on) || [];
+      const [, type, selector] = /^(click|input|reach) (.+)$/.exec(probe.on) || [];
       if (!type) continue;
       try {
-        doc.createDocumentFragment().querySelector(selector);
-        watched.push([type, selector, probe]);
+        doc.querySelector(selector);
+        type == "reach" ? ends.push([probe, selector]) : watched.push([type, selector, probe]);
       } catch {
-        wrong(probe.name, `has a selector no browser can read: ${selector}`);
+        wrong(probe.name, "has a bad selector");
       }
     }
     for (const type of ["click", "input"]) {
       doc.addEventListener(type, (e) => {
         for (const [on, selector, probe] of watched) {
           const at = on == type && (e.composedPath() as Element[]).find((node) => node.matches?.(selector));
-          if (at) count(probe, { kind: at.getAttribute("data-usage-kind") ?? undefined });
+          if (at) count(probe, kindOf(at));
         }
       }, true);
     }
     const shown = () => {
-      if (!hidden() && !(doc as { prerendering?: boolean }).prerendering) opens.splice(0).forEach((probe) => count(probe));
+      if (hidden() || (doc as { prerendering?: boolean }).prerendering) return;
+      opens.splice(0).forEach((probe) => count(probe));
+      if (doc.readyState == "complete") ends.splice(0).forEach((end) => reach(...end));
     };
+    addEventListener("load", shown);
+    addEventListener("scrollend", () => (still = true));
     doc.addEventListener("prerenderingchange", shown);
     doc.addEventListener("visibilitychange", () => (hidden() ? leave() : shown()));
     addEventListener("pagehide", () => {
@@ -246,8 +285,8 @@ window.nerdUsage ||= {
     if (!on) {
       clock.since = undefined;
       if (hidden()) times();
-    } else if (clock.since === undefined && here(probe)) {
-      clock.since = now();
+    } else if (clock.since == null && here(probe)) {
+      clock.since = performance.now();
       tell(name);
     }
   },

@@ -14,6 +14,7 @@
 // limit of its own, the limit Playwright gives is said there, at the version it was read at (crux#652).
 
 import { spawnSync } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -89,6 +90,10 @@ function launchArgs(raw: string[]): string[] {
   return ["--disable-domain-reliability", `--disable-features=${[...features].join(",")}`, ...kept];
 }
 
+/** Where `launch` says each Chrome it has started, for harness.ts to hear what is asked of it, a suite's own too (crux#776):
+ * a channel, as a product may take this file alone, and the harness runs a suite with no browser without loading it. */
+const launched = channel("crux.chrome.launch");
+
 /** Starts Chrome: every process of it gone, and its profile, a directory of its own, removed, when it is closed. Where
  * the test dies first, by what it threw, process.exit or a signal, Playwright's handlers do the same; killed outright,
  * Chrome ends with the pipe it was driven over, and its profile is left in the temporary directory. */
@@ -107,7 +112,9 @@ export async function launch({ reader, args = [], ...options }: Options = {}): P
     handleSIGHUP: false,
     args: launchArgs([...machine, ...(reader ? readerArgs(major) : []), ...args]),
   });
-  return reader ? asReader(started) : started;
+  const browser = reader ? await asReader(started) : started;
+  launched.publish(browser);
+  return browser;
 }
 
 function readerArgs(major: string): string[] {
@@ -177,3 +184,28 @@ export async function hide(page: Page, { timeoutMs = 5_000 }: HideOptions = {}):
   }
   return over;
 }
+
+/** The names of the events a request of a page's posts by code of its own (crux#768): none for any other request. The part
+ * usage, the one sender a page has (crux#765), names a visit in every post, in the shape the part telemetry takes; page
+ * speed's, a list of `load.` events, measures the page and names none, and is none of these. `body` is null where it can't
+ * be read, as a Blob's by Playwright where nothing routes the page's requests: page speed never sends one. */
+export function ownEvents({ method, url, body }: { method: string; url: string; body: string | null }): string[] {
+  const { pathname, searchParams } = new URL(url);
+  if (method !== "POST" || pathname !== "/nerd/event" || /^[0-9a-f]{16}$/.test(searchParams.get("visit") ?? "")) return [];
+  let events: unknown[];
+  try {
+    events = [JSON.parse(body ?? "null")].flat();
+  } catch {
+    events = [null];
+  }
+  const names = events.map((event) => {
+    const name = (event as { name?: unknown } | null)?.name;
+    return typeof name === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(name) ? name : "an event whose name can't be read";
+  });
+  return [...new Set(names.filter((name) => !name.startsWith("load.")))];
+}
+
+/** What a test fails with for the events of `ownEvents`, by their names alone, and no more of what the page sent: the
+ * harness a part, and usage's heard.ts a test that hears a page itself. */
+export const ownPosted = (names: string[]): string =>
+  `it posted ${names.join(", ")} to /nerd/event with no visit, by code of its own: count it with crux's part usage instead (crux/usage/GUIDE.md, Whose job is what)`;

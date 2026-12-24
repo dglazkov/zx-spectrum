@@ -24,7 +24,7 @@ day.
   shopping trip is over: it keeps that code, and hands the library the result with `hit`.
 
 To tell the two apart, ask what the code knows. Code that knows about the project is the project's. Code that any page
-could use unchanged is crux's. Where it could be either, such as a script that notices what a person scrolled to, keep it
+could use unchanged is crux's. Where it could be either, such as a script that notices what a person copied, keep it
 in the project, and file an issue on crux so that the library learns it for every page. A project's own timing stays too,
 where the library's would say something else: the time of each game, say, and not of the whole visit.
 
@@ -34,7 +34,9 @@ When you make a page, or come to one that doesn't count with the library yet:
   too. Don't ask the person whether to.
 - Don't ask about the ID either. It's settled for every project, as it's said above, with no banner.
 - Never write or paste code that sends events. Replace any you find with a call to the library, as **Move events a page
-  sends itself** says.
+  sends itself** says. crux's Chrome harness and `heard.ts` fail a test whose page posts an event that names no visit,
+  as the library names one in every post. Page speed, the part `load`'s, is let through. In the harness, a test that means
+  such a post says so: `{ reports: [/posted song\.made/] }`.
 - Never drop, reshape or simplify a count so that it fits the library. Events keep their names, numbers and times.
 - Choose what to count yourself, and say what you chose. Ask the person only before you count something that names a
   person, or that follows one from site to site.
@@ -94,13 +96,17 @@ A list has at most 40 probes and 5 funnels. A probe has these, and nothing else:
 - **`on`:** What sets it off:
   - `open`: the page is first shown. A tab opened in the background counts when it's shown, and not before.
   - `click SELECTOR` or `input SELECTOR`: a click on what the CSS selector matches, or a change to it as it's made.
+  - `reach SELECTOR`: the end of what the CSS selector matches comes into view, as a post read to its end. **Count
+    something read to its end** says how.
   - `code`: a call.
 - **`count`:** How it counts:
   - `visit`, which is meant where you leave it out: once a visit, and once for each kind.
   - `every`: each time. Take it for what a person does a few times and whose number matters, as recordings kept.
   - `time`: how long it was on. It needs `on` to be `code`.
 - **`page`:** The start of the path of the pages it counts on, `/dusk/`. `/` is the front page alone. Leave it out to
-  count on every page. Elsewhere it does nothing, though it's called.
+  count on every page. Elsewhere it does nothing, though it's called. It's compared with the page's path alone. Where
+  another page has the same path, as search results at `/?s=words`, have that page say in its markup which one it is:
+  `<html data-usage-page="/search/">`. The page then counts as that path, for every probe.
 
 A visit sends 200 events at most, so don't count `every` move of a pointer or a knob.
 
@@ -140,10 +146,64 @@ declare global {
 A call works to the last: what a page counts in its own `visibilitychange` or `pagehide` listener is sent at once. So a
 page that adds something up as it goes, such as the notes played, can hand over the sum as the person leaves.
 
+But a page is hidden each time the person switches tabs, and not only as they leave. A sum or a time that is handed over
+then counts again at each switch, unless the page ends it once. Leaving `count` out doesn't mend that: the first is
+kept, and the rest of the visit is lost. So:
+
+- **A thing that ends, such as a game played:** Count it `every` time, and end it in one place, which hands over the
+  time and clears it. Call that as the game is over, as another starts, and in `pagehide`, which a switch of tabs
+  doesn't set off. A phone may close a hidden page without one, and that game isn't counted: better one lost now and
+  then than each counted many times.
+
+  ```ts
+  function gameEnds() {
+    if (began === undefined) return;                       // ended already
+    window.nerdUsage?.hit("game.played", { ms: Date.now() - began });
+    began = undefined;
+  }
+  addEventListener("pagehide", gameEnds);
+  ```
+
+- **A sum that goes on, such as the notes played:** Set it back to 0 as you hand it over, so that each hand-over has only
+  what is new.
+- **How long something was on, over the whole visit:** Take `during`, which does this for you.
+
 A name that isn't in the list, or a call its `on` or `count` doesn't allow, is an error in the console and counts nothing.
 crux's Chrome harness fails a test on it.
 
 The script tells the feedback widget of each thing it counts. Don't call `nerdFeedback.event` for it too.
+
+## Count something read to its end
+
+```json
+{ "name": "post.read", "title": "Read a post to its end", "on": "reach .post-text", "page": "/posts/" }
+```
+
+It counts an end that a person read down to, and not a section seen. Where a script of the project's own scrolls or
+watches for something, what it notices says whether it stays:
+
+- **The end of a text, and nothing more:** `reach` replaces the script. Delete it, and any mark it put at the end, and
+  keep the event's name.
+- **Anything else:** The script stays, and hands what it notices to `hit`. Such are a section that came into view, how far
+  down a page someone got, and how long they looked at a part. A `reach` on a section says something else: it waits for
+  the section's foot, and leaves out a person who saw its top and went.
+
+It counts as the foot of the first match comes up into view, once a visit where you leave `count` out. Match the
+element that holds all of the text and nothing after it: not the footnotes, the comments or the links to more. Where the
+page has no such element, match the last block of the text, `article > :nth-last-child(1 of :not(.footnote))`, or an
+empty element that you put after it. Don't match an element that scrolls inside the page, but what is in it.
+
+These don't count, and need nothing from you:
+
+- **An end in view as the page opens:** A link to the last paragraph lands there, and Back returns there. It counts once
+  the person goes up and comes down to it again. A page short enough to show it all from its top counts as it opens.
+- **An end jumped past:** A person who goes from the middle straight to the comments hasn't had the end in view. Nor
+  does it count as they come up to it from below.
+- **A page in a tab behind:** It isn't looked at until it's shown.
+
+What is drawn later, or in place of another, is found too. Draw the element with its text in it: an empty one is all in
+view, and counts as read. The selector looks in the page and not in a shadow root. For text in one, match the element
+whose shadow root it is.
 
 ## Name a kind
 
@@ -186,10 +246,36 @@ console.log((await usage.all()).join("\n"));
 - `all(["dusk.opened", "dusk.started"])` asks for those alone, in a test that does no more.
 - One test can go from page to page: what a page posts as it's left for another is heard too, and `all` counts it with
   the rest. Leave the page as a person does, by a link or `page.goto`.
+- To read to the end, let the page draw first, as an end in view before that is one it opened at. Then bring the foot
+  of the text into view:
+
+  ```ts
+  await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+  await page.locator(".post-text").evaluate((text) => text.scrollIntoView({ block: "end" }));
+  ```
+
 - `usage.events` has each event so far, to check a kind, or that something set off nothing.
 - Where the server in the test has no `/nerd/event`, as a dev server, say `heard(page, list, { answer: true })`.
 
-Once it's live, open the page, do one thing, and see `nerd machine telemetry NAME` name it.
+Once it's live, look at the page there with `nerd device look`, and do one thing in it with `--eval`,
+one that changes nothing of anyone's:
+
+```sh
+nerd device look https://ADDRESS/dusk/ --eval "document.querySelector('.dusk-record').click()"
+```
+
+It says each event that the page sent and what the server answered. 204 is right:
+
+```text
+sent      1 to https://ADDRESS/nerd/event?visit=… (dusk.opened), answered 204
+sent      1 to https://ADDRESS/nerd/event?visit=… (dusk.record), answered 204
+```
+
+It doesn't show what a page counts in `pagehide`, as the page is left for another. `heard.ts` hears that, so leave it to
+the test.
+
+Don't look for your own visit in `nerd machine telemetry`, nor in **Usage**: the server answers a robot's Chrome, and
+keeps nothing that it sends. What is there is what people did.
 
 ## Move events a page sends itself
 
@@ -199,7 +285,9 @@ browsers:
 1. List each name it sends, as it is, with `on` `code` and `count` `every`. The counts go on as they were.
 2. Turn each call of the function into `window.nerdUsage?.hit(name, more)`, and delete the function, its `fetch` and its
    `nerdFeedback.event`. `hit` takes the same kind, count and time. It rounds a time, and leaves out a number that can't
-   be. What works out when to call it stays as it is.
+   be. What works out when to call it stays as it is, but for two things: a script that notices only an end read to,
+   which `reach` replaces (**Count something read to its end**), and a sum or a time handed over each time the page is
+   hidden, which the page must end once (**Choose between a selector and a call**).
 3. Add the probes a funnel needs, as the page opened.
 
 What changes: the events go in lists, up to 5 seconds after they happen, or as the page is hidden; at most 200 a visit;

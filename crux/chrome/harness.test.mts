@@ -40,8 +40,9 @@ after(() => {
   if (!wrong.length && touched.size === cases.length) assert.ok(chromeLaunches <= LAUNCHES, overLaunched(chromeLaunches));
 });
 
-/** How many Chrome launches the whole test may make, across stand(): each run of a suite with a browser is one. */
-const LAUNCHES = 11;
+/** How many Chrome launches the whole test may make, across stand(): each run of a suite with a browser is one, and of `own`,
+ * which starts its own. */
+const LAUNCHES = 12;
 
 /** What the test says when its cases launched Chrome `got` times, more than LAUNCHES: how to stay under it (crux#652). */
 function overLaunched(got: number) {
@@ -333,6 +334,30 @@ test("a warning fails only where the group says", ["standin/tests/pages", "hear"
   assert.match(one("warnings › writes a warning, where they count").said!, /console warning: a warning/);
 });
 
+test("an event a page posts by code of its own fails its part, a server's or a stand-in's to answer, but for page speed's and one meant (crux#768)", ["standin/tests/pages", "hear", "heard"], async () => {
+  const { one } = await whole();
+  const own = (names: string) => `the page reported: it posted ${names} to /nerd/event with no visit, by code of its own: count it with crux's part usage instead (crux/usage/GUIDE.md, Whose job is what)`;
+  const said = {
+    "a server answers its own": "song.made",
+    "a stand-in answers its own": "song.made",
+    "a visit of no visit's shape": "song.made",
+    "its own among page speed's": "song.kept, song.made",
+    "a blob": "song.made",
+    "a popup's own": "song.made",
+    "its own, and another meant": "song.made",
+  };
+  for (const [title, names] of Object.entries(said)) {
+    assert.equal(one(`posts › ${title}`).outcome, "failed", title);
+    assert.ok(one(`posts › ${title}`).said!.startsWith(own(names)), one(`posts › ${title}`).said);
+  }
+  for (const title of ["the part usage's", "page speed's", "its own, and meant", "what is no post, and other paths'"]) assert.equal(one(`posts › ${title}`).outcome, "passed", one(`posts › ${title}`).said);
+}, "first");
+
+test("an event a tab posts by code of its own as it is hidden fails the part it came in (crux#768)", ["standin/tests/tabs", "hear", "heard"], async () => {
+  const { one } = await tabbed();
+  assert.match(one("tabs › posts an event of its own as it is hidden").said!, /^the page reported: it posted song\.left to \/nerd\/event with no visit/);
+}, "first");
+
 test("a part past its limit fails saying what it waited for, and the next part runs on a fresh page", ["standin/tests/pages", "within", "Overran", "waitedFor", "ranOut", "endOf"], async () => {
   const { one } = await whole();
   const part = one("limits › waits for what never comes");
@@ -390,6 +415,35 @@ test("every kind of wait a part's limit ends says what it waited for", ["standin
     assert.doesNotMatch(part.said!, /mouse\.move|no button/, out);
   }
   assert.match(one("opened › a wait begun as it opened").said!, /waiting for locator\('#never'\) to be visible$/, out);
+}, "first");
+
+test("a wait on a Chrome the suite starts itself says what it waited for, and is told of as it goes on (crux#776)", ["standin/tests/own", "waitedFor", "waitOf", "calling", "hearCalls", "hearing", "askedFor", "tellsWaits", "showing", "heldTo", "opened", "ranOut"], async () => {
+  const { code, out, one } = await stand(["own"], { FORCE_COLOR: "0" });
+  assert.equal(code, 1, out);
+  const limit = String.raw`(?:its limit|from running [\d.]+s)`;
+  const at = String.raw`at (?:\w+ \()?tests\/own\/parts\.mjs:\d+:\d+\)?`;
+  const open = "and still going, as the harness was given no page of its to close";
+  for (const [name, waited] of [
+    // On a page the suite handed over, which the harness closes: by the wait's own failure, as on one of the harness's.
+    ["given › a locator", `${limit}, waiting for locator\\('#never'\\) to be visible$`],
+    ["given › a function", `${limit}, in page\\.waitForFunction$`],
+    ["given › a response", `${limit}, waiting for response "\\*\\*/never"$`],
+    ["given › a poll", `${limit}, in page\\.evaluate$`],
+    ["opened › opens", `the page was still opening after .*${limit}, waiting for locator\\('#never'\\) to be visible$`],
+    // On one it kept: by what the call was given.
+    ["not given › a locator", `${limit}, in locator\\.waitFor, for internal:text="never"i, ${at}, ${open}$`],
+    ["not given › a poll", `${limit}, (?:${open}, so what it waited for is not known, its last call|in) page\\.evaluate, for window\\.never, ${at}`],
+    ["not given › a wait of no page's", `${limit}, and still going, so what it waited for is not known$`],
+  ] as const) {
+    const part = one(name);
+    assert.equal(part.outcome, "failed", out);
+    assert.match(part.said!, new RegExp(waited), out);
+  }
+  for (const name of ["given › a wait told of", "kept › ends"]) assert.equal(one(name).outcome, "passed", out);
+  assert.doesNotMatch(out, /kept › its close/);
+  assert.match(out, new RegExp(`^waiting {2}given › a wait told of: [\\d.]+s in page\\.waitForFunction, for window\\.came, ${at}\\. Its page says "a page"$`, "m"));
+  assert.match(out, new RegExp(`^waiting {2}not given › a locator: [\\d.]+s in locator\\.waitFor, for internal:text="never"i, ${at}\\. The harness was given no page of its to read$`, "m"));
+  assert.doesNotMatch(out, /waiting {2}not given › a wait of no page's/);
 }, "first");
 
 test("a part past its limit with nothing to wait for says so, and the part after one is on a fresh page", ["standin/tests/pages", "within", "Overran", "numbers", "shuffled", "hash", "ranOut", "leftBy"], async () => {
@@ -1115,8 +1169,12 @@ test("parts side by side take Chrome's one trace in turn, each whole, and one a 
   for (let i = 0; i < traces.length; i += 2) assert.deepEqual([traces[i].trace, traces[i + 1].trace, traces[i + 1].name], ["from", "to", traces[i].name], JSON.stringify(traces));
 });
 
-test("a wait as a page opens is not held to less than the opening is, and a hung opening says what it waited for", ["standin/tests/opening", "within", "Overran", "waitedFor", "waitOf", "FURTHEST", "opened", "waitsPast"], async () => {
-  const { code, out, one } = await stand(["opening"], { FORCE_COLOR: "0" });
+// Its suite of openings, and of waits told of as they go on, whose `waiting` is half a second: each case reads it.
+let openingRun: ReturnType<typeof stand> | undefined;
+const openings = () => (openingRun ??= stand(["opening"], { FORCE_COLOR: "0" }));
+
+test("a wait as a page opens is not held to less than the opening is, and a hung opening says what it waited for", ["standin/tests/opening/groups.mjs", "standin/tests/opening/suite.mjs", "within", "Overran", "waitedFor", "waitOf", "FURTHEST", "opened", "waitsPast"], async () => {
+  const { code, out, one } = await openings();
   assert.equal(code, 1, out);
   assert.equal(one("kept › opens").outcome, "passed", out);
   const hung = /its page did not open: the page was still (?:opening|starting) after (?:[\d.]+s, its limit|[^,]+: its 2s limit, stretched as the machine kept it from running [\d.]+s), /;
@@ -1131,6 +1189,33 @@ test("a wait as a page opens is not held to less than the opening is, and a hung
     assert.match(part.said!, waited, out);
   }
 }, "first");
+
+test("a wait that goes on is told of before its limit ends it, once, with what it waits for, its line and its page's text, and fails nothing (crux#775)", ["standin/tests/opening", "tellsWaits", "askedFor", "showing", "SHOWS", "piece", "heldTo", "hearCalls", "calling", "opened"], async () => {
+  const { out, one } = await openings();
+  const lines = out.split("\n");
+  /** The one line that tells of a wait of `name`, which came before the line that says how `name` ended. */
+  const told = (name: string, ended: string, as = "") => {
+    const at = lines.flatMap((line, i) => (line.startsWith(`waiting  ${name}${as}: `) ? [i] : []));
+    assert.equal(at.length, 1, `${name} in ${out}`);
+    assert.ok(at[0] < lines.findIndex((line) => line.startsWith(`${ended}  ${name}  `) || line === `${ended}  ${name}`), out);
+    return lines[at[0]];
+  };
+  for (const [name, said] of [
+    ["an element", /: [\d.]+s in locator\.waitFor, for getByRole\('heading', \{ name: 'Come' \}\), at tests\/opening\/told\.mjs:\d+:\d+\. Its page says "a light word a drawn word a given word"$/],
+    ["two at once", /: [\d.]+s in page\.waitForEvent, for event "popup", at tests\/opening\/told\.mjs:\d+:\d+, and in page\.waitForFunction, for \(\) => window\.came, at tests\/opening\/told\.mjs:\d+:\d+\. Its page shows no text$/],
+    ["a poll", /: [\d.]+s with nothing new asked of its page, last page\.evaluate, for window\.came, at looks \(tests\/opening\/told\.mjs:\d+:\d+\)\. Its page says "a page"$/],
+    ["a page that does not answer", /: [\d.]+s in page\.goto, for http:\/\/127\.0\.0\.1:\d+\/slow, at tests\/opening\/told\.mjs:\d+:\d+\. Its page did not answer in 2s$/],
+    ["a long page, and another", /\. Its page says "The start of it\. (?:word )+\w* … \w* (?:word )+The end of it\."; another page says "the other"$/],
+  ] as const) {
+    assert.equal(one(`told › ${name}`).outcome, "passed", out);
+    assert.match(told(`told › ${name}`, "ok  "), said);
+  }
+  assert.ok(told("told › a long page, and another", "ok  ").length < 700, "a piece of its text, not all");
+  assert.doesNotMatch(out, /waiting {2}told › a quick one/);
+  const both = lines.filter((line) => line.startsWith("waiting  told › a poll beside an event told of before it: "));
+  assert.deepEqual(both.map((line) => /: [\d.]+s (in page\.waitForEvent|with nothing new)/.exec(line)?.[1]), ["in page.waitForEvent", "with nothing new"], out);
+  assert.match(told("waits › opens", "FAIL", ", as its page opens"), /in page\.waitForSelector, for locator\('#never'\), at .*tests\/opening\/groups\.mjs:\d+:\d+.*\. Its page says "a page"$/);
+});
 
 test("run outside nerd, it says so; --list needs no nerd", ["standin/tests/narrow", "standin/tests/apart", "exit"], async () => {
   const { NERD_TEST: _, ...outside } = env;
@@ -1968,7 +2053,7 @@ test("standin probe prints usage and keeps a valid baseline shape", ["standin/pr
 
 test("too many Chrome launches say how to stay under the cap: a group of the shared stand-in suite", [], () => {
   const said = overLaunched(LAUNCHES + 1);
-  assert.match(said, /^expected <= 11 Chrome launches across stand\(\), got 12: /);
+  assert.match(said, /^expected <= 12 Chrome launches across stand\(\), got 13: /);
   assert.match(said, /add its pages as a group of the shared stand-in suite, a file in standin\/tests\/pages beside limits\.mjs, and read it through whole\(\)/);
   // What it names is there: the suite's directory, and whole(), running it.
   assert.ok(existsSync(join(here, "standin/tests/pages/limits.mjs")));

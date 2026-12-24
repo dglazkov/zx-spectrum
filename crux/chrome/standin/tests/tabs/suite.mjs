@@ -12,8 +12,8 @@ export default {
   recordings: [{ url: "https://api.example/first", body: "the first", headers: { "access-control-allow-origin": "*" } }],
   open: async (page, base) => {
     const context = page.context();
-    const found = { tabs: context.pages().length, thrown: context.listenerCount("weberror"), written: context.listenerCount("console") };
-    if (JSON.stringify(found) !== '{"tabs":1,"thrown":1,"written":1}') throw new Error(`the part before left ${JSON.stringify(found)}`);
+    const found = { tabs: context.pages().length, thrown: context.listenerCount("weberror"), written: context.listenerCount("console"), posted: context.listenerCount("request") };
+    if (JSON.stringify(found) !== '{"tabs":1,"thrown":1,"written":1,"posted":1}') throw new Error(`the part before left ${JSON.stringify(found)}`);
     await page.goto(base);
   },
 };

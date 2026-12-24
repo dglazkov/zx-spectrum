@@ -57,7 +57,7 @@ fn the_script_is_one_line_with_what_a_page_needs_of_the_list() {
     ] {
         assert!(script.contains(said), "{said} is not in {script}");
     }
-    assert!(BUILT.len() < 3300, "{} bytes", BUILT.len());
+    assert!(BUILT.len() < 3700, "{} bytes", BUILT.len());
 }
 
 #[test]
@@ -94,6 +94,8 @@ fn a_probe_as_the_list_may_have_it_passes() {
         json!({ "on": "open", "page": "/" }),
         json!({ "on": "click .press > b, #x", "count": "visit" }),
         json!({ "on": "input input[type='range']", "count": "every", "page": "/dusk/" }),
+        json!({ "on": "reach .writing", "page": "/20" }),
+        json!({ "on": "reach article > p:last-of-type", "count": "every" }),
         json!({ "count": "time" }),
         json!({ "name": "2fa.passed_-" }),
         json!({ "name": "loaded" }),
@@ -161,6 +163,11 @@ fn a_list_that_is_wrong_is_refused_and_says_which_probe_and_why() {
             "probe \"take.kept\"'s count is not visit, every or time".into(),
         ),
         (
+            json!({ "on": "reach .a", "count": "time" }),
+            "probe \"take.kept\" is counted by time, which takes on: code, as only a call says when it is on and off"
+                .into(),
+        ),
+        (
             json!({ "on": "click .a", "count": "time" }),
             "probe \"take.kept\" is counted by time, which takes on: code, as only a call says when it is on and off"
                 .into(),
@@ -173,12 +180,14 @@ fn a_list_that_is_wrong_is_refused_and_says_which_probe_and_why() {
         "click",
         "click ",
         "input  ",
+        "reach",
+        "reach ",
         "change .a",
         "Open",
         "code x",
         "click .a\n.b",
     ] {
-        let why = "probe \"take.kept\"'s on is not open, click SELECTOR, input SELECTOR or code";
+        let why = "probe \"take.kept\"'s on is not open, click SELECTOR, input SELECTOR, reach SELECTOR or code";
         refused(&probe(json!({ "on": on })), why);
     }
     for page in [

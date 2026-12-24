@@ -1,7 +1,8 @@
 // The part usage in Chrome as a reader (crux#761): nerd-usage.js is what usage.ts builds to; and what the pages of
 // examples/page.rs count as people use them, judged by the lines the part telemetry prints for them, as nerd reads
 // them: each way a probe goes off, inside a shadow root too, and each way it counts; the visit and the browser on each
-// line, and which time zones ask for one; how the events gather, and that a page hidden loses none. And the helper a
+// line, and which time zones ask for one; how the events gather, and that a page hidden loses none; and what is read to
+// its end, and what isn't (crux#770). And the helper a
 // product's test hears its page by, heard.ts, and a misspelt probe failing a page's test through the part chrome's
 // harness.
 //
@@ -91,7 +92,8 @@ async function tab({ zone = NEW_YORK, of = browser }: { zone?: string; of?: Brow
   };
   const mine = () => (posts.length ? lines.filter((line) => line.visit === visit()) : []);
   const wait = async (n: number) => {
-    await until(() => mine().length >= n, `${n} lines, of ${JSON.stringify(mine())}`).catch((e) => assert.fail(`${e.message}: ${JSON.stringify(mine())}`));
+    // The server may print a line before Playwright tells of the post it came in, on a busy machine: both are waited for.
+    await until(() => mine().length >= n && posts.flatMap((post) => post.names).length >= n, `${n} lines, of ${JSON.stringify(mine())}`).catch((e) => assert.fail(`${e.message}: ${JSON.stringify(mine())}`));
     return mine();
   };
   return {
@@ -471,12 +473,12 @@ test("a wrong call is said in the console, counts nothing, and says no kind", as
   assert.deepEqual(all.map(said), [event("page.opened"), event("thing.kept")]);
   assert.deepEqual(t.errors, [
     "nerdUsage: thing.maid isn't in usage.json",
-    "nerdUsage: page.opened goes off on open, not by a call",
-    "nerdUsage: button.pressed goes off on click .press, not by a call",
-    "nerdUsage: sound.played is counted by time: call during",
-    "nerdUsage: thing.made isn't counted by time: call hit",
+    "nerdUsage: page.opened isn't on code",
+    "nerdUsage: button.pressed isn't on code",
+    "nerdUsage: sound.played takes during",
+    "nerdUsage: thing.made takes hit",
     "nerdUsage: sound.plaid isn't in usage.json",
-    "nerdUsage: thing.kept has a kind that isn't lower-case letters, digits, dots, dashes and underscores, 64 at most: counted without it",
+    "nerdUsage: thing.kept has a bad kind",
   ]);
 });
 
@@ -532,6 +534,216 @@ test("a page of / is the front page alone, any other is the start of a path, and
   }
 });
 
+/** A page of this body at /read/, whatever follows it in the address, with these probes. */
+async function reading(page: Page, body: string, probes = [{ name: "read", on: "reach .writing" }], html = "") {
+  await page.route(`${base}/read/**`, (route) =>
+    route.fulfill({ contentType: "text/html", body: `<!doctype html><html${html}><link rel="icon" href="data:,"><script src="/nerd-usage.js"></script><style>* { margin: 0 }</style><body>${body}</body></html>` }));
+  await page.addInitScript(`window.landed = false; addEventListener("scrollend", () => (window.landed = true));`);
+  await listing(page, probes);
+}
+/** Waits for the scroll that a page opened with to have ended. */
+const landed = (page: Page) => until(() => page.evaluate("window.landed"), "the page's first scroll ended");
+/** Waits for the page to have looked at what is in view, twice. (An IntersectionObserver's word, as a test before may have
+ * left the context's clock, and requestAnimationFrame with it, standing.) */
+const looks = (page: Page) => page.evaluate(async () => {
+  for (let i = 0; i < 2; i++) await new Promise((seen) => new IntersectionObserver(seen).observe(document.documentElement));
+});
+const scrollTo = async (page: Page, y: number, of = "html") => {
+  await page.evaluate(([y, of]) => (document.querySelector(of as string)!.scrollTop = y as number), [y, of] as const);
+  await looks(page);
+};
+/** How often the page has counted something read, told to its feedback widget as it is. */
+const reads = (page: Page) => page.evaluate(() => (window as unknown as { told: string[] }).told.filter((name) => name === "read").length);
+
+// Its foot is at 5,000 px, below a last block that is taller than the window, and its comments go on after it.
+const LONG = `<div class="writing"><p style="height: 1000px">First</p><p id="last" style="height: 4000px">Last</p></div><p id="comments" style="height: 5000px">Comments</p>`;
+const SHORT = `<div class="writing" data-usage-kind="short">All of it</div>`;
+
+test("a long page is read once its foot comes up into view, once a visit, and a short one as it opens whole", async () => {
+  // And in a browser that knows no scrollMargin, which it passes over.
+  for (const older of [false, true]) {
+    const t = await tab();
+    if (older) await t.page.addInitScript("const Now = IntersectionObserver; window.IntersectionObserver = class extends Now { constructor(told, { scrollMargin, ...rest } = {}) { super(told, rest); } };");
+    await reading(t.page, LONG);
+    await t.page.goto(`${base}/read/`);
+    const view = await t.page.evaluate("innerHeight") as number;
+    await looks(t.page);
+    // Into the last block, which fills the window; then to 10 px above its foot, and to it.
+    for (const [y, read] of [[2000, 0], [5000 - view - 10, 0], [5000 - view, 1], [2000, 1], [5000 - view + 50, 1]]) {
+      await scrollTo(t.page, y);
+      assert.equal(await reads(t.page), read, `scrolled to ${y}, in a window ${view} high${older ? ", with no scrollMargin" : ""}`);
+    }
+    assert.deepEqual((await t.done()).map(said), [event("read")]);
+    assert.deepEqual(t.errors, []);
+  }
+
+  const short = await tab();
+  await reading(short.page, SHORT);
+  await short.page.goto(`${base}/read/`);
+  assert.deepEqual((await short.lines(1)).map(said), [event("read", { kind: "short" })], "with no act of the person's");
+  assert.equal((await short.done()).length, 1);
+});
+
+test("a page's own end is reached though its height is a fraction of a pixel, and so is an empty mark", async () => {
+  for (const [body, on] of [
+    [`<div class="writing" style="height: 3000.4px">Words</div>`, "reach .writing"],
+    [`<p style="height: 3000px">Words</p><i id="end"></i>`, "reach #end"],
+  ]) {
+    const t = await tab();
+    await reading(t.page, body, [{ name: "read", on }]);
+    await t.page.goto(`${base}/read/`);
+    await looks(t.page);
+    assert.equal(await reads(t.page), 0);
+    await scrollTo(t.page, 9000);
+    assert.equal(await reads(t.page), 1, on);
+    await t.page.close();
+  }
+});
+
+test("a page opened at its end, by its address, by Back or again, isn't read until a person comes down to it", async () => {
+  // Its end is in view with the start of the last paragraph, for either way to say what is read.
+  const body = `<div class="writing"><p style="height: 3000px">First</p><p id="last" style="height: 100px">Last</p></div><p style="height: 3000px">Comments</p>`;
+  for (const [on, smooth] of [["reach #last", ""], ["reach .writing", "<style>html { scroll-behavior: smooth }</style>"]]) {
+    const t = await tab();
+    await reading(t.page, smooth + body, [{ name: "read", on }]);
+    const unread = async (how: string) => {
+      await landed(t.page);
+      assert.equal(await t.page.evaluate("scrollY"), 3000, how);
+      await looks(t.page);
+      assert.equal(await reads(t.page), 0, `${on}, ${how}${smooth && ", smoothly"}`);
+    };
+    await t.page.goto(`${base}/read/#last`);
+    await unread("by its address");
+    await t.page.reload();
+    await unread("opened again");
+    await t.page.goto(`${base}/inline/`);
+    await t.page.goBack();
+    await unread("by Back");
+    // Up from it, and down to it again.
+    await t.page.addStyleTag({ content: "html { scroll-behavior: auto !important }" });
+    await scrollTo(t.page, 1000);
+    assert.equal(await reads(t.page), 0);
+    await scrollTo(t.page, 2900);
+    assert.equal(await reads(t.page), 1);
+    await t.page.close();
+  }
+});
+
+test("an end jumped past isn't read, nor one come up to from below", async () => {
+  const t = await tab();
+  await reading(t.page, LONG);
+  await t.page.goto(`${base}/read/`);
+  await looks(t.page);
+  for (const y of [9000, 5100, 4900]) await scrollTo(t.page, y);
+  assert.equal(await reads(t.page), 0);
+  await scrollTo(t.page, 1000);
+  await scrollTo(t.page, 4900);
+  assert.equal(await reads(t.page), 1);
+  await t.page.close();
+});
+
+test("a page in a tab behind isn't looked at until it is shown", async () => {
+  const t = await tab();
+  await reading(t.page, SHORT);
+  const over = await hide(t.page);
+  await t.page.goto(`${base}/read/`);
+  assert.equal(await t.page.evaluate("document.visibilityState"), "hidden");
+  assert.equal(await reads(t.page), 0);
+  await over.close();
+  await t.page.bringToFront();
+  assert.deepEqual((await t.lines(1)).map(said), [event("read", { kind: "short" })]);
+  await t.page.close();
+});
+
+test("a page is looked at once its pictures have their height", async () => {
+  const t = await tab();
+  await reading(t.page, `<div class="writing"><img src="/read/tall.svg">Words</div>`);
+  let draw = () => {};
+  const drawn = new Promise<void>((resolve) => (draw = resolve));
+  await t.page.route("**/tall.svg", async (route) => {
+    await drawn;
+    await route.fulfill({ contentType: "image/svg+xml", body: `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="3000"/>` });
+  });
+  await t.page.goto(`${base}/read/`, { waitUntil: "domcontentloaded" });
+  await looks(t.page);
+  assert.equal(await t.page.evaluate("document.body.offsetHeight < innerHeight"), true, "all in view, with no picture yet");
+  draw();
+  await t.page.waitForLoadState("load");
+  await looks(t.page);
+  assert.equal(await reads(t.page), 0);
+  await scrollTo(t.page, 9000);
+  assert.equal(await reads(t.page), 1);
+  await t.page.close();
+});
+
+test("what is read may be drawn late, and in place of another", async () => {
+  const t = await tab();
+  await reading(t.page, `<main></main>`);
+  await t.page.goto(`${base}/read/`);
+  await looks(t.page);
+  const draw = (height: number) => t.page.evaluate((height) => (document.querySelector("main")!.innerHTML = `<div class="writing" style="height: ${height}px">Words</div>`), height);
+  await draw(3000);
+  await looks(t.page);
+  assert.equal(await reads(t.page), 0);
+  await draw(4000);
+  await looks(t.page);
+  assert.equal(await reads(t.page), 0);
+  // Another drawn before it is the first match, and the end of the one it was says nothing.
+  await t.page.evaluate(`document.querySelector("main").insertAdjacentHTML("afterbegin", '<div class="writing" style="height: 5000px">Words</div>')`);
+  await looks(t.page);
+  for (const y of [6000, 9000, 6000, 9000]) await scrollTo(t.page, y);
+  assert.equal(await reads(t.page), 0);
+  await scrollTo(t.page, 1000);
+  await scrollTo(t.page, 4900);
+  assert.equal(await reads(t.page), 1);
+  await t.page.close();
+});
+
+test("what is read may scroll in an element of the page, one in a shadow root too", async () => {
+  for (const [body, scroller] of [
+    [`<main style="height: 400px; overflow: auto">${LONG}</main>`, "document.querySelector('main')"],
+    [`<x-shell><template shadowrootmode="open"><div style="height: 400px; overflow: auto"><slot></slot></div></template>${LONG}</x-shell>`, "document.querySelector('x-shell').shadowRoot.querySelector('div')"],
+  ]) {
+    for (const last of [false, true]) {
+      const t = await tab();
+      // Opened at the end of a last paragraph that is in view whole, or at the top.
+      await reading(t.page, body.replace("4000px", "300px"));
+      await t.page.goto(`${base}/read/${last ? "#last" : ""}`);
+      await looks(t.page);
+      const to = async (y: number) => {
+        await t.page.evaluate(`${scroller}.scrollTop = ${y}`);
+        await looks(t.page);
+      };
+      assert.equal(await t.page.evaluate(`${scroller}.scrollTop > 0`), last);
+      assert.equal(await reads(t.page), 0, `${body}, opened at ${last ? "its end" : "its top"}`);
+      await to(500);
+      assert.equal(await reads(t.page), 0);
+      await to(1000);
+      assert.equal(await reads(t.page), 1);
+      await t.page.close();
+    }
+  }
+});
+
+test("a page may say in its markup which page it is, for every way a probe goes off", async () => {
+  const probes = [
+    { name: "front", on: "open", page: "/read/" },
+    { name: "search", on: "open", page: "/search/" },
+    { name: "read", on: "reach .writing", page: "/search/" },
+    { name: "called", on: "code", page: "/search/" },
+    { name: "missed", on: "code", page: "/read/" },
+  ];
+  for (const [html, names] of [["", ["front", "missed"]], [` data-usage-page="/search/"`, ["search", "called", "read"]]] as const) {
+    const t = await tab();
+    await reading(t.page, SHORT, probes, html);
+    await t.page.goto(`${base}/read/?s=words`);
+    await hit(t.page, "called");
+    await hit(t.page, "missed");
+    await looks(t.page);
+    assert.deepEqual((await t.done()).map((line) => line.name).sort(), [...names].sort(), html);
+  }
+});
+
 test("a page whose first event comes as it is left sends it by beacon, and asks for the ID", async () => {
   const t = await tab();
   await listing(t.page, [{ name: "b", on: "code", count: "time" }]);
@@ -549,11 +761,11 @@ test("a page whose first event comes as it is left sends it by beacon, and asks 
 
 test("a selector no browser can read is said, and the rest of the list counts", async () => {
   const t = await tab();
-  await listing(t.page, [{ name: "a", on: "click ..b" }, { name: "c", on: "click #press" }]);
+  await listing(t.page, [{ name: "a", on: "click ..b" }, { name: "r", on: "reach ..b" }, { name: "c", on: "click #press" }]);
   await t.page.goto(base);
   await t.page.locator("#press").click();
   assert.deepEqual((await t.done()).map(said), [event("c", { kind: "plain" })]);
-  assert.deepEqual(t.errors, ["nerdUsage: a has a selector no browser can read: ..b"]);
+  assert.deepEqual(t.errors, ["nerdUsage: a has a bad selector", "nerdUsage: r has a bad selector"]);
 });
 
 test("Chrome as automation drives it counts nothing, and still says a wrong call", async () => {
@@ -662,6 +874,23 @@ test("heard says each probe that went off with its kinds, and fails for one that
   }
 });
 
+test("a product's test reads to the end as the guide says", async () => {
+  // A Chrome of its own, whose clock no test before has touched.
+  const profile = await launch({ reader: true });
+  try {
+    const page = await profile.contexts()[0].newPage();
+    const probes = [{ name: "read", on: "reach .writing" }];
+    await reading(page, LONG, probes);
+    const usage = await heard(page, { probes });
+    await page.goto(`${base}/read/`);
+    await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+    await page.locator(".writing").evaluate((text) => text.scrollIntoView({ block: "end" }));
+    assert.deepEqual(await usage.all(), ["read, once"]);
+  } finally {
+    await profile.close();
+  }
+});
+
 test("heard hears, once, what a page posts as it is left for another", async () => {
   const context = browser.contexts()[0];
   for (const answer of [false, true]) {
@@ -693,5 +922,28 @@ test("heard hears, once, what a page posts as it is left for another", async () 
     await after.page.goto(base);
     await after.done();
     assert.deepEqual(printed(), answer ? [] : ["page.opened", "thing.kept", "thing.made"]);
+  }
+});
+
+test("heard fails for an event the page posts by code of its own, as it is left or hidden too, and not for page speed's (crux#768)", async () => {
+  const context = browser.contexts()[0];
+  const own = (name: string) => `navigator.sendBeacon("/nerd/event", ${JSON.stringify(JSON.stringify({ name }))})`;
+  for (const answer of [false, true]) {
+    const page = await context.newPage();
+    const usage = await heard(page, LIST, { answer });
+    await page.goto(base);
+    await page.evaluate(own("load.fcp"));
+    assert.equal((await usage.all(["page.opened"])).length, 1, "page speed is let through");
+    await page.evaluate(own("song.made"));
+    await page.evaluate(`addEventListener("pagehide", () => { ${own("song.left")} })`);
+    await page.goto(`${base}/inline/`);
+    await page.evaluate(`document.addEventListener("visibilitychange", () => { ${own("song.hidden")} })`);
+    await until(async () => (await usage.all(["page.opened"]).catch((e: Error) => e.message))?.toString().includes("song.hidden"), "the one posted as it is hidden");
+    await assert.rejects(usage.all(["page.opened"]), (e: Error) => {
+      assert.match(e.message, /^it posted song\.made, song\.left, song\.hidden to \/nerd\/event with no visit, by code of its own: count it with crux's part usage/);
+      return true;
+    });
+    assert.ok(!usage.events.some((event) => /^(song|load)\./.test(event.name)), "they are none of the library's");
+    await page.close();
   }
 });
