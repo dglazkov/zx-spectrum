@@ -3,6 +3,13 @@
 //!
 //! - An event, printed where it happens: `Event::new("song.made").kind("drums").n(4).print()`.
 //! - The paths a product's pages send to, `/nerd/event` and `/nerd/feedback`: `app.merge(telemetry::routes())`.
+//! - Whose events they are, only where a page asks (crux#760), so that two events of one browser are told from two
+//!   browsers' own. A page posts to `/nerd/event?visit=ID`, `ID` being 16 lowercase hexadecimal digits it draws for
+//!   each opening, and each line then has `visit`. With `&browser=1` after it, each has `browser` too, 32 digits the
+//!   server draws and keeps in the cookie `nerd_browser` for 365 days: `HttpOnly`, `SameSite=Strict`,
+//!   `Path=/nerd/event`, and `Secure` where `X-Forwarded-Proto` says `https`, so that a proxy in front must set it
+//!   and pass `Cookie` and `Set-Cookie` on. That stores an ID in a person's browser, so ask for it only where the
+//!   product means to count browsers. A page that asks for neither gets no cookie, and its lines have neither field.
 //! - An error the server cannot mend: a handler returns `Result<_, telemetry::Error>`, and `?` keeps the error and
 //!   its stack, logged once, at severity ERROR, as the request is answered 500; or `telemetry::error(&err)` where
 //!   it is caught outside a request, as in a job.

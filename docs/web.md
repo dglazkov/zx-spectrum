@@ -77,7 +77,8 @@ web/
   tests/run.mjs                the page test in Chrome, on crux's harness;  shot.mjs a picture;  smoke.mjs a running server
   tests/harness.mjs            what its parts share: the tapes it makes, the recordings, the page opened, the machine read
   tests/page/                  its suite.mjs and its parts, a file an area: machine, keys, tapes, library, state, phone,
-                               language, telemetry; a change to one file runs its groups alone
+                               language, telemetry (the feedback card); a change to one file runs its groups alone
+  tests/usage/                 what the page counts, each thing done and heard, in a reader's Chrome
   tests/build.mjs              the production build, served by the server, with the smoke test's checks
   tests/wasm/wasm.spec.ts      the module in Node, held to the native build;  nerd-reporter.mjs its parts to nerd
   tests/wasm/games/            each card held to its game on the module (helpers.ts; saboteur.spec.ts, ...): its route
@@ -685,7 +686,8 @@ The ROM's own power-on (the RAM test, then the copyright) goes on beneath it.
 gzip; hashed `/assets/` immutable for a year, `/fonts/` a week, the rest as `Dir` sends them, five minutes), with no
 path from a URL to the disk; nerd's widget at `/nerd-feedback.js` (`index.html` loads it itself, first in its
 `<head>`); each page's load measured (crux's `load`, its tag at the end of each page's `<head>`, views `home` and
-`how`); and `/nerd/event` and `/nerd/feedback` (crux's `telemetry`). In front of them, `src/pass.rs` passes two
+`how`); what people do on each page counted (crux's `usage`, its script inline before that tag, with `usage.json`, the
+list, at the repository's root: `src/telemetry.ts` says what each is, `crux/usage/GUIDE.md` how to add one); and `/nerd/event` and `/nerd/feedback` (crux's `telemetry`). In front of them, `src/pass.rs` passes two
 prefixes through, streamed, nothing kept on disk:
 
 | Prefix | To | Paths | Cap | Timeout | Cache |
@@ -724,7 +726,7 @@ is not answered from it (the page does not ask). Every shelf game in it is as ZX
 file (`nerd test zxdb-dump`, which asks the server's own search: `app zxdb INDEX PATH`). The dev server
 (`vite.config.ts`) starts the same server beside it (`app.mjs`) and passes it `/archive/`, `/zxinfo/`, `/nerd/` and
 `/nerd-feedback.js`, rather than keeping a copy of it in JavaScript: one pass-through, which the page test's part with
-ZXInfo down goes through. `cargo run -p app -- web/dist` serves a build (PORT or 8080), and stops on SIGTERM after
+ZXInfo down goes through. The usage's script it puts in its pages itself, as they are asked for. `cargo run -p app -- web/dist` serves a build (PORT or 8080), and stops on SIGTERM after
 what is in flight. The image (`Dockerfile`, from crux's `crux/wasm/Dockerfile.wasm`) runs it on distroless, the index
 beside it, with no Node. Its tests: `nerd test server` (`crates/app/tests/`).
 
@@ -809,8 +811,9 @@ code) is already the bar and the set with its tube dark, which the page then swi
 | `wasm` | crates/wasm's 13 tests of its C interface, natively; then the module in Node (`tests/wasm/`: the module's parts, and each card's, `tests/wasm/games/`) | 30 s |
 | `server` | the server's Rust tests (`crates/app/tests/`): the pass-through against origins of their own, the ZXDB's index, the binary on a built directory | 2 s |
 | `web-types` | `tsc --noEmit` (TypeScript 7), strict, over src, vite.config.ts, app.d.mts | 1 s |
-| `web-unit` | Vitest, 148 tests in 20 files (below) | 6 s |
-| `web-page` | Chrome (crux's part chrome, `CHROME` with `CHROME_ARGS`, WebGL on the GPU) on the real machine, 43 parts, 4 at a time | 40 s |
+| `web-unit` | Vitest, 146 tests in 19 files (below) | 6 s |
+| `web-page` | Chrome (crux's part chrome, `CHROME` with `CHROME_ARGS`, WebGL on the GPU) on the real machine, 42 parts, 4 at a time | 40 s |
+| `web-usage` | each thing `usage.json` lists done in a reader's Chrome and heard on its way to the server, and a game's time of play as the page is left (`tests/usage/`) | 20 s |
 | `web-build` | the production build (vite build, the module as tested), served by the server on a port of its own, with the smoke test's checks but those needing the network (`tests/build.mjs`) | 8 s |
 
 **wasm**. Natively (`crates/wasm/src/tests.rs`): a model out of range is a null handle and a null handle is harmless;

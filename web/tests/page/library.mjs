@@ -15,10 +15,16 @@ const overlay = (page) =>
     return { shown: !o.hidden, mode: o.querySelector('.ov-mode')?.textContent, caps: [...o.querySelectorAll('.ov-row kbd')].map((k) => k.textContent), button: document.querySelector('.controls-button').getAttribute('aria-expanded') };
   });
 
-test('Saboteur from the library: searched, fetched, loaded flat out to its £100 REWARD screen, with its inlay, manual and card; its Start button to play, and the controls over the screen', { covers: [...LIBRARY, 'fixtures.txt', 'web/src/telemetry.ts', 'web/src/ui/deck.ts', 'web/src/keyboard/keyboard.ts'] }, async ({ page }) => {
+test('Saboteur from the library: searched, fetched, loaded flat out to its £100 REWARD screen, with its inlay, manual and card; its Start button to play, and the controls over the screen', { covers: [...LIBRARY, 'fixtures.txt', 'web/src/telemetry.ts', 'usage.json', 'crux/usage/nerd-usage.js', 'web/src/ui/deck.ts', 'web/src/keyboard/keyboard.ts'] }, async ({ page }) => {
   if (!SABOTEUR_ZIP) throw new Skip('no saboteur.tzx.zip in the fixture cache');
   await open(page, { storage: { ...SHARP, loading: 'accelerated' }, realSaboteur: true });
   await wait(page, 500);
+  // What the page counts, as it says it to crux's script (which sends nothing in a Chrome that automation drives).
+  await page.evaluate(() => {
+    const { hit } = window.nerdUsage;
+    window.counted = [];
+    window.nerdUsage.hit = (name, more) => (window.counted.push({ name, ...more }), hit(name, more));
+  });
   await page.fill('.search', 'saboteur');
   await page.press('.search', 'Enter');
   await page.waitForFunction(() => document.querySelector('.library-status')?.textContent?.includes('found'));
@@ -71,12 +77,11 @@ test('Saboteur from the library: searched, fetched, loaded flat out to its £100
   // Play has begun: the controls over the screen, as the keys chosen press them (how long, and all else of them: the next part).
   const first = await overlay(page);
   assert(first.shown && first.mode === 'Keys' && ['N', 'M', 'A', 'Z', 'Space'].every((k) => first.caps.includes(k)), `the controls when play began: ${JSON.stringify(first)}`);
-  // What nerd was told (web/src/telemetry.ts): a game found by searching, its play begun by the Start button, and, as
+  // What was counted (web/src/telemetry.ts): a game found by searching, its play begun by the Start button, and, as
   // the page goes, how long it was played.
   await wait(page, 1000);
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
-  await wait(page, 100);
-  const told = page.nerd.filter((n) => n.path === '/nerd/event').map((n) => n.body);
+  const told = await page.evaluate(() => window.counted);
   const names = told.map((b) => [b.name, b.kind].filter(Boolean).join(' '));
   assert(JSON.stringify(names) === JSON.stringify(['game.loaded search', 'game.started button', 'game.played']), `the events: ${JSON.stringify(names)}`);
   assert(told[1].ms > 0 && told[2].ms >= 1_000, `game.started after ${told[1].ms} ms, played ${told[2].ms} ms`);
@@ -114,7 +119,7 @@ test('the controls over the screen go by themselves after their few seconds; F3 
   return `${first.caps.join(' ')}, then ${asked.caps.join(' ')}`;
 });
 
-test('with ZXInfo down (its nginx’s 502 for every path), Saboteur is found in the ZXDB’s own index and loads, and a link to a game not on the shelf (?game=2514) opens from it', { covers: [...LIBRARY, 'web/zxdb.mjs', 'web/tools/zxdb-index.mjs', 'crates/app', 'crux/server', 'crux/telemetry', 'crux/load'] }, async ({ page, context }) => {
+test('with ZXInfo down (its nginx’s 502 for every path), Saboteur is found in the ZXDB’s own index and loads, and a link to a game not on the shelf (?game=2514) opens from it', { covers: [...LIBRARY, 'web/zxdb.mjs', 'web/tools/zxdb-index.mjs', 'crates/app', 'crux/server', 'crux/telemetry', 'crux/load', 'crux/usage/Cargo.toml', 'crux/usage/src'] }, async ({ page, context }) => {
   // The page's ZXDB requests go to the server, as they do when deployed; its ZXInfo is the harness's stand-in.
   const through = (page) => page.route('**/zxinfo/v5/**', (r) => r.continue());
   const asked = zxinfo.asked.length;

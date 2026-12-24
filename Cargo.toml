@@ -18,6 +18,7 @@ members = [
   "crux/telemetry",
   "crux/widget",
   "crux/load",
+  "crux/usage",
   "crux/wasm",
 ]
 
@@ -34,12 +35,13 @@ tape = { path = "crates/tape" }
 snapshot = { path = "crates/snapshot" }
 unzip = { path = "crates/unzip" }
 spectrum = { path = "crates/spectrum" }
-# Where each of crux's parts is, for the server and for a part that depends on another (crux/widget and crux/load on
-# server; crux/server's and crux/load's tests on the rest).
+# Where each of crux's parts is, for the server and for a part that depends on another (crux/widget, crux/load and
+# crux/usage on server; crux/server's and crux/load's tests on the rest).
 server = { path = "crux/server" }
 telemetry = { path = "crux/telemetry" }
 widget = { path = "crux/widget" }
 load = { path = "crux/load" }
+usage = { path = "crux/usage" }
 # Inflate and deflate, in Rust alone (no C), so that it compiles to WebAssembly as it is: zip archives, CSW
 # tapes, SZX snapshots, PNG screenshots.
 miniz_oxide = "0.8"

@@ -57,12 +57,12 @@ limit = "5m"
 # The server (crates/app, docs/web.md), on crux's parts: the pass-through against an origin of each test's own, what it
 # lets through and refuses, its limits and its times, a client that stops reading let go of, what goes wrong said once
 # at its severity, a client asking too often; with ZXInfo down, the answers from the ZXDB's own index, and its search;
-# and the binary itself on a built directory: both pages with the load's tag, the widget once, the fonts' cache, and
+# and the binary itself on a built directory: both pages with the load's tag and the usage's script, the widget once, the fonts' cache, and
 # nerd's paths as crux's telemetry prints them. A second or two, once built.
 [[test]]
 name = "server"
 run = "CARGO_TARGET_DIR=target/app cargo test -q --locked -p app"
-covers = ["crates/app/**", "crux/server/**", "crux/telemetry/**", "crux/widget/**", "crux/load/**", "web/tests/fixtures/zxinfo/search-saboteur.json", "Cargo.toml", "Cargo.lock"]
+covers = ["crates/app/**", "crux/server/**", "crux/telemetry/**", "crux/widget/**", "crux/load/**", "crux/usage/Cargo.toml", "crux/usage/src/**", "crux/usage/nerd-usage.js", "usage.json", "web/tests/fixtures/zxinfo/search-saboteur.json", "Cargo.toml", "Cargo.lock"]
 limit = "3m"
 
 # The machine as the browser runs it (crates/wasm, docs/web.md): its C interface natively (every call, its errors and
@@ -149,16 +149,28 @@ limit = "1m"
 # page never runs: a take of crux that changes only them runs no part (#29). What runs every part is crux/chrome's
 # harness and launch, which every part runs on, and which only nerd's takes of crux's chrome change: such a take is the
 # new harness tried on every part, which is what it is for, so it runs them all on purpose (#35). Since the suite was
-# held granular (#27), every other change narrows: crux/server/src/lib.rs runs 1 part of 43, crux/widget 2. Of crux/chrome
+# held granular (#27), every other change narrows: crux/server/src/lib.rs runs 1 part of 42, crux/widget 2. Of crux/chrome
 # now, its harness runs one part of each group (crux's sampling), 11 of 43. Cargo.lock runs all only where what changed in
 # it reaches the machine's module or the tool that builds it; else the parts of the server's members it reaches, by their
 # Cargo.toml (3 for a take of crux's widget), or none (suite.mjs's narrow, #42). crux's Dockerfiles are not the page's.
 [[test]]
 name = "web-page"
 run = "cd web && sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/run.mjs page"
-covers = ["web/src/**", "!web/src/**/*.test.ts", "web/index.html", "web/public/**", "web/tests/run.mjs", "web/tests/harness.mjs", "web/tests/page/**", "crux/chrome/**", "!crux/chrome/standin/**", "!crux/chrome/*.test.mts", "web/tests/fixtures/**", "web/vite.config.ts", "web/app.mjs", "crates/app/**", "crux/server/**", "crux/telemetry/**", "crux/widget/**", "crux/load/**", "crux/wasm/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "web/package-lock.json", "roms/**", "crates/wasm/src/**", "crates/wasm/Cargo.toml", "crates/spectrum/src/**", "crates/z80/src/**", "crates/audio/src/**", "crates/ay/src/**", "crates/tape/src/**", "crates/snapshot/src/**", "crates/unzip/src/**", "Cargo.toml", "Cargo.lock", "scripts/build-wasm.sh", "fixtures.txt", "!web/src/how/**", "!web/src/fonts/plex-mono-*", "!web/src/fonts/*.txt", "!crates/**/tests.rs", "!crux/**/tests/**", "!crux/**/tests.rs", "!crux/**/examples/**", "!crux/**/*.test.mts", "!crux/chrome/dies.mts", "!crux/chrome/report.mjs", "!crux/**/Dockerfile.*"]
+covers = ["web/src/**", "!web/src/**/*.test.ts", "web/index.html", "web/public/**", "web/tests/run.mjs", "web/tests/harness.mjs", "web/tests/page/**", "crux/chrome/**", "!crux/chrome/standin/**", "!crux/chrome/*.test.mts", "web/tests/fixtures/**", "web/vite.config.ts", "web/app.mjs", "crates/app/**", "crux/server/**", "crux/telemetry/**", "crux/widget/**", "crux/load/**", "crux/usage/Cargo.toml", "crux/usage/src/**", "crux/usage/nerd-usage.js", "usage.json", "crux/wasm/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "web/package-lock.json", "roms/**", "crates/wasm/src/**", "crates/wasm/Cargo.toml", "crates/spectrum/src/**", "crates/z80/src/**", "crates/audio/src/**", "crates/ay/src/**", "crates/tape/src/**", "crates/snapshot/src/**", "crates/unzip/src/**", "Cargo.toml", "Cargo.lock", "scripts/build-wasm.sh", "fixtures.txt", "!web/src/how/**", "!web/src/fonts/plex-mono-*", "!web/src/fonts/*.txt", "!crates/**/tests.rs", "!crux/**/tests/**", "!crux/**/tests.rs", "!crux/**/examples/**", "!crux/**/*.test.mts", "!crux/chrome/dies.mts", "!crux/chrome/report.mjs", "!crux/**/Dockerfile.*"]
 inputs = ["web/src/emulator/zx.wasm"]
 limit = "3m"
+
+# What the page counts of what people do on it (usage.json, on crux's part usage), in a reader's Chrome, as the script
+# counts nothing in one that automation drives (web/tests/usage/, a suite beside page/, served and answered as it is, but
+# for nerd's paths, which reach the server): each thing the list has, done as a person does it, heard on its way and
+# answered 204, naming no game; and a game played, the page left by a link, and its time of play heard. Two parts, one
+# at a time, about 20 s. Its covers are where the page knows that a thing happened, and what sends it.
+[[test]]
+name = "web-usage"
+run = "cd web && sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/run.mjs usage"
+covers = ["usage.json", "crux/usage/nerd-usage.js", "crux/usage/heard.ts", "crux/usage/src/lib.rs", "crux/telemetry/src/**", "crux/widget/**", "crux/chrome/launch.ts", "crux/chrome/harness.ts", "web/tests/usage/**", "web/tests/page/suite.mjs", "web/tests/harness.mjs", "web/tests/run.mjs", "web/index.html", "web/how.html", "web/vite.config.ts", "web/app.mjs", "web/src/app.ts", "web/src/main.ts", "web/src/telemetry.ts", "web/src/state/**", "web/src/library/*.ts", "web/src/library/games/manic-miner.ts", "crates/app/src/lib.rs", "!web/src/**/*.test.ts", "!crux/**/tests.rs", "!crux/**/tests/**", "!crux/**/examples/**"]
+inputs = ["web/src/emulator/zx.wasm"]
+limit = "2m"
 
 # The page built for production (vite build, with the module the tests ran) and served by the production server
 # (crates/app, by web/app.mjs), with
@@ -172,7 +184,7 @@ limit = "3m"
 [[test]]
 name = "web-build"
 run = "cd web && sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/build.mjs"
-covers = ["web/src/**", "!web/src/**/*.test.ts", "web/index.html", "web/how.html", "web/public/**", "web/vite.config.ts", "web/tsconfig.json", "web/app.mjs", "crates/app/**", "!crates/app/tests/**", "crux/server/**", "crux/telemetry/**", "crux/widget/**", "crux/load/**", "!crux/load/load.ts", "crux/wasm/**", "!crux/**/tests/**", "!crux/**/tests.rs", "!crux/**/examples/**", "!crux/**/*.test.mts", "!crux/**/Dockerfile.*", "web/package.json", "web/package-lock.json", "web/tests/build.mjs", "web/tests/smoke.mjs", "crux/chrome/launch.ts", "crux/chrome/package.json", "crux/chrome/package-lock.json", "crux/chrome/ready.sh", "roms/**", "scripts/build-wasm.sh", "Cargo.toml", "Cargo.lock"]
+covers = ["web/src/**", "!web/src/**/*.test.ts", "web/index.html", "web/how.html", "web/public/**", "web/vite.config.ts", "web/tsconfig.json", "web/app.mjs", "crates/app/**", "!crates/app/tests/**", "crux/server/**", "crux/telemetry/**", "crux/widget/**", "crux/load/**", "!crux/load/load.ts", "crux/usage/Cargo.toml", "crux/usage/src/**", "crux/usage/nerd-usage.js", "usage.json", "crux/wasm/**", "!crux/**/tests/**", "!crux/**/tests.rs", "!crux/**/examples/**", "!crux/**/*.test.mts", "!crux/**/Dockerfile.*", "web/package.json", "web/package-lock.json", "web/tests/build.mjs", "web/tests/smoke.mjs", "crux/chrome/launch.ts", "crux/chrome/package.json", "crux/chrome/package-lock.json", "crux/chrome/ready.sh", "roms/**", "scripts/build-wasm.sh", "Cargo.toml", "Cargo.lock"]
 inputs = ["web/src/emulator/zx.wasm"]
 limit = "2m"
 
@@ -209,5 +221,5 @@ when = ["deploy"]
 baseline = "probe/speed.json"
 
 [crux]
-commit = "4b2dcf206fc2d7bf8f101b63010c5bb62e000a03"
-parts = ["server", "telemetry", "widget", "load", "probe", "wasm", "chrome"]
+commit = "d56f71f93c7427b0a5943a8132e0e4791fbcd924"
+parts = ["server", "telemetry", "widget", "load", "probe", "wasm", "chrome", "usage"]

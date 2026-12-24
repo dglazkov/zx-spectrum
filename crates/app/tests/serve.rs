@@ -1,5 +1,5 @@
 //! The server as the image runs it (the binary, on a built directory of the test's own): the page and the build log
-//! handed out, each with the load's tag, the widget loaded once, the fonts kept a week, no cross-origin isolation; and
+//! handed out, each with the load's tag and the script that counts what usage.json lists, the widget loaded once, the fonts kept a week, no cross-origin isolation; and
 //! nerd's paths, /nerd/event and /nerd/feedback, as crux's telemetry prints them, ported from the block "nerd's paths"
 //! of web/tests/server.test.mjs.
 
@@ -125,7 +125,7 @@ async fn leaves_every_other_path_to_the_page_its_spellings_with_them() {
 }
 
 #[tokio::test]
-async fn hands_out_both_pages_each_load_measured_the_widget_once_and_no_isolation() {
+async fn hands_out_both_pages_each_load_measured_what_people_do_counted_the_widget_once_and_no_isolation() {
     let s = start();
     for (path, view) in [("/", "home"), ("/index.html", "home"), ("/how.html", "how")] {
         let res = reqwest::get(format!("{}{path}", s.base)).await.unwrap();
@@ -137,6 +137,10 @@ async fn hands_out_both_pages_each_load_measured_the_widget_once_and_no_isolatio
         let tag = format!("<script data-view=\"{view}\">");
         let at = html.find(&tag).unwrap_or_else(|| panic!("{path}: no load tag for {view}"));
         assert!(html[at..].find("</script></head>").is_some(), "{path}: the load's tag is not at the end of the head");
+        // What people do, counted by the one list, after the widget and before the page's end of the head.
+        let usage = format!("<script>{}</script>{tag}", usage::script(app::USAGE));
+        assert_eq!(html.matches(&usage).count(), 1, "{path}: the script of usage.json is not there once, before the load's tag");
+        assert!(html.find("/nerd-feedback.js").is_none_or(|widget| widget < at - usage.len()), "{path}: the widget is after it");
         let widgets = html.matches("/nerd-feedback.js").count();
         assert_eq!(widgets, if view == "home" { 1 } else { 0 }, "{path}: the widget is loaded {widgets} times");
     }

@@ -1,0 +1,20 @@
+{
+  "probes": [
+    { "name": "page.opened", "title": "Opened the page", "on": "open" },
+    { "name": "inline.opened", "title": "Opened the page with the script inline", "on": "open", "page": "/inline/" },
+    { "name": "button.pressed", "title": "Pressed a button", "on": "click .press" },
+    { "name": "button.presses", "title": "Each press of a button", "on": "click .press", "count": "every" },
+    { "name": "knob.turned", "title": "Turned a knob", "on": "input input[type='range']" },
+    { "name": "thing.made", "title": "Made a thing", "on": "code" },
+    { "name": "thing.kept", "title": "Kept a thing", "on": "code", "count": "every" },
+    { "name": "sound.played", "title": "Listened", "on": "code", "count": "time" },
+    { "name": "recordings.heard", "title": "Dawn heard recordings", "on": "code", "count": "every" },
+    { "name": "recordings.unheard", "title": "Dawn couldn't hear recordings", "on": "code", "count": "every" },
+    { "name": "turn.ended", "title": "An agent's turn ended", "on": "code", "count": "every" },
+    { "name": "proposal.kept", "title": "Kept a proposal", "on": "code", "count": "every" },
+    { "name": "proposal.dropped", "title": "Dropped a proposal", "on": "code", "count": "every" }
+  ],
+  "funnels": [
+    { "title": "From opening the page to keeping a thing", "steps": ["page.opened", "button.pressed", "thing.kept"] }
+  ]
+}

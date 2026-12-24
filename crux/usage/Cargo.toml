@@ -1,0 +1,21 @@
+[package]
+name = "usage"
+version = "0.1.0"
+# Its own, not the workspace's: a product takes this directory as it is (crux.toml).
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "What people do on a product's pages, counted as its usage.json lists it: the script with the list, the hash a page's policy allows it by, and the check of the list."
+
+[dependencies]
+base64 = "0.22"
+ring = "0.17"
+serde_json = "1"
+# The part server, where the product's workspace says it is, as the part load has it.
+server = { workspace = true }
+
+[dev-dependencies]
+# The page usage.test.mts opens in Chrome (examples/page.rs): served by the part server, sending to the part telemetry.
+axum = { version = "0.8", default-features = false }
+telemetry = { workspace = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

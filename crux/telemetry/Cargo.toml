@@ -9,11 +9,13 @@ description = "What a product's server records of its use, as nerd reads it (ner
 
 [features]
 default = ["routes"]
-routes = ["dep:axum"]
+routes = ["dep:axum", "dep:getrandom"]
 
 [dependencies]
 # tokio, for the socket's address (ConnectInfo), which the part server already builds with.
 axum = { version = "0.8", default-features = false, features = ["tokio"], optional = true }
+# A browser's ID (crux#760), drawn as the part auth draws a session's.
+getrandom = { version = "0.2", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

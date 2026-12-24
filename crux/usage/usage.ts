@@ -1,0 +1,256 @@
+// What people do on a page, counted as the project's usage.json lists it (crux#761): each thing it lists is a probe,
+// and each time one goes off is an event, posted to /nerd/event, which the part telemetry prints a line each. GUIDE.md
+// says how a project uses it; what follows is what a change here must keep.
+//
+// - A page that opens is a visit, its ID drawn here and kept in memory alone: every post says it in its query. A post
+//   asks the server for the browser's ID (&browser=1), which the server keeps in a cookie no script can read, but where
+//   the browser's time zone is Europe's or names no place. This script stores nothing.
+// - The first event goes at once, by fetch, and the rest wait for its answer, so that a first visit is given one ID:
+//   two posts out at once with no cookie yet would be given two. So a beacon sent before an ask was answered doesn't
+//   ask; its visit is known by its first event. After that, one post at a time, what has gathered goes 5 seconds after
+//   the first of it, in lists of up to 16, as many as the server takes of one body; and by beacon as the page is hidden
+//   or left.
+// - An event counted while the page is hidden or being left goes at once, by beacon, as nothing may run after it. The
+//   page's own listener of visibilitychange or pagehide may run after this script's, whose last list is out by then
+//   (crux#766). It goes in a microtask, which runs as that listener returns, so that all one listener counts is one
+//   post: the part telemetry takes 60 a minute.
+// - `open` goes off as the page is first shown, not as it is opened in a background tab or rendered ahead.
+// - A selector is matched along the event's composed path, by one listener on the document, as the event comes in, so
+//   that it reaches into open shadow roots and a page that stops the event is counted all the same.
+// - A probe counted by time adds up the time between on and off, and sends what it has added every 5 minutes, as the
+//   page is hidden or left, and as it goes off in a hidden page. No one stretch is over 6 minutes, as that timer never
+//   lets one be: more is a machine that slept, or a page the browser froze.
+// - At most 200 events a visit. A failed post is dropped without a word: a page never slows or breaks for a count.
+// - Nothing is sent where navigator.webdriver is true, as the part load has it, but a wrong call is said there too, so
+//   that a test of the page hears it: crux's harness fails a test on console.error. Neither a kind nor a number is
+//   ever in what it says, as either may be a person's.
+//
+// nerd-usage.js is this, built by the part's own esbuild, of its lock, in this directory: `sh ready.sh &&
+// node_modules/.bin/esbuild usage.ts --minify --format=iife --target=es2020 --outfile=nerd-usage.js`, which
+// usage.test.mts checks. It defines nerdUsage; the crate adds nerdUsage.start(LIST) after it.
+
+/** One of usage.json's probes, as far as a page needs it. */
+type Probe = { name: string; on: string; count?: "visit" | "every" | "time"; page?: string };
+/** What goes with a hit: of which kind, how many, and how long in milliseconds. */
+type More = { kind?: string; n?: number; ms?: number };
+
+declare global {
+  interface Window {
+    nerdUsage: {
+      start(list: { probes: Probe[] }): void;
+      hit(name: string, more?: More): void;
+      during(name: string, on: boolean): void;
+    };
+  }
+}
+
+/** A kind as nerd keeps one: the server leaves any other out. */
+const KIND = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+/** The most events in one post, as the part telemetry takes them. */
+const LIST = 16;
+/** The places of Europe whose time zones aren't named Europe/, by both names where a zone has two; those of its
+ * countries' regions far from it, where its law holds too, among them. */
+const EUROPE =
+  /^(Europe|Etc)\/|^(Arctic\/Longyearbyen|Atlantic\/(Azores|Canary|Fae?roe|Jan_Mayen|Madeira|Reykjavik)|Asia\/(Famagusta|Istanbul|Nicosia)|Africa\/Ceuta|America\/(Cayenne|Guadeloupe|Marigot|Martinique)|Indian\/(Mayotte|Reunion))$/;
+
+// Named once, as the minifier keeps every "document" whole.
+const doc = document;
+const now = () => performance.now();
+const hidden = () => doc.visibilityState == "hidden";
+
+const visit = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
+/** The time zone, a place: one with no slash, as UTC, CET or none, names no place. */
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+const asks = zone.includes("/") && !EUROPE.test(zone);
+
+const probes = new Map<string, Probe>();
+/** Each kind of a probe that has gone off, of those counted once a visit. */
+const had = new Set<string>();
+/** The probes counted by time: what each has added and not sent, and since when it is on, where it is. */
+const clocks = new Map<string, { ms: number; since?: number }>();
+
+let left = 200;
+const queue: ({ name: string } & More)[] = [];
+/** The first event has gone; a post is out; the next is timed. */
+let begun = false, out = false, timed = false;
+/** The page is being left, which pagehide says, in Chrome before the page is hidden; and what is queued goes by beacon
+ * as the code that runs now returns. */
+let going = false, soon = false;
+/** The server has answered a post, so that a browser that keeps an ID has it; an ask is out that isn't answered. */
+let settled = false, unsure = false;
+
+const wrong = (name: string, why: string) => console.error(`nerdUsage: ${name} ${why}`);
+const tell = (name: string) => (window as { nerdFeedback?: { event(name: string): void } }).nerdFeedback?.event(name);
+
+/** What the next list is posted with, and where. */
+function next(): [string, string] {
+  const to = "/nerd/event?visit=" + visit + (asks && !unsure ? "&browser=1" : "");
+  unsure = !settled;
+  return [to, JSON.stringify(queue.splice(0, LIST))];
+}
+
+const send = ([to, body]: [string, string]) =>
+  fetch(to, { method: "POST", keepalive: true, body }).then((r) => r.ok, () => false);
+
+/** Posts what has gathered, a list at a time. */
+async function post() {
+  out = true;
+  for (let due = queue.length; due > 0 && queue.length; due -= LIST) {
+    settled = (await send(next())) || settled;
+    unsure = false;
+  }
+  out = false;
+  gather();
+}
+
+/** Has what is in the queue posted in 5 seconds, unless a post is out, which sees to it as it is answered. */
+function gather() {
+  if (out || timed || !queue.length) return;
+  timed = true;
+  setTimeout(() => {
+    timed = false;
+    if (!out) post();
+  }, 5e3);
+}
+
+function put(event: { name: string } & More) {
+  if (navigator.webdriver || !left) return;
+  left--;
+  queue.push(event);
+  if (begun) return going || hidden() ? last() : gather();
+  begun = true;
+  post();
+}
+
+/** Posts all there is by beacon, once what runs now has returned. */
+function last() {
+  if (soon) return;
+  soon = true;
+  queueMicrotask(() => {
+    soon = false;
+    beacon();
+  });
+}
+
+function beacon() {
+  while (queue.length) {
+    const list = next();
+    if (!navigator.sendBeacon?.(...list)) send(list);
+  }
+}
+
+/** The page is hidden or left: all there is goes now, by beacon, as it may never run again. */
+function leave() {
+  begun = true;
+  times();
+  beacon();
+}
+
+/** Whether the page is one the probe counts on: "/" is the front page alone, as every path begins so (crux#766). */
+const here = ({ page }: Probe) => !page || (page == "/" ? location.pathname == page : location.pathname.startsWith(page));
+
+/** A probe goes off. */
+function count(probe: Probe, { kind, n, ms }: More = {}) {
+  if (!here(probe)) return;
+  const { name } = probe;
+  if (kind != null && !KIND.test(kind)) {
+    wrong(name, "has a kind that isn't lower-case letters, digits, dots, dashes and underscores, 64 at most: counted without it");
+    kind = undefined;
+  }
+  if (probe.count != "every") {
+    const once = name + " " + kind;
+    if (had.has(once)) return;
+    had.add(once);
+  }
+  tell(name);
+  put({ name, kind, n: Number.isFinite(n) ? n : undefined, ms: ms! >= 0 && ms! < Infinity ? Math.round(ms!) : undefined });
+}
+
+/** The probe a call names, or nothing where the list doesn't allow the call, which is said. */
+function called(name: string, timing: boolean): Probe | void {
+  const probe = probes.get(name);
+  if (!probe) return wrong(name, "isn't in usage.json");
+  if (probe.on != "code") return wrong(name, `goes off on ${probe.on}, not by a call`);
+  if ((probe.count == "time") != timing) return wrong(name, timing ? "isn't counted by time: call hit" : "is counted by time: call during");
+  return probe;
+}
+
+/** Adds the time since the clock was last read, where it is on. */
+function read(clock: { ms: number; since?: number }) {
+  if (clock.since === undefined) return;
+  const at = now();
+  clock.ms += Math.min(at - clock.since, 36e4);
+  clock.since = at;
+}
+
+/** Sends the time each clock has added. */
+function times() {
+  for (const [name, clock] of clocks) {
+    read(clock);
+    const ms = Math.round(clock.ms);
+    if (ms < 1) continue;
+    clock.ms -= ms;
+    put({ name, ms });
+  }
+}
+
+window.nerdUsage ||= {
+  start(list) {
+    if (probes.size) return;
+    const opens: Probe[] = [];
+    const watched: [string, string, Probe][] = [];
+    for (const probe of list.probes) {
+      probes.set(probe.name, probe);
+      if (probe.on == "open") opens.push(probe);
+      const [, type, selector] = /^(click|input) (.+)$/.exec(probe.on) || [];
+      if (!type) continue;
+      try {
+        doc.createDocumentFragment().querySelector(selector);
+        watched.push([type, selector, probe]);
+      } catch {
+        wrong(probe.name, `has a selector no browser can read: ${selector}`);
+      }
+    }
+    for (const type of ["click", "input"]) {
+      doc.addEventListener(type, (e) => {
+        for (const [on, selector, probe] of watched) {
+          const at = on == type && (e.composedPath() as Element[]).find((node) => node.matches?.(selector));
+          if (at) count(probe, { kind: at.getAttribute("data-usage-kind") ?? undefined });
+        }
+      }, true);
+    }
+    const shown = () => {
+      if (!hidden() && !(doc as { prerendering?: boolean }).prerendering) opens.splice(0).forEach((probe) => count(probe));
+    };
+    doc.addEventListener("prerenderingchange", shown);
+    doc.addEventListener("visibilitychange", () => (hidden() ? leave() : shown()));
+    addEventListener("pagehide", () => {
+      going = true;
+      leave();
+    });
+    // Come back to by Back, as the browser kept it.
+    addEventListener("pageshow", () => (going = false));
+    setInterval(times, 3e5);
+    shown();
+  },
+  hit(name, more) {
+    const probe = called(name, false);
+    if (probe) count(probe, more);
+  },
+  during(name, on) {
+    const probe = called(name, true);
+    if (!probe) return;
+    const clock = clocks.get(name) || { ms: 0 };
+    clocks.set(name, clock);
+    read(clock);
+    if (!on) {
+      clock.since = undefined;
+      if (hidden()) times();
+    } else if (clock.since === undefined && here(probe)) {
+      clock.since = now();
+      tell(name);
+    }
+  },
+};
+
+export {};

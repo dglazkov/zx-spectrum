@@ -47,7 +47,8 @@ impl Event {
         self.ms(took.as_millis().try_into().unwrap_or(u64::MAX))
     }
 
-    /// The event as the fields of a body sent to `/nerd/event`: those of another type are left out.
+    /// The event as the fields of a body sent to `/nerd/event`: those of another type are left out, and so is any
+    /// other field, a `visit` or a `browser` of its own among them, as the server alone says those (`Sender`).
     #[cfg(feature = "routes")]
     pub(crate) fn from_body(body: &Map<String, Value>) -> Self {
         let text = |field| body.get(field).and_then(Value::as_str).map(str::to_string);
@@ -66,6 +67,12 @@ impl Event {
     /// The line it is printed as: none where its name is not of nerd's shape, which nerd would drop; and a kind not
     /// of it is left out, as nerd leaves it out.
     pub fn line(&self) -> Option<String> {
+        self.line_from(Sender::default())
+    }
+
+    /// Its line, as `line` has it, with the visit and the browser it came from after its own fields, where the
+    /// server knows them (crux#760).
+    pub(crate) fn line_from(&self, sender: Sender) -> Option<String> {
         #[derive(Serialize)]
         struct Line<'a> {
             nerd: &'static str,
@@ -76,6 +83,10 @@ impl Event {
             n: Option<&'a Number>,
             #[serde(skip_serializing_if = "Option::is_none")]
             ms: Option<&'a Number>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            visit: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            browser: Option<&'a str>,
         }
         if !shaped(&self.name) {
             return None;
@@ -86,6 +97,8 @@ impl Event {
             kind: self.kind.as_deref().filter(|kind| shaped(kind)),
             n: self.n.as_ref(),
             ms: self.ms.as_ref(),
+            visit: sender.visit,
+            browser: sender.browser,
         };
         Some(serde_json::to_string(&line).expect("an event's line is JSON"))
     }
@@ -96,6 +109,14 @@ impl Event {
             crate::write(std::io::stdout().lock(), &line);
         }
     }
+}
+
+/// Whom a post of events came from, as the server knows it and never as a body says it: the visit its query names,
+/// and the browser the server's own cookie names (crux#760).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Sender<'a> {
+    pub(crate) visit: Option<&'a str>,
+    pub(crate) browser: Option<&'a str>,
 }
 
 /// Whether a name or a kind is of nerd's shape: short, lower case, words joined by dots, dashes or underscores, up to

@@ -1,0 +1,17 @@
+{
+  "probes": [
+    { "name": "home.opened", "title": "Opened the Spectrum", "on": "open", "page": "/" },
+    { "name": "how.opened", "title": "Opened the build log", "on": "open", "page": "/how.html" },
+    { "name": "game.loaded", "title": "Loaded a game", "on": "code", "count": "every" },
+    { "name": "game.failed", "title": "A game didn't load", "on": "code", "count": "every" },
+    { "name": "game.started", "title": "Started playing", "on": "code", "count": "every" },
+    { "name": "game.played", "title": "Finished playing", "on": "code", "count": "every" },
+    { "name": "slot.saved", "title": "Saved a moment", "on": "code", "count": "every" },
+    { "name": "slot.restored", "title": "Went back to a saved moment", "on": "code", "count": "every" },
+    { "name": "rewind.used", "title": "Rewound the game", "on": "code", "count": "every" },
+    { "name": "machine.stopped", "title": "The Spectrum stopped by itself", "on": "code", "count": "every" }
+  ],
+  "funnels": [
+    { "title": "From opening the Spectrum to playing", "steps": ["home.opened", "game.loaded", "game.started"] }
+  ]
+}

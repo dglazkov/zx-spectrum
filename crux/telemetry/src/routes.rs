@@ -7,15 +7,15 @@ use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::middleware::{from_fn, Next};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::event::{shaped, Event};
+use crate::event::{shaped, Event, Sender};
 
 /// The most a body sent to either path may be: 64 KB. A longer one is refused, 413, and nothing of it printed.
 pub const LIMIT: usize = 64 * 1024;
@@ -52,6 +52,18 @@ pub const PAGE_UP_TO: usize = 2048;
 /// address at the end of `X-Forwarded-For`.
 pub const TRUSTED_HOPS: usize = 1;
 
+/// The cookie that holds a browser's ID, which the server alone draws, sets and reads (crux#760).
+const BROWSER: &str = "nerd_browser";
+
+/// How long a browser keeps its ID, in seconds: 365 days from when it was set, never renewed.
+const BROWSER_KEEPS: u32 = 365 * 24 * 60 * 60;
+
+/// How many digits a visit's ID has, which a page draws: lowercase hexadecimal, as all of an ID is.
+const VISIT_DIGITS: usize = 16;
+
+/// How many digits a browser's ID has.
+const BROWSER_DIGITS: usize = 32;
+
 /// Where a line goes: standard output, but in the tests.
 type Print = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -76,6 +88,11 @@ fn trusted_hops_from(value: Option<&str>) -> usize {
 /// `BURST`, is answered 429, before its body is read, and printed not at all (crux#38); an IPv6 client is its /64
 /// (crux#660). Feedback is held to the widget's own limits, `WORDS_UP_TO`, `ERRORS`, `ERROR_UP_TO` and
 /// `FEEDBACK_EVENTS`, its page kept only where it is a path (crux#660).
+///
+/// `/nerd/event?visit=ID` prints `visit` last on each line of the post, where `ID` is 16 lowercase hexadecimal digits,
+/// and `/nerd/event?visit=ID&browser=1` prints `browser` after it: the ID of the cookie `nerd_browser`, or, where the
+/// request has none, one drawn at random and set by the answer. A post that does not ask has its cookie neither read
+/// nor set, and neither field is ever taken from a body (crux#760).
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     let hops = trusted_hops_from(std::env::var("TRUSTED_PROXY_HOPS").ok().as_deref());
     routes_with_hops(hops)
@@ -111,10 +128,11 @@ fn routes_to<S: Clone + Send + Sync + 'static>(
     Router::new()
         .route(
             "/nerd/event",
-            post(move |headers: HeaderMap, body: Bytes| async move {
-                let probe = driven(&headers);
-                answer(&body, |body| events(body, probe), &to)
-            })
+            post(
+                move |uri: Uri, headers: HeaderMap, body: Bytes| async move {
+                    event(uri.query().unwrap_or_default(), &headers, &body, &to)
+                },
+            )
             .route_layer(limited.clone()),
         )
         .route(
@@ -270,6 +288,81 @@ fn answer(body: &[u8], lines: impl Fn(&Value) -> Option<Vec<String>>, print: &Pr
     StatusCode::NO_CONTENT
 }
 
+/// Answers a post of events, each line of it with the visit and the browser its query asks for; the cookie of a
+/// browser's ID is set only where one was drawn, and the body is not refused.
+fn event(query: &str, headers: &HeaderMap, body: &[u8], print: &Print) -> Response {
+    let probe = driven(headers);
+    let visit = asked(query, "visit").filter(|id| hex(id, VISIT_DIGITS));
+    let browser = visit.is_some() && asked(query, "browser") == Some("1") && !probe;
+    let kept = if browser { cookie(headers) } else { None };
+    let drawn = if browser && kept.is_none() {
+        draw()
+    } else {
+        None
+    };
+    let sender = Sender {
+        visit,
+        browser: kept.or(drawn.as_deref()),
+    };
+    let status = answer(body, |body| events(body, probe, sender), print);
+    let mut response = status.into_response();
+    if let Some(id) = drawn.filter(|_| status == StatusCode::NO_CONTENT) {
+        response
+            .headers_mut()
+            .insert(header::SET_COOKIE, set(&id, headers));
+    }
+    response
+}
+
+/// What a query says of `name`, the first time it does, as it is written: an ID and a `1` need no decoding.
+fn asked<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+    query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find_map(|(said, value)| (said == name).then_some(value))
+}
+
+/// Whether `id` is `digits` lowercase hexadecimal digits.
+fn hex(id: &str, digits: usize) -> bool {
+    id.len() == digits && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The browser's ID, from its cookie: none where it has no such cookie, or none of an ID's shape. HTTP/2 may split
+/// the cookies over several headers.
+fn cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|cookies| cookies.to_str().ok())
+        .flat_map(|cookies| cookies.split(';'))
+        .filter_map(|cookie| cookie.trim().split_once('='))
+        .find_map(|(name, id)| (name == BROWSER && hex(id, BROWSER_DIGITS)).then_some(id))
+}
+
+/// A new browser's ID, from the system's random source: none where it gives nothing, and the events are then printed
+/// without one, as a count is never worth a page's error.
+fn draw() -> Option<String> {
+    let mut bytes = [0u8; BROWSER_DIGITS / 2];
+    getrandom::getrandom(&mut bytes).ok()?;
+    Some(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// The `Set-Cookie` of a new browser's ID: read by no script, sent to `/nerd/event` alone and from the site's own
+/// pages alone, and, where the request came by https, by https alone. `X-Forwarded-Proto` says how it came, as Cloud
+/// Run and the boxes' proxy set it; a product tried on this machine by http has none.
+fn set(id: &str, headers: &HeaderMap) -> HeaderValue {
+    let https = headers
+        .get("x-forwarded-proto")
+        .and_then(|proto| proto.to_str().ok())
+        .and_then(|proto| proto.split(',').next())
+        .is_some_and(|proto| proto.trim().eq_ignore_ascii_case("https"));
+    let secure = if https { "; Secure" } else { "" };
+    let cookie = format!(
+        "{BROWSER}={id}; Max-Age={BROWSER_KEEPS}; Path=/nerd/event; HttpOnly; SameSite=Strict{secure}"
+    );
+    HeaderValue::from_str(&cookie).expect("an ID's digits are a header's")
+}
+
 /// Whether the request came from a browser a probe drives: Chrome headless, as blog's probes and crux's open a page,
 /// says so in its user agent (`HeadlessChrome/154.0.0.0`), with `--headless=new` as with the old headless.
 fn driven(headers: &HeaderMap) -> bool {
@@ -280,13 +373,13 @@ fn driven(headers: &HeaderMap) -> bool {
 }
 
 /// The lines of the events of a body: one object, or a list of up to `EVENTS` of them; those nerd would drop left out,
-/// and, where a probe sent them, all.
-fn events(body: &Value, probe: bool) -> Option<Vec<String>> {
+/// and, where a probe sent them, all. Each says the `sender` of the post.
+fn events(body: &Value, probe: bool, sender: Sender) -> Option<Vec<String>> {
     let line = |body| {
         if probe {
             return None;
         }
-        Event::from_body(body).line()
+        Event::from_body(body).line_from(sender)
     };
     match body {
         Value::Object(body) => Some(line(body).into_iter().collect()),
@@ -1401,6 +1494,408 @@ mod tests {
         wait(60);
         for _ in 0..BURST - 1 {
             assert!(limit.allows("anna"));
+        }
+    }
+
+    /// An answer read whole: its status, its headers, each as it is written, and the lines printed for it.
+    type Whole = (StatusCode, Vec<String>, Vec<String>);
+
+    /// What fresh routes answer to a post to `path` with these headers, read whole.
+    async fn whole(path: &str, headers: &[(&str, &str)], body: &str) -> Whole {
+        let printed = Arc::new(Mutex::new(Vec::new()));
+        let to = printed.clone();
+        let app: Router = routes_to(
+            Arc::new(move |line: &str| to.lock().unwrap().push(line.to_string())),
+            Arc::new(Instant::now),
+            TRUSTED_HOPS,
+        );
+        whole_of(&app, &printed, path, headers, body).await
+    }
+
+    /// The same, of routes the test keeps.
+    async fn whole_of(
+        app: &Router,
+        printed: &Mutex<Vec<String>>,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Whole {
+        let before = printed.lock().unwrap().len();
+        let mut request = Request::builder().method(Method::POST).uri(path);
+        for &(name, value) in headers {
+            request = request.header(name, value);
+        }
+        let request = request.body(Body::from(body.to_string())).unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let headers = response
+            .headers()
+            .iter()
+            .map(|(name, value)| format!("{name}: {}", value.to_str().unwrap()))
+            .collect();
+        let printed = printed.lock().unwrap()[before..].to_vec();
+        (response.status(), headers, printed)
+    }
+
+    const VISIT: &str = "0123456789abcdef";
+    const KEPT: &str = "00112233445566778899aabbccddeeff";
+
+    /// The one header an answer with no body has, which axum gives it.
+    const EMPTY: &str = "content-length: 0";
+
+    /// An answer 204 that sets no cookie, its headers whole.
+    fn quiet(lines: &[&str]) -> Whole {
+        let lines = lines.iter().map(|line| line.to_string()).collect();
+        (StatusCode::NO_CONTENT, vec![EMPTY.to_string()], lines)
+    }
+
+    /// The ID of the one `Set-Cookie` an answer has, its header held whole to `s-id` of crux#759.
+    fn given(headers: &[String], secure: &str) -> String {
+        let [set, EMPTY] = &headers.iter().map(String::as_str).collect::<Vec<_>>()[..] else {
+            panic!("the cookie's header and no other: {headers:?}")
+        };
+        let id = set
+            .strip_prefix("set-cookie: nerd_browser=")
+            .and_then(|rest| rest.split(';').next())
+            .unwrap_or_else(|| panic!("no cookie: {set}"));
+        assert_eq!(id.len(), 32, "{set}");
+        assert!(
+            id.bytes().all(|b| b"0123456789abcdef".contains(&b)),
+            "{set}"
+        );
+        assert_eq!(
+            *set,
+            format!(
+                "set-cookie: nerd_browser={id}; Max-Age=31536000; Path=/nerd/event; HttpOnly; SameSite=Strict{secure}"
+            )
+        );
+        id.to_string()
+    }
+
+    #[tokio::test]
+    async fn a_visit_is_on_each_line_of_its_post() {
+        let body = r#"[{"name":"song.made","kind":"drums","n":4,"ms":18.5},{"name":"Anna.opened"},{"name":"take.kept"}]"#;
+        let cookie = format!("nerd_browser={KEPT}");
+        for headers in [vec![], vec![("cookie", cookie.as_str())]] {
+            // Only `browser=1` asks for a browser's ID.
+            for query in [
+                "visit=0123456789abcdef",
+                "a=b&visit=0123456789abcdef&",
+                "visit=0123456789abcdef&browser",
+                "visit=0123456789abcdef&browser=",
+                "visit=0123456789abcdef&browser=0",
+                "visit=0123456789abcdef&browser=true",
+            ] {
+                assert_eq!(
+                    whole(&format!("/nerd/event?{query}"), &headers, body).await,
+                    quiet(&[
+                        r#"{"nerd":"event","name":"song.made","kind":"drums","n":4,"ms":18.5,"visit":"0123456789abcdef"}"#,
+                        r#"{"nerd":"event","name":"take.kept","visit":"0123456789abcdef"}"#,
+                    ]),
+                    "{query}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_visit_not_of_its_shape_is_left_out_and_asks_for_no_browser() {
+        let cookie = format!("nerd_browser={KEPT}");
+        for visit in [
+            "",
+            "visit",
+            "visit=",
+            "visit=0123456789abcde",
+            "visit=0123456789abcdef0",
+            "visit=0123456789ABCDEF",
+            "visit=0123456789abcdeg",
+            "visit=0123456789abcde%66",
+            "visit=%220123456789abcd",
+            "Visit=0123456789abcdef",
+            "visits=0123456789abcdef",
+        ] {
+            for query in [
+                visit.to_string(),
+                format!("{visit}&browser=1"),
+                format!("browser=1&{visit}"),
+            ] {
+                for headers in [vec![], vec![("cookie", cookie.as_str())]] {
+                    assert_eq!(
+                        whole(&format!("/nerd/event?{query}"), &headers, EVENT).await,
+                        quiet(&[LINE]),
+                        "{query}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_browser_with_no_id_is_given_one_and_keeps_it() {
+        let printed = Arc::new(Mutex::new(Vec::new()));
+        let to = printed.clone();
+        let app: Router = routes_to(
+            Arc::new(move |line: &str| to.lock().unwrap().push(line.to_string())),
+            Arc::new(Instant::now),
+            TRUSTED_HOPS,
+        );
+        let ask = format!("/nerd/event?visit={VISIT}&browser=1");
+        let list = r#"[{"name":"song.made","n":4},{"name":"take.kept","ms":7}]"#;
+        let (status, headers, lines) = whole_of(&app, &printed, &ask, &[], list).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let id = given(&headers, "");
+        // One post's events all have the one ID, the one it is given.
+        let with = |id: &str| {
+            [
+                format!(
+                    r#"{{"nerd":"event","name":"song.made","n":4,"visit":"{VISIT}","browser":"{id}"}}"#
+                ),
+                format!(
+                    r#"{{"nerd":"event","name":"take.kept","ms":7,"visit":"{VISIT}","browser":"{id}"}}"#
+                ),
+            ]
+        };
+        assert_eq!(lines, with(&id));
+        // From then on it is that one, on another visit too, and the cookie is never set again.
+        let cookie = format!("nerd_browser={id}");
+        for _ in 0..3 {
+            assert_eq!(
+                whole_of(&app, &printed, &ask, &[("cookie", &cookie)], list).await,
+                (
+                    StatusCode::NO_CONTENT,
+                    vec![EMPTY.to_string()],
+                    with(&id).to_vec()
+                )
+            );
+        }
+        let next = "/nerd/event?browser=1&visit=fedcba9876543210";
+        assert_eq!(
+            whole_of(&app, &printed, next, &[("cookie", &cookie)], EVENT).await,
+            quiet(&[&format!(
+                r#"{{"nerd":"event","name":"song.made","visit":"fedcba9876543210","browser":"{id}"}}"#
+            )])
+        );
+        // Another browser gets another, as two posts do that both arrive before either is answered.
+        let (_, headers, lines) = whole_of(&app, &printed, &ask, &[], list).await;
+        let other = given(&headers, "");
+        assert_ne!(other, id);
+        assert_eq!(lines, with(&other));
+    }
+
+    #[tokio::test]
+    async fn a_browsers_id_is_read_from_its_cookie_where_it_is_of_its_shape() {
+        let ask = format!("/nerd/event?visit={VISIT}&browser=1");
+        let line = |id: &str| {
+            format!(r#"{{"nerd":"event","name":"song.made","visit":"{VISIT}","browser":"{id}"}}"#)
+        };
+        for cookies in [
+            vec![format!("nerd_browser={KEPT}")],
+            vec![format!("theme=dark; nerd_browser={KEPT}; __session=a=b")],
+            // Over HTTP/2 a browser may send each cookie in a header of its own.
+            vec!["theme=dark".to_string(), format!("nerd_browser={KEPT}")],
+            vec![format!("nerd_browser=no; nerd_browser={KEPT}")],
+        ] {
+            let headers: Vec<_> = cookies.iter().map(|c| ("cookie", c.as_str())).collect();
+            assert_eq!(
+                whole(&ask, &headers, EVENT).await,
+                quiet(&[&line(KEPT)]),
+                "{cookies:?}"
+            );
+        }
+        for cookie in [
+            "nerd_browser=".to_string(),
+            "nerd_browser".to_string(),
+            format!("nerd_browser={}", &KEPT[1..]),
+            format!("nerd_browser={KEPT}0"),
+            format!("nerd_browser={}", KEPT.to_uppercase()),
+            format!("nerd_browser={}g", &KEPT[1..]),
+            format!(r#"nerd_browser="{}""#, &KEPT[2..]),
+            format!("Nerd_Browser={KEPT}"),
+            format!("nerd_browsers={KEPT}"),
+            format!("my_nerd_browser={KEPT}"),
+        ] {
+            let (status, headers, lines) = whole(&ask, &[("cookie", &cookie)], EVENT).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{cookie}");
+            let id = given(&headers, "");
+            assert_ne!(id, KEPT, "{cookie}");
+            assert_eq!(lines, [line(&id)], "{cookie}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_cookie_is_secure_where_the_request_came_by_https() {
+        let ask = format!("/nerd/event?visit={VISIT}&browser=1");
+        for (proto, secure) in [
+            (None, ""),
+            (Some("http"), ""),
+            (Some(""), ""),
+            (Some("http, https"), ""),
+            (Some("https"), "; Secure"),
+            (Some("HTTPS"), "; Secure"),
+            (Some("https, http"), "; Secure"),
+        ] {
+            let headers: Vec<_> = proto
+                .into_iter()
+                .map(|proto| ("x-forwarded-proto", proto))
+                .collect();
+            let (_, headers, _) = whole(&ask, &headers, EVENT).await;
+            given(&headers, secure);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_visit_or_a_browser_in_a_body_is_never_printed() {
+        let own = format!(
+            r#"{{"name":"song.made","visit":"ffffffffffffffff","browser":"{}"}}"#,
+            "f".repeat(32)
+        );
+        let cookie = format!("nerd_browser={KEPT}");
+        let headers = [("cookie", cookie.as_str())];
+        for body in [own.clone(), format!("[{own}]")] {
+            for path in [
+                "/nerd/event",
+                "/nerd/event?visit=no&browser=1",
+                "/nerd/event?browser=1",
+            ] {
+                assert_eq!(
+                    whole(path, &headers, &body).await,
+                    quiet(&[LINE]),
+                    "{path} {body}"
+                );
+            }
+            assert_eq!(
+                whole(&format!("/nerd/event?visit={VISIT}"), &headers, &body).await,
+                quiet(&[r#"{"nerd":"event","name":"song.made","visit":"0123456789abcdef"}"#]),
+                "{body}"
+            );
+            assert_eq!(
+                whole(
+                    &format!("/nerd/event?visit={VISIT}&browser=1"),
+                    &headers,
+                    &body
+                )
+                .await,
+                quiet(&[
+                    r#"{"nerd":"event","name":"song.made","visit":"0123456789abcdef","browser":"00112233445566778899aabbccddeeff"}"#
+                ]),
+                "{body}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_post_not_counted_gets_no_cookie() {
+        let ask = format!("/nerd/event?visit={VISIT}&browser=1");
+        // A body refused.
+        let long = format!("[{}]", vec![EVENT; EVENTS + 1].join(","));
+        for body in ["", "not json", r#"["song.made"]"#, &long] {
+            assert_eq!(
+                whole(&ask, &[], body).await,
+                (StatusCode::BAD_REQUEST, vec![EMPTY.to_string()], vec![]),
+                "{body}"
+            );
+        }
+        let (status, headers, lines) = whole(&ask, &[], &sized(LIMIT + 1)).await;
+        assert_eq!((status, lines), (StatusCode::PAYLOAD_TOO_LARGE, vec![]));
+        assert!(
+            !headers.iter().any(|h| h.starts_with("set-cookie")),
+            "{headers:?}"
+        );
+        // A browser a probe drives.
+        for agent in HEADLESS {
+            assert_eq!(
+                whole(&ask, &[("user-agent", agent)], LOAD).await,
+                quiet(&[]),
+                "{agent}"
+            );
+        }
+        // A client over its rate.
+        let routes = Clocked::new();
+        for i in 0..=BURST {
+            let (status, headers, lines) =
+                whole_of(&routes.app, &routes.printed, &ask, &[], EVENT).await;
+            if i < BURST {
+                given(&headers, "");
+                assert_eq!((status, lines.len()), (StatusCode::NO_CONTENT, 1));
+            } else {
+                assert_eq!(
+                    (status, headers, lines),
+                    (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        vec![EMPTY.to_string()],
+                        vec![]
+                    )
+                );
+            }
+        }
+        // Feedback, which is a person's words and never counted by browser.
+        assert_eq!(
+            whole(
+                &format!("/nerd/feedback?visit={VISIT}&browser=1"),
+                &[],
+                r#"{"words":"Slow.","visit":"0123456789abcdef"}"#
+            )
+            .await,
+            quiet(&[r#"{"nerd":"feedback","words":"Slow."}"#])
+        );
+    }
+
+    /// What a post that asks for nothing is answered and prints, as it was before crux#760, byte for byte, whatever
+    /// cookie it brings: this test passes on the code before it too.
+    #[tokio::test]
+    async fn a_post_that_does_not_ask_is_as_it_was() {
+        let six = r#"[{"name":"load.ttfb","kind":"post.phone","ms":80},{"name":"load.fcp","kind":"post.phone","ms":640},{"name":"load.lcp","kind":"post.phone","ms":1830},{"name":"load.cls","kind":"post.phone","n":42},{"name":"load.inp","kind":"post.phone","ms":24},{"name":"load.ready","kind":"post.phone","ms":900}]"#;
+        let six_lines = [
+            r#"{"nerd":"event","name":"load.ttfb","kind":"post.phone","ms":80}"#,
+            r#"{"nerd":"event","name":"load.fcp","kind":"post.phone","ms":640}"#,
+            r#"{"nerd":"event","name":"load.lcp","kind":"post.phone","ms":1830}"#,
+            r#"{"nerd":"event","name":"load.cls","kind":"post.phone","n":42}"#,
+            r#"{"nerd":"event","name":"load.inp","kind":"post.phone","ms":24}"#,
+            r#"{"nerd":"event","name":"load.ready","kind":"post.phone","ms":900}"#,
+        ];
+        let cookie = format!("theme=dark; nerd_browser={KEPT}");
+        for extra in [
+            vec![],
+            vec![("cookie", cookie.as_str())],
+            vec![
+                ("cookie", "nerd_browser=no"),
+                ("x-forwarded-proto", "https"),
+            ],
+        ] {
+            for (body, lines) in [
+                (six, &six_lines[..]),
+                (KEYS[0], &[r#"{"nerd":"event","name":"prompt.seen"}"#]),
+                (
+                    KEYS[1],
+                    &[r#"{"nerd":"event","name":"tunnel.started","kind":"wing","n":3}"#],
+                ),
+                (
+                    KEYS[2],
+                    &[r#"{"nerd":"event","name":"midi.blocked","kind":"no.access","ms":12}"#],
+                ),
+                // As the fetch of `nerd machine telemetry server` sends one, which says `nerd` itself.
+                (
+                    r#"{"nerd":"event","name":"take.kept","kind":"drums","ms":18.5}"#,
+                    &[r#"{"nerd":"event","name":"take.kept","kind":"drums","ms":18.5}"#],
+                ),
+                (r#"{"name":"Anna.opened"}"#, &[]),
+                ("[]", &[]),
+            ] {
+                for path in ["/nerd/event", "/nerd/event?", "/nerd/event?v=2"] {
+                    for kind in ["application/json", "text/plain;charset=UTF-8"] {
+                        let mut headers = vec![("content-type", kind)];
+                        headers.extend(&extra);
+                        assert_eq!(
+                            whole(path, &headers, body).await,
+                            quiet(lines),
+                            "{path} {headers:?} {body}"
+                        );
+                    }
+                }
+            }
+            assert_eq!(
+                whole("/nerd/event", &extra, "not json").await,
+                (StatusCode::BAD_REQUEST, vec![EMPTY.to_string()], vec![])
+            );
         }
     }
 

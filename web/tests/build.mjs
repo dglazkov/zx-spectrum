@@ -34,15 +34,15 @@ export const PARTS = [
   { part: 'vite build', claims: ['web/src', 'web/index.html', 'web/how.html', 'web/public', ...MODULE] },
   { part: 'index.html sent tight', claims: ['web/index.html'] },
   { part: 'how.html sent tight', claims: ['web/how.html'] },
-  // The page's HTML, with the load's tag the server puts at the end of its head.
-  { part: 'the page is handed out, compressed', claims: [...SERVER, 'web/index.html', 'crux/load', 'crates/app/src/zxdb.rs'] },
+  // The page's HTML, with what the server puts at the end of its head: the usage's script, with its list, and the load's tag.
+  { part: 'the page is handed out, compressed', claims: [...SERVER, 'web/index.html', 'crux/load', 'crux/usage', 'usage.json', 'crates/app/src/zxdb.rs'] },
   { part: 'the build log is handed out at /how.html, with its sheet and its fonts', claims: [...SERVER, 'web/how.html', 'web/src/how', 'web/src/fonts'] },
   { part: 'only the archive’s game paths come through', claims: [...SERVER, 'crates/app/src/pass.rs'] },
-  // The page as a reader's browser runs it: all of it, and what the server adds to it (the load's script, the widget,
+  // The page as a reader's browser runs it: all of it, and what the server adds to it (the load's script and the usage's, the widget,
   // nerd's events, the pass-through the library asks), on crux's launch of Chrome.
   {
     part: 'the page starts the real machine in Chrome, with no errors, and it is the machine the tests passed',
-    claims: [...SERVER, 'web/src', '!web/src/how', 'web/index.html', 'web/public', ...MODULE, 'crux/load', 'crux/widget', 'crux/telemetry', 'crates/app/src/pass.rs', 'crux/chrome/launch.ts'],
+    claims: [...SERVER, 'web/src', '!web/src/how', 'web/index.html', 'web/public', ...MODULE, 'crux/load', 'crux/usage', 'usage.json', 'crux/widget', 'crux/telemetry', 'crates/app/src/pass.rs', 'crux/chrome/launch.ts'],
   },
 ];
 /** What every part stands on: how the page is built (vite and its config), the workspace's manifests (the module's and

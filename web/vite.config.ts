@@ -1,5 +1,5 @@
 /// <reference types="vitest/config" />
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineConfig, type Plugin, type ProxyOptions } from 'vite';
@@ -25,6 +25,22 @@ const serverPlugin = (): Plugin => ({
   },
 });
 
+// What people do on each page, counted (crux's part usage): its script with usage.json, the list, inline at the end of the
+// head, as the deployed server puts it in the built page (crates/app). Read as each page is asked for, by the dev server
+// alone: a build has none, and its image neither file.
+const usagePlugin = (): Plugin => ({
+  name: 'zx-usage',
+  apply: 'serve',
+  transformIndexHtml: {
+    order: 'post',
+    handler: (html) => {
+      const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8').trim();
+      const list = JSON.stringify(JSON.parse(read('../usage.json'))).replaceAll('<', '\\u003c');
+      return html.replace('</head>', () => `<script>${read('../crux/usage/nerd-usage.js')}nerdUsage.start(${list});</script></head>`);
+    },
+  },
+});
+
 // A built page as a reader is sent it: no comment, and no line's indentation, but inside a script, a style, a pre or a
 // textarea, where they are the content. The source keeps both, for whoever reads it; the reader is sent ~130 B less of
 // the emulator's page, and ~80 B less of how.html, compressed (#23: as much as crux's load script grew by).
@@ -42,7 +58,7 @@ const tightPlugin = (): Plugin => ({
 
 export default defineConfig({
   base: './',
-  plugins: [serverPlugin(), tightPlugin()],
+  plugins: [serverPlugin(), usagePlugin(), tightPlugin()],
   // The ROMs live at the repository's root (the core compiles them in); the stand-in reads the 48K's font from there.
   server: { port: 5173, fs: { allow: ['..'] } },
   preview: { port: 4173 },

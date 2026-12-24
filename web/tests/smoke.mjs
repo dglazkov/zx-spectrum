@@ -43,6 +43,7 @@ export async function smoke(url, { network = true, log = console.log, only = () 
     assert(res.ok && (res.headers.get('content-type') ?? '').startsWith('text/html'), `${res.status} ${res.headers.get('content-type')}`);
     html = await res.text();
     assert(html.includes('<div id="app">'), 'not the page');
+    assert(html.includes('nerdUsage.start({'), 'the page counts nothing: no script of usage.json');
   });
 
   if (network) await check('the archive comes through /archive', async () => {

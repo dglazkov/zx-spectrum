@@ -44,7 +44,7 @@ import { CROPS, fit } from './video/fit';
 import { palette as paletteById } from './video/palette';
 import type { Renderer } from './video/renderer';
 import { STRIPE, WIDTH as KEYBOARD_WIDTH } from './keyboard/keyboard';
-import { emit, FEEDBACK_KEY, openFeedback } from './telemetry';
+import { FEEDBACK_KEY, openFeedback } from './telemetry';
 
 /** What a loading tape is waiting for, when the page loads it by itself: the ROM to be ready for keys, then the keys typed. */
 type AutoLoad = { stage: 'boot'; since: number } | { stage: 'typing'; until: number } | null;
@@ -399,7 +399,7 @@ export class App {
     const game = this.game;
     if (game && this.tally?.key === game.key && this.tally.playing === null) {
       this.tally.playing = Date.now();
-      emit('game.started', { kind: started ? 'button' : 'hand', ms: this.tally.playing - this.tally.loaded });
+      window.nerdUsage?.hit('game.started', { kind: started ? 'button' : 'hand', ms: this.tally.playing - this.tally.loaded });
     }
     if (!game || (this.controlsShown && !started)) return;
     this.controlsShown = true;
@@ -487,7 +487,7 @@ export class App {
     this.emulator.loadState(m.state);
     this.history = m.frame;
     this.afterJump();
-    emit('rewind.used');
+    window.nerdUsage?.hit('rewind.used');
   }
 
   /** After the machine was put somewhere else in time (a moment, a save slot): nothing stale is played or pressed. */
@@ -791,7 +791,7 @@ export class App {
   private fail(e: unknown): void {
     console.error('The machine stopped:', e);
     if (this.broken) return;
-    emit('machine.stopped');
+    window.nerdUsage?.hit('machine.stopped');
     const why = (e as Error)?.message || String(e);
     this.broken = why;
     this.scheduler.speed = 'pause';
@@ -861,7 +861,7 @@ export class App {
         this.fail(e);
         return null;
       }
-      emit('game.failed', { kind: 'refused' });
+      window.nerdUsage?.hit('game.failed', { kind: 'refused' });
       // The core's reason is its own, in English: said as it is, after the page's words for what happened.
       toast(e instanceof LoadError ? m('loaderror|{why}', { why: e.message }) : m('{name} could not be loaded: {why}', { name, why: (e as Error).message }), 'error', { action: { label: m('Open another file'), run: () => this.fileInput.click() } });
       return null;
@@ -870,7 +870,7 @@ export class App {
       // A tape with nothing on it to play (the stand-in takes one): out of the deck again, and the machine left alone.
       this.emulator.tape.eject();
       this.deck.inserted(null);
-      emit('game.failed', { kind: 'refused' });
+      window.nerdUsage?.hit('game.failed', { kind: 'refused' });
       toast(m('{name} has nothing on it the deck can play: the machine was left as it was.', { name }), 'error', { action: { label: m('Open another file'), run: () => this.fileInput.click() } });
       return null;
     }
@@ -975,7 +975,7 @@ export class App {
       this.screenWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (e) {
       if ((e as Error).name === 'AbortError') return;
-      emit('game.failed', { kind: 'fetch' });
+      window.nerdUsage?.hit('game.failed', { kind: 'fetch' });
       this.fetching?.dismiss();
       this.fetching = null;
       this.library.progress(entry.id, (e as Error).message);
@@ -1001,7 +1001,7 @@ export class App {
     (shelf ? Promise.resolve(shelf) : fetchEntry(padded))
       .then((entry) => this.loadEntry(entry, 'link'))
       .catch((e: Error) => {
-        emit('game.failed', { kind: 'fetch' });
+        window.nerdUsage?.hit('game.failed', { kind: 'fetch' });
         this.fetching?.dismiss();
         toast(`ZXDB ${Number(id)}: ${e.message}`, 'error');
       });
@@ -1052,14 +1052,14 @@ export class App {
     const key = this.game?.key;
     if (!key) return;
     this.tally = { key, loaded: Date.now(), playing: null };
-    emit('game.loaded', { kind, ms: fetchMs });
+    window.nerdUsage?.hit('game.loaded', { kind, ms: fetchMs });
   }
 
   /** How long the game was played, once the person goes on from it (another game, or the page left). */
   private playEnds(): void {
     const tally = this.tally;
     this.tally = null;
-    if (tally?.playing != null) emit('game.played', { ms: Date.now() - tally.playing });
+    if (tally?.playing != null) window.nerdUsage?.hit('game.played', { ms: Date.now() - tally.playing });
   }
 
   private setGame(game: Game): void {
@@ -1159,7 +1159,7 @@ export class App {
     const s: Slot = { id: `${key}:${slot}`, game: key, slot, title: this.game?.title ?? 'BASIC', savedAt: Date.now(), state, snapshot, picture: thumbnailOf(emu.frame()) };
     const tape = this.tapeFile?.game === key ? { game: key, name: this.tapeFile.name, bytes: this.tapeFile.bytes } : null;
     const kept = await this.saves.put(s, tape);
-    emit('slot.saved', { kind: slot === 0 ? 'quick' : 'slot' });
+    window.nerdUsage?.hit('slot.saved', { kind: slot === 0 ? 'quick' : 'slot' });
     toast(kept ? slotWords(slot, 'Saved in the quick slot.', 'Saved in slot {n}.') : slotWords(slot, 'Saved in the quick slot while this page is open: this browser is keeping no site data.', 'Saved in slot {n} while this page is open: this browser is keeping no site data.'));
     await this.showSlots();
   }
@@ -1203,7 +1203,7 @@ export class App {
     this.afterJump();
     this.resize();
     toast(slotWords(slot, 'Back to the quick slot.', 'Back to slot {n}.'));
-    emit('slot.restored', { kind: slot === 0 ? 'quick' : 'slot' });
+    window.nerdUsage?.hit('slot.restored', { kind: slot === 0 ? 'quick' : 'slot' });
   }
 
   saveSnapshot(format: SnapshotFormat): void {

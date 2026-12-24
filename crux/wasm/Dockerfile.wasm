@@ -58,6 +58,8 @@ RUN cd web && npm run build -- --sourcemap false
 #   panic = "unwind"
 FROM wasm AS server
 RUN cargo build --profile server --locked -p app
+# PRODUCT: what the server is compiled with beside its src: the list of what the pages count (crux's part usage).
+COPY usage.json ./
 COPY src src
 RUN touch src/main.rs && cargo build --profile server --locked -p app && cp target/server/app /app && rm -rf target /usr/local/cargo/registry/cache
 

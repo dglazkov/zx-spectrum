@@ -60,6 +60,8 @@ RUN node tools/zxdb-index.mjs --fetch /tmp/zxdb-index.txt.gz
 FROM wasm AS server
 RUN cargo build --profile server --locked -p app
 COPY crates/app/src crates/app/src
+# What the pages count, compiled in (crates/app/src/lib.rs).
+COPY usage.json ./
 RUN touch crates/app/src/main.rs crates/app/src/lib.rs && cargo build --profile server --locked -p app && cp target/server/app /app
 
 # What runs: the server, the built page it serves and the index it answers from, on the port in PORT.

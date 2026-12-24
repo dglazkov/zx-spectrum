@@ -5,6 +5,7 @@
 //!   `/fonts/` a week, the rest as `Dir` sends them; no COOP or COEP, which the page does not need;
 //! - nerd's feedback widget in the table (`widget`), which `index.html` loads first in its `<head>` itself;
 //! - each load of a page measured (`load`), its tag at the end of each page's `<head>`: `home` and `how`;
+//! - what people do on each page, as `usage.json` lists it (`usage`), its script inline before the load's tag;
 //! - nerd's `/nerd/event` and `/nerd/feedback` (`telemetry`), merged into the router;
 //! - `/archive` and `/zxinfo/v5`, passed through to the archive and the ZXInfo API ([`pass`]), answering from the
 //!   ZXDB's own index where ZXInfo cannot ([`zxdb`]), a client that stops reading let go of once the time is up (crux's
@@ -22,6 +23,10 @@ use server::{Bytes, Dir, File, Site, Table};
 const NOT_FOUND: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
     <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Not here</title></head>\
     <body><h1>Not here</h1><p><a href=\"/\">ZX Spectrum</a></p></body></html>";
+
+/// What the pages count of what people do on them (crux/usage/GUIDE.md), which nerd reads too. One that is wrong stops
+/// the server as it starts ([`files`]).
+pub const USAGE: &str = include_str!("../../../usage.json");
 
 /// How long a browser keeps the fonts: a week, as they are not named after their contents.
 pub const FONTS: &str = "public, max-age=604800";
@@ -45,20 +50,24 @@ pub fn view(path: &str) -> String {
     }
 }
 
-/// A page of the build, with the load's tag at the end of its `<head>`; any other file as it is. The widget's tag is
-/// the page's own (`web/index.html`), so that the dev server's page loads it too, and once.
+/// A page of the build, with the script that counts what `usage.json` lists and the load's tag at the end of its
+/// `<head>`, both inline, so that neither is a request more, and before the page's own code, a module, runs; any other
+/// file as it is. The dev server puts the first in itself (`web/vite.config.ts`). The widget's tag is the page's own
+/// (`web/index.html`), so that the dev server's page loads it too, and once.
 fn page(f: File) -> File {
     if !f.content_type.starts_with("text/html") {
         return f;
     }
     let html = String::from_utf8_lossy(&f.body);
-    let html = html.replacen("</head>", &format!("{}</head>", load::tag(&view(&f.path))), 1);
+    let tags = format!("<script>{}</script>{}</head>", usage::script(USAGE), load::tag(&view(&f.path)));
+    let html = html.replacen("</head>", &tags, 1);
     f.with_body(html)
 }
 
 /// Every file the server hands out: the build's, unread, each read and made a [`page`] when it is first asked for or by
 /// the pass the server begins with its first request, so that it listens at once (crux#54); and the widget's.
 pub fn files(dist: &Path) -> std::io::Result<Vec<File>> {
+    usage::check(USAGE).map_err(std::io::Error::other)?;
     let mut files = Dir::new(dist).header("/fonts/", CACHE_CONTROL, FONTS).map(page).unread()?;
     files.push(widget::file());
     Ok(files)
