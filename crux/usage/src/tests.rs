@@ -57,7 +57,29 @@ fn the_script_is_one_line_with_what_a_page_needs_of_the_list() {
     ] {
         assert!(script.contains(said), "{said} is not in {script}");
     }
-    assert!(BUILT.len() < 3700, "{} bytes", BUILT.len());
+    // usage.test.mts holds what it is compressed; this, that it isn't there by mistake in full.
+    assert!(BUILT.len() < 3800, "{} bytes", BUILT.len());
+}
+
+/// What counts a thing read to its end goes only to a page whose list has one (crux#789), and there before the list.
+#[test]
+fn only_a_list_with_a_reach_is_served_what_counts_one() {
+    let (first, second) = BUILT.trim_end().split_once('\n').expect("two lines");
+    assert!(!second.contains('\n'), "a third line");
+    let watches = "IntersectionObserver";
+    assert!(!first.contains(watches) && second.contains(watches));
+    for on in ["open", "code", "click .reach a", "input reach "] {
+        let script = script(&probe(json!({ "on": on })));
+        let rest = script.strip_prefix(first).expect(on);
+        assert!(rest.starts_with("nerdUsage.start("), "{on}: {rest}");
+    }
+    let whole = format!("{first}\n{second}nerdUsage.start(");
+    let one = json!({ "name": "a", "title": "A", "on": "open" });
+    let read = json!({ "name": "b", "title": "B", "on": "reach .writing" });
+    for list in [json!([one, read]), json!([read, one]), json!([read])] {
+        let script = script(&json!({ "probes": list }).to_string());
+        assert!(script.starts_with(&whole), "{script}");
+    }
 }
 
 #[test]

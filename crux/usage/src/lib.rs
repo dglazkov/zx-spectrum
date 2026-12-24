@@ -1,9 +1,10 @@
 //! What people do on a product's pages, counted as its `usage.json` lists it (crux#761). `GUIDE.md`, beside this
 //! directory's `Cargo.toml`, says how a product uses it: read it before writing a list. This is what serves the script.
 //!
-//! `nerd-usage.js`, beside it too, is `usage.ts` built and minified, committed so that a product's build needs no
-//! Node: build it again where `usage.ts` changes, as `usage.ts` says, and `usage.test.mts` fails while it is not what
-//! `usage.ts` builds to.
+//! `nerd-usage.js`, beside it too, is `usage.ts` and `reach.ts` built and minified, a line each, committed so that a
+//! product's build needs no Node: build it again where either changes, as `usage.ts` says, and `usage.test.mts` fails
+//! while it is not what they build to. The second line is served only with a list that has a probe on a `reach`
+//! (crux#789).
 //!
 //! A product takes it with `nerd crux add usage`, beside the parts `server` and `telemetry`, and:
 //!
@@ -41,10 +42,23 @@ pub const STEPS: (usize, usize) = (2, 8);
 
 const BUILT: &str = include_str!("../nerd-usage.js");
 
-/// The script with the project's list, minified, as it goes inline in a page: one line. Of the list it has what a page
-/// needs, each probe's `name`, `on`, `count` and `page`; the titles and the funnels are nerd's to read.
+/// What a page whose list has these probes needs of the script: all of it, two lines, where one is on a `reach`, and
+/// else its first, as every home page has a limit of its size (crux#789).
+fn built(probes: &[Map<String, Value>]) -> &'static str {
+    let whole = BUILT.trim_end();
+    let reads = |probe| text(probe, "on").is_some_and(|on| on.starts_with("reach "));
+    match whole.split_once('\n') {
+        Some((first, _)) if !probes.iter().any(reads) => first,
+        _ => whole,
+    }
+}
+
+/// The script with the project's list, minified, as it goes inline in a page: only what the list needs of it. Of the
+/// list it has what a page needs, each probe's `name`, `on`, `count` and `page`; the titles and the funnels are nerd's
+/// to read.
 pub fn script(list: &str) -> String {
     let list = read(list).unwrap_or_else(|wrong| panic!("{wrong}"));
+    let built = built(&list);
     let probes: Vec<Value> = list
         .iter()
         .map(|probe| {
@@ -59,7 +73,7 @@ pub fn script(list: &str) -> String {
     let list = json!({ "probes": probes })
         .to_string()
         .replace('<', "\\u003c");
-    format!("{}nerdUsage.start({list});", BUILT.trim_end())
+    format!("{built}nerdUsage.start({list});")
 }
 
 /// The hash a page's policy allows the script by, inline: `sha256-` and its digest in base64, in quotes in the

@@ -15,18 +15,10 @@
 //   (crux#766). It goes in a microtask, which runs as that listener returns, so that all one listener counts is one
 //   post: the part telemetry takes 60 a minute.
 // - `open` goes off as the page is first shown, not as it is opened in a background tab or rendered ahead.
-// - A selector is matched along the event's composed path, by one listener on the document, as the event comes in, so
+// - A selector is matched along the event's composed path, by a listener on the document, as the event comes in, so
 //   that it reaches into open shadow roots and a page that stops the event is counted all the same.
-// - `reach` goes off as the foot of what its selector first matches comes up into view (crux#770). The page is left as
-//   it is: a mark put in at the foot would be in the way of its :last-child, its gaps and what renders it. The element
-//   is watched whole, by a view with no top, all of it being in that as its foot is above the view's; so a tall one
-//   isn't read before its foot, and a foot jumped past, above the view, isn't one seen.
-//   What is in view at the first look counts only where nothing the element is in is scrolled: a link to its last
-//   paragraph, or Back, opens a page there. The first look is once the page is shown and has loaded, as by then Chrome
-//   has gone to where the address or Back says, and the pictures over the foot have their height.
-//   Where CSS scrolls smoothly, the page glides there after it has loaded: what comes into view on a page opened at an
-//   element of it (:target) and scrolled itself, counts only once its first scroll has ended.
-//   A page may draw what is read later, or another in its place, so each change of its elements looks for it again.
+// - `reach` is reach.ts's, a script of its own beside this one, as few lists have one (crux#789): what start hands it is
+//   told of each element read to its foot. Where it is left out, a `reach` is said to be wrong.
 // - A page is its path, or what its <html data-usage-page> says it is, where the path can't tell (crux#770).
 // - A probe counted by time adds up the time between on and off, and sends what it has added every 5 minutes, as the
 //   page is hidden or left, and as it goes off in a hidden page. No one stretch is over 6 minutes, as that timer never
@@ -36,9 +28,11 @@
 //   that a test of the page hears it: crux's harness fails a test on console.error. Neither a kind nor a number is
 //   ever in what it says, as either may be a person's.
 //
-// nerd-usage.js is this, built by the part's own esbuild, of its lock, in this directory: `sh ready.sh &&
-// node_modules/.bin/esbuild usage.ts --minify --format=iife --target=es2020 --outfile=nerd-usage.js`, which
-// usage.test.mts checks. It defines nerdUsage; the crate adds nerdUsage.start(LIST) after it.
+// nerd-usage.js is this on its first line and reach.ts on its second, built by the part's own esbuild, of its lock, in this
+// directory: `sh ready.sh && for of in usage reach; do node_modules/.bin/esbuild $of.ts --minify --format=iife
+// --target=es2020; done > nerd-usage.js`, which usage.test.mts checks. It defines nerdUsage; the crate adds
+// nerdUsage.start(LIST) after it, and leaves out the second line where no probe of LIST is on a `reach`: every home page
+// has a limit of its size, which the first line is held to (crux#773).
 
 /** One of usage.json's probes, as far as a page needs it. */
 type Probe = { name: string; on: string; count?: "visit" | "every" | "time"; page?: string };
@@ -51,6 +45,8 @@ declare global {
       start(list: { probes: Probe[] }): void;
       hit(name: string, more?: More): void;
       during(name: string, on: boolean): void;
+      /** reach.ts's: has `read` told of the first match of `selector` as it is read to its foot. */
+      reach?(selector: string, read: (at: Element) => void): void;
     };
   }
 }
@@ -59,8 +55,6 @@ declare global {
 const KIND = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 /** The most events in one post, as the part telemetry takes them. */
 const LIST = 16;
-/** The view a foot is watched by: no top, and a pixel more at its sides and foot, as a page's height is rounded. */
-const VIEW = "1e7px 1px 1px";
 /** The places of Europe whose time zones aren't named Europe/, by both names where a zone has two; those of its
  * countries' regions far from it, where its law holds too, among them. */
 const EUROPE =
@@ -203,37 +197,10 @@ function times() {
   }
 }
 
-/** Whether anything a node is in, as the page is drawn, is scrolled down. */
-const scrolled = (node: any): boolean => !!node && (node.scrollTop > 0 || scrolled(node.assignedSlot || node.parentNode || node.host));
-
-/** The page's own first scroll has ended, or the browser tells no such end. An element's isn't told here: one in a shadow
- * root is told to no one outside it, so that waiting for it would never end. */
-let still = !("onscrollend" in doc);
-
-/** Has the probe go off as the foot of the first match comes up into view. */
-function reach(probe: Probe, selector: string) {
-  let at: Element | null | undefined, looked: Element | undefined;
-  const look = new IntersectionObserver((seen) => {
-    const { target, intersectionRatio, boundingClientRect } = seen.pop()!;
-    if (intersectionRatio == 1 && boundingClientRect.bottom >= 0 && (target == looked ? still || !scrollY || !doc.querySelector(":target") : !scrolled(target))) count(probe, kindOf(target));
-    looked = target;
-  }, { rootMargin: VIEW, scrollMargin: VIEW, threshold: 1 });
-  const find = () => {
-    const found = doc.querySelector(selector);
-    if (found == at) return;
-    look.disconnect();
-    if ((at = found)) look.observe(at);
-  };
-  new MutationObserver(find).observe(doc, { childList: true, subtree: true });
-  find();
-}
-
 window.nerdUsage ||= {
   start(list) {
     if (probes.size) return;
     const opens: Probe[] = [];
-    const watched: [string, string, Probe][] = [];
-    const ends: [Probe, string][] = [];
     for (const probe of list.probes) {
       probes.set(probe.name, probe);
       if (probe.on == "open") opens.push(probe);
@@ -241,26 +208,17 @@ window.nerdUsage ||= {
       if (!type) continue;
       try {
         doc.querySelector(selector);
-        type == "reach" ? ends.push([probe, selector]) : watched.push([type, selector, probe]);
+        const seen = (at?: Element) => at && count(probe, kindOf(at));
+        if (type == "reach") window.nerdUsage.reach!(selector, seen);
+        else doc.addEventListener(type, (e) => seen((e.composedPath() as Element[]).find((node) => node.matches?.(selector))), true);
       } catch {
         wrong(probe.name, "has a bad selector");
       }
     }
-    for (const type of ["click", "input"]) {
-      doc.addEventListener(type, (e) => {
-        for (const [on, selector, probe] of watched) {
-          const at = on == type && (e.composedPath() as Element[]).find((node) => node.matches?.(selector));
-          if (at) count(probe, kindOf(at));
-        }
-      }, true);
-    }
     const shown = () => {
       if (hidden() || (doc as { prerendering?: boolean }).prerendering) return;
       opens.splice(0).forEach((probe) => count(probe));
-      if (doc.readyState == "complete") ends.splice(0).forEach((end) => reach(...end));
     };
-    addEventListener("load", shown);
-    addEventListener("scrollend", () => (still = true));
     doc.addEventListener("prerenderingchange", shown);
     doc.addEventListener("visibilitychange", () => (hidden() ? leave() : shown()));
     addEventListener("pagehide", () => {

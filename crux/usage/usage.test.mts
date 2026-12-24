@@ -1,4 +1,4 @@
-// The part usage in Chrome as a reader (crux#761): nerd-usage.js is what usage.ts builds to; and what the pages of
+// The part usage in Chrome as a reader (crux#761): nerd-usage.js is what usage.ts and reach.ts build to; and what the pages of
 // examples/page.rs count as people use them, judged by the lines the part telemetry prints for them, as nerd reads
 // them: each way a probe goes off, inside a shadow root too, and each way it counts; the visit and the browser on each
 // line, and which time zones ask for one; how the events gather, and that a page hidden loses none; and what is read to
@@ -7,8 +7,8 @@
 // harness.
 //
 // Run for what changed, only the cases that claim it run, and the rest are reported skipped (crux#780), as the part chrome's
-// touches.mts says: usage.ts and this file are read a declaration at a time, and any other file as a whole. A case's
-// claims are what it is there to test: files, by their paths from here, and declarations of usage.ts.
+// touches.mts says: usage.ts, reach.ts and this file are read a declaration at a time, and any other file as a whole. A case's
+// claims are what it is there to test: files, by their paths from here, and declarations of the two.
 //
 // sh ../chrome/ready.sh, then: CHROME=... ../chrome/node_modules/.bin/tsx --test usage.test.mts   (from anywhere: it runs
 // `cargo run -p usage --example page` in its directory, and installs the part's esbuild by ready.sh)
@@ -146,15 +146,23 @@ const event = (name: string, more: Partial<Line> = {}) => ({ nerd: "event", name
 const hit = (page: Page, name: string, more?: object) => page.evaluate(([name, more]) => window.nerdUsage.hit(name as string, more as object), [name, more] as const);
 const during = (page: Page, name: string, on: boolean) => page.evaluate(([name, on]) => window.nerdUsage.during(name as string, on as boolean), [name, on] as const);
 
-test("nerd-usage.js is what usage.ts builds to", ["usage.ts", "nerd-usage.js", "package.json", "package-lock.json", "ready.sh", ...RUNS_BY], () => {
+test("nerd-usage.js is what usage.ts and reach.ts build to, and small", ["usage.ts", "reach.ts", "nerd-usage.js", "package.json", "package-lock.json", "ready.sh", ...RUNS_BY], () => {
   const ready = spawnSync("sh", ["ready.sh"], { cwd: here, encoding: "utf8" });
   assert.equal(ready.status, 0, ready.stderr);
-  const built = spawnSync(join(here, "node_modules/.bin/esbuild"), ["usage.ts", "--minify", "--format=iife", "--target=es2020", "--log-level=error"], { cwd: here, encoding: "utf8" });
-  assert.equal(built.status, 0, built.stderr);
-  assert.equal(readFileSync(join(here, "nerd-usage.js"), "utf8"), built.stdout, "build it again, as usage.ts says");
-  // Every page of every product carries it: the plan of crux#765 allows each about 2 KB.
-  const size = gzipSync(built.stdout).length;
-  assert.ok(size <= 2048, `${size} bytes gzipped, where 2,048 is the most`);
+  const [first, second] = ["usage.ts", "reach.ts"].map((file) => {
+    const built = spawnSync(join(here, "node_modules/.bin/esbuild"), [file, "--minify", "--format=iife", "--target=es2020", "--log-level=error"], { cwd: here, encoding: "utf8" });
+    assert.equal(built.status, 0, built.stderr);
+    assert.match(built.stdout, /^.+\n$/, `${file} is one line, as the crate reads it`);
+    return built.stdout;
+  });
+  assert.equal(readFileSync(join(here, "nerd-usage.js"), "utf8"), first + second, "build it again, as usage.ts says");
+  // Every page of every product carries the first line, and nine home pages have a limit of their size, set when it was
+  // 1,745 bytes (crux#771, crux#773): more than that breaks them, and raising one takes Dimitri's yes (crux#789). A page
+  // whose list has a reach carries both, for which the plan of crux#765 allows about 2 KB.
+  for (const [what, script, most] of [["the first line", first, 1745], ["the whole", first + second, 2048]] as const) {
+    const size = gzipSync(script).length;
+    assert.ok(size <= most, `${what} is ${size} bytes gzipped, where ${most} is the most`);
+  }
 });
 
 test("each way a probe goes off, in a shadow root too, and each way it counts", [...SERVED, TELEMETRY, "had", "tell", "kindOf"], async () => {
@@ -984,8 +992,8 @@ test("heard fails for an event the page posts by code of its own, as it is left 
 
 // What every case runs on, so that a change to one runs them all: the pages, their list and the Playwright that opens them;
 // what usage.ts counts and posts every event by; and what a case here opens a page and reads its lines by. nerd-usage.js is
-// among them, as every page runs it, but where usage.ts changed with it: what that touched says then what runs, and the
-// first case that the one is built of the other.
+// among them, as every page runs it, but where usage.ts or reach.ts changed with it: what that touched says then what
+// runs, and the first case that it is built of them.
 const SHARED: Shared = {
   files: ["nerd-usage.js", "examples", "../chrome/package.json", "../chrome/package-lock.json", "../chrome/ready.sh"],
   declarations: ["doc", "hidden", "visit", "probes", "queue", "send", "next", "post", "put", "count"],
@@ -994,7 +1002,7 @@ const SHARED: Shared = {
 const OF: Of = {
   dir: here,
   tests: "usage.test.mts",
-  modules: ["usage.ts"],
+  modules: ["usage.ts", "reach.ts"],
   // What `cargo test -p usage` holds, which runs before this.
   others: ["src/tests.rs", "GUIDE.md"],
   // `listing`, by which a case gives its page a list of its own, is what 14 of the 37 are written with.
@@ -1004,7 +1012,7 @@ const OF: Of = {
 // Which cases what changed touches, the rest skipped; none, where the test would run more than that.
 const claimed = cases.map(([name, claims]) => ({ name, claims }));
 const told = toldFrom(here);
-const changed = told.filter((file) => file !== "nerd-usage.js" || !told.includes("usage.ts"));
+const changed = told.filter((file) => file !== "nerd-usage.js" || !["usage.ts", "reach.ts"].some((of) => told.includes(of)));
 // A product's test covers files that no case here can know of, as what it runs tsx by: one of those runs every case, by
 // harnessRuns, and fails nothing (crux#788). In crux, a file its covers name is one to claim.
 const held = changed.filter((file) => existsSync(join(here, file)) && !(TAKEN && file.startsWith("../")));

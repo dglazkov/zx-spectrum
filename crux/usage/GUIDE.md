@@ -61,8 +61,9 @@ A new project has all of this already, and counts one thing, `home.opened`: go o
    `usage::check(USAGE)` in a test, so that it stops there first.
 4. Where a page has a content security policy, let it post home, `connect-src 'self'`, and let the script run:
    `script-src 'self'` as a file, or its hash inline, `script-src '{}'` with `usage::hash(USAGE)`.
-5. Where a dev server serves the page, serve the same there: `crux/usage/nerd-usage.js`, then
-   `nerdUsage.start(` + the text of `usage.json` + `);`.
+5. Where a dev server serves the page, serve `crux/usage/nerd-usage.js` whole there, then `nerdUsage.start(` + the text
+   of `usage.json` + `);`. The part's own server leaves out the file's second line where the list has no `reach`, which
+   makes a page about 300 bytes smaller, so compare what it serves with `usage::script(USAGE)` and not with the file.
 
 ## Write the list
 
