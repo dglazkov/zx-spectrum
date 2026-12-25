@@ -52,6 +52,8 @@
 //   Of the harness's own directory, what every group shares is `runsOn`; the rest, the part's own tests, stands for nothing.
 //   Of `runsOn`, the harness's own code (`sampling`) runs one part of each group, not all of them: its own tests hold what
 //   it does, and a part of every group holds it to each group's pages (crux#622).
+//   A test in nerd.toml whose covers take some of `sampling` and miss the rest fails, naming what they miss, before Chrome
+//   starts: nerd would not run it for a change to those alone (crux#797). Cover `crux/chrome` whole, or each of them.
 // - One Chrome for the run. Each group starts on a fresh page in a context of its own, or each part does (`each`). A page
 //   a part failed on, or left otherwise than it found it, is closed, and the next part starts on a fresh one.
 // - Groups, and the parts in each, go in an order shuffled from a seed the run says, to run it again.
@@ -102,7 +104,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, ConsoleMessage, Page, Request, Route, WebError } from "playwright-core";
 import type { Options as ChromeOptions } from "./launch.ts";
-import { atBase, chooseGroups, claimable, coarse, covered, longestFirst, ordered, short, standsFor } from "./choose.ts";
+import { atBase, chooseGroups, claimable, coarse, covered, coversIn, halfCovered, longestFirst, ordered, short, standsFor } from "./choose.ts";
 import { FURTHEST, Inconclusive, keeping, Overran, overslept, RealTime, seen, sightings, Skip, type Span, took, verdict, wall, watch, within } from "./time.ts";
 
 // What a product imports of the harness, by the name it has always had here, from the files it is split into (crux#615):
@@ -711,18 +713,33 @@ function quietWhenClosed() {
   });
 }
 
+/** Ends a run whose suite is itself at fault, before anything starts: `said` heads what is `wrong`, a line each, which is
+ * reported as the part `part`. */
+async function refuse(part: string, said: string, wrong: string[]): Promise<never> {
+  if (process.env.NERD_REPORT) writeFileSync(process.env.NERD_REPORT, `${JSON.stringify({ part, seconds: 0, outcome: "failed", said: wrong.join("; ") })}\n`);
+  console.error(`${said}:\n${wrong.map((line) => `  ${line}`).join("\n")}`);
+  return await exit(1);
+}
+
+/** Whether the test this runs in covers all of the harness's code or none, by the nerd.toml at the root: one that names
+ * some of its files runs for no change to the others, which a split of the harness adds (crux#615, crux#797). Where the
+ * root has no nerd.toml, or that has no such test, nerd chose nothing by its covers, and there is nothing to hold. */
+async function holdCovers(suite: Suite, name: string, root: string) {
+  const [manifest, test] = [join(root, "nerd.toml"), process.env.NERD_TEST];
+  if (!test || !existsSync(manifest)) return;
+  const half = halfCovered(suite, coversIn(readFileSync(manifest, "utf8"), test) ?? []);
+  if (!half) return;
+  const wrong = `the test ${test} in nerd.toml covers ${half.takes.join(", ")}, but not ${half.misses.join(", ")}: add what it misses to its covers, or cover ${suite.part} whole`;
+  await refuse("covers", `${name} would not run for a change to part of the harness it runs on`, [wrong]);
+}
+
 /** Whether what a change touches is all a granular suite runs: asked before anything starts, as it says what is wrong
  * with the suite, which exits saying so. */
 async function holdGranular(suite: Suite & { granular: NonNullable<Options["granular"]> }, name: string, root: string, changes: string[]) {
   // A file a change removed is claimed by nothing and is no fault: chooseGroups skips unclaimed deleted files.
   const changed = changes.filter((file) => existsSync(join(root, file)));
   const wrong = coarse(suite, ranOn([...claimable(root, suite.granular.files), ...changed], suite.part), suite.granular.most);
-  if (wrong.length) {
-    const said = `${name} runs more than a change touches:\n${wrong.map((line) => `  ${line}`).join("\n")}`;
-    if (process.env.NERD_REPORT) writeFileSync(process.env.NERD_REPORT, `${JSON.stringify({ part: "granular", seconds: 0, outcome: "failed", said: wrong.join("; ") })}\n`);
-    console.error(said);
-    await exit(1);
-  }
+  if (wrong.length) await refuse("granular", `${name} runs more than a change touches`, wrong);
 }
 
 /** How a suite's parts are run, the whole form, with `words` carried over, each quoted where it holds a space, and what
@@ -756,6 +773,7 @@ async function choose(suite: Suite, name: string, root: string, words: string[])
     return { chosen, because: `the parts with "${words.join(" ")}"` };
   }
   const { told, changes } = changesFor(suite, name, root);
+  await holdCovers(suite, name, root);
   if (suite.granular) await holdGranular({ ...suite, granular: suite.granular }, name, root, changes);
   const now = (file: string) => (existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "");
   const salt = changes.filter((file) => covered(suite.sampled ?? [], file)).map((file) => `${file}\n${now(file)}`).join("\n");

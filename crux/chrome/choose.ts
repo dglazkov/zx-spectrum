@@ -246,3 +246,52 @@ export function covered(patterns: string[], path: string): boolean {
   }
   return yes;
 }
+
+/** What the harness's own code `suite` runs on (its `sampled`) `covers` take, and what of it they miss: a suite whose test
+ * covers some of it by name is one that a change to the rest would not run (crux#797). */
+export function halfCovered(suite: { sampled?: string[] }, covers: string[]): { takes: string[]; misses: string[] } | null {
+  const takes = (suite.sampled ?? []).filter((file) => covered(covers, file));
+  const misses = (suite.sampled ?? []).filter((file) => !takes.includes(file));
+  return takes.length && misses.length ? { takes, misses } : null;
+}
+
+/** One of TOML's statements, as far as its value: a blank line or a comment, a table's header, or a key and its `=`. */
+const STATEMENT = /[ \t]*(?:(?:#[^\n]*)?\r?(?:\n|$)|(\[\[?[^\]\n]+\]\]?)|([^=\n]+?)[ \t]*=)/y;
+/** What a TOML value is made of: a comment, a string of each kind, a bracket or a line's end, and the rest. */
+const TOKEN = /#[^\n]*|"""(?:\\[^]|[^\\])*?"""|'''[^]*?'''|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|[[\]{}\n]|[^[\]{}\n#"']+/y;
+
+/** The `covers` of the test called `test` in `toml`, a nerd.toml's text: null where it has no such test, or one that says
+ * none and so covers all. Node reads no TOML, and the part takes no package for it, so this reads the `[[test]]` tables
+ * alone, and throws at what it can't read: covers half read would look like covers that miss a file. */
+export function coversIn(toml: string, test: string): string[] | null {
+  type Test = { name?: string[]; covers?: string[] };
+  const tests: Test[] = [];
+  let table: Test | null = null;
+  let at = 0;
+  const next = (kind: RegExp) => {
+    kind.lastIndex = at;
+    const found = kind.exec(toml);
+    if (!found) throw new Error(`nerd.toml, line ${toml.slice(0, at).split("\n").length}: the harness can't read it, to know what the test ${test} covers`);
+    at = kind.lastIndex;
+    return found;
+  };
+  while (at < toml.length) {
+    const [, header, key] = next(STATEMENT);
+    if (header) {
+      table = /^\[\[\s*test\s*\]\]$/.test(header) ? {} : null;
+      if (table) tests.push(table);
+    }
+    if (!key) continue;
+    // The key's value is all to the end of the line that its last bracket closes on.
+    const strings: string[] = [];
+    for (let depth = 0; at < toml.length; ) {
+      const [token] = next(TOKEN);
+      if (token === "\n" && !depth) break;
+      if (token === "[" || token === "{") depth++;
+      else if (token === "]" || token === "}") depth--;
+      else if (/^["']/.test(token)) strings.push(token);
+    }
+    if (table && (key === "name" || key === "covers")) table[key] = strings.map((s) => (s[0] === '"' ? JSON.parse(s) : s.slice(1, -1)));
+  }
+  return tests.find((t) => t.name?.[0] === test)?.covers ?? null;
+}

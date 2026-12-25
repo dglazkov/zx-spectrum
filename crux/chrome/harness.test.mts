@@ -10,7 +10,7 @@
 // sh ready.sh && CHROME=... node_modules/.bin/tsx --test harness.test.mts    (as `nerd test chrome` runs it)
 
 import { createHash } from "node:crypto";
-import { blazerChanges } from "./choose.ts";
+import { blazerChanges, coversIn, halfCovered } from "./choose.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -923,7 +923,7 @@ test("a granular suite that holds the harness's directory whole faults none of t
   assert.ok(!out.includes("claimed by no part"), out);
 });
 
-test("a granular suite fails on a file no part claims, whatever changed, before Chrome starts", ["standin/tests/granular", "standin/granular", "holdGranular", "claimable", "coarse"], async () => {
+test("a granular suite fails on a file no part claims, whatever changed, before Chrome starts", ["standin/tests/granular", "standin/granular", "holdGranular", "refuse", "claimable", "coarse"], async () => {
   for (const given of [{}, { NERD_CHANGED: "granular/a.ts\n" }, { NERD_CHANGED: "granular/loose.ts\n" }] as Record<string, string>[]) {
     const { code, out, parts } = await granular("granular/**,!granular/wide.ts", given);
     assert.equal(code, 1, out);
@@ -1653,6 +1653,102 @@ test("ranOn: of the part's directory, only what a suite runs on; the rest of the
   const changed = ["crux/chrome/harness.ts", "crux/chrome/harness.test.mts", "crux/chrome/standin/web/index.html", "crux/chrome/package-lock.json", "crux/chromeless.ts", "src/a.ts"];
   assert.deepEqual(ranOn(changed, "crux/chrome"), ["crux/chrome/harness.ts", "crux/chrome/package-lock.json", "crux/chromeless.ts", "src/a.ts"]);
   assert.deepEqual(ranOn(changed, "../elsewhere"), changed, "a harness outside the root takes nothing of it");
+});
+
+test("a suite whose test covers part of the harness's code fails, naming the rest; one that covers it all, or none, runs (crux#797)", ["holdCovers", "refuse", "choose", "exit"], async () => {
+  const { mkdirSync } = await import("node:fs");
+  // A product, with the part copied as it takes it, as what a test covers is said from the product's root.
+  const root = mkdtempSync(join(scratch, "covers-"));
+  mkdirSync(join(root, "crux/chrome"), { recursive: true });
+  mkdirSync(join(root, "tests/page"), { recursive: true });
+  for (const file of runsOn) cpSync(join(here, file), join(root, "crux/chrome", file));
+  writeFileSync(join(root, "tests/run.mjs"), 'import { run } from "../crux/chrome/harness.ts";\nawait run({ root: new URL("..", import.meta.url), tests: new URL(".", import.meta.url) });\n');
+  writeFileSync(join(root, "tests/page/suite.mjs"), "export default { browser: false };\n");
+  writeFileSync(join(root, "tests/page/parts.mjs"), 'import { group } from "../../crux/chrome/harness.ts";\ngroup("one", { covers: ["src"], why: "a stand-in\'s" })("runs", () => {});\n');
+  // Each a test of its own in one nerd.toml, whose name is not its suite's.
+  const all = sampling().map((file) => `crux/chrome/${file}`);
+  const covers: Record<string, string[] | null> = {
+    two: ["src", "crux/chrome/{harness,launch}.ts"],
+    four: ["src", ...all],
+    whole: ["src", "crux/chrome", "!crux/chrome/standin"],
+    none: ["src", "crux/chrome/package.json"],
+    unsaid: null,
+  };
+  writeFileSync(join(root, "nerd.toml"), Object.entries(covers).map(([name, said]) => `[[test]]\nname = "${name}"\n${said ? `covers = ${JSON.stringify(said)}\n` : ""}`).join("\n"));
+  const tsx = import.meta.resolve("tsx");
+  const go = async (test: string, ...args: string[]) => {
+    const report = join(root, `report-${[test, ...args].join("-")}`);
+    const child = spawn(process.execPath, ["--import", tsx, "tests/run.mjs", "page", ...args], { cwd: root, env: { ...env, NERD_TEST: test, NERD_REPORT: report }, stdio: ["ignore", "pipe", "pipe"] });
+    let [out, err] = ["", ""];
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    const code = await new Promise((resolve) => child.on("close", resolve));
+    const parts: Reported[] = existsSync(report) ? readFileSync(report, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+    return { code, out, err, parts };
+  };
+  const missing = "the test two in nerd.toml covers crux/chrome/harness.ts, crux/chrome/launch.ts, but not crux/chrome/time.ts, crux/chrome/choose.ts: add what it misses to its covers, or cover crux/chrome whole";
+  const [two, chosen, worded, ...rest] = await Promise.all([go("two"), go("two", "--chosen"), go("two", "one"), ...["four", "whole", "none", "unsaid", "elsewhere"].map((test) => go(test))]);
+  assert.equal(two.code, 1, two.out + two.err);
+  assert.deepEqual(two.parts, [{ part: "covers", seconds: 0, outcome: "failed", said: missing }], `nothing of the suite ran: ${two.err}`);
+  assert.ok(two.err.includes(missing), two.err);
+  // As nerd's selects asks: a fault is no suite with nothing to run.
+  assert.equal(chosen.code, 1, chosen.out + chosen.err);
+  assert.equal(chosen.out, "");
+  for (const { code, out, err, parts } of [worded, ...rest]) {
+    assert.equal(code, 0, out + err);
+    assert.deepEqual(parts.map((p) => [p.part, p.outcome]), [["one › runs", "passed"]]);
+  }
+});
+
+test("halfCovered: some of the harness's code and not the rest, whatever files it is split into", ["glob"], () => {
+  const sampled = ["harness.ts", "time.ts", "choose.ts", "launch.ts"].map((file) => `crux/chrome/${file}`);
+  const misses = (...covers: string[]) => halfCovered({ sampled }, covers)?.misses.map((file) => basename(file)) ?? null;
+  assert.deepEqual(misses("crux/chrome/{harness,launch}.ts"), ["time.ts", "choose.ts"]);
+  assert.deepEqual(misses("crux/chrome/launch.ts"), ["harness.ts", "time.ts", "choose.ts"]);
+  assert.deepEqual(misses("crux/chrome", "!crux/chrome/time.ts"), ["time.ts"], "one taken back is missed");
+  for (const all of [["crux/chrome"], ["crux/**"], ["crux/chrome/*.ts", "!crux/chrome/*.test.mts"], sampled]) assert.equal(misses(...all), null, all.join());
+  for (const none of [[], ["src"], ["crux/chrome/ready.sh", "crux/chrome/package.json"], ["crux/chrome", "!crux/chrome"]]) assert.equal(misses(...none), null, `none: ${none.join()}`);
+  assert.deepEqual(halfCovered({ sampled: [...sampled, "crux/chrome/next.ts"] }, sampled)?.misses, ["crux/chrome/next.ts"], "the next file it is split into");
+  assert.equal(halfCovered({}, ["crux/chrome"]), null, "a suite that says none runs on none");
+});
+
+test("coversIn: a test's covers as nerd.toml says them, and nothing it can't read taken for none", ["STATEMENT", "TOKEN"], () => {
+  const toml = [
+    'name = "product" # its [[test]] = "no table"',
+    'covers = ["not a test\'s"]',
+    "",
+    "[[test]]",
+    'name = "page"',
+    "run = \'\'\'sh run.sh \"[\"",
+    "[[test]]",
+    'name = "no table either"',
+    "\'\'\'",
+    "covers = [",
+    '  "src/[a]#b", # a "comment" with ] in it',
+    "  'web/**',",
+    "",
+    '  "!web/\\u0061.md",',
+    "]",
+    'limit = "1m"',
+    "[test.env]",
+    'covers = "a variable"',
+    "  [[ test ]]  # spaced",
+    '  covers = ["one", "two"]',
+    '  name = "after"',
+    "[[test]]",
+    'name = "all"',
+    "[[intuition]]",
+    'name = "speed"',
+    'covers = ["probe"]',
+  ];
+  for (const end of ["\n", "\r\n"]) {
+    const text = toml.join(end);
+    assert.deepEqual(coversIn(text, "page"), ["src/[a]#b", "web/**", "!web/a.md"]);
+    assert.deepEqual(coversIn(text, "after"), ["one", "two"]);
+    for (const none of ["all", "speed", "product", "no table either", "nobody"]) assert.equal(coversIn(text, none), null, none);
+  }
+  assert.throws(() => coversIn('[[test]]\nname = "page"\ncovers = ["src\n]\n', "page"), /nerd\.toml, line 3: the harness can't read it, to know what the test page covers/);
+  assert.throws(() => coversIn("[[test]]\nno key\n", "page"), /line 2/);
 });
 
 test("runsOn: every file of the part's own that the harness imports, and each there", [], () => {
