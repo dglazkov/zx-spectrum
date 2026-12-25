@@ -168,7 +168,7 @@ limit = "3m"
 [[test]]
 name = "web-usage"
 run = "cd web && sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/run.mjs usage"
-covers = ["usage.json", "crux/usage/nerd-usage.js", "crux/usage/heard.ts", "crux/usage/src/lib.rs", "crux/telemetry/src/**", "crux/widget/**", "crux/chrome/launch.ts", "crux/chrome/harness.ts", "web/tests/usage/**", "web/tests/page/suite.mjs", "web/tests/harness.mjs", "web/tests/run.mjs", "web/index.html", "web/how.html", "web/vite.config.ts", "web/app.mjs", "web/src/app.ts", "web/src/main.ts", "web/src/telemetry.ts", "web/src/state/**", "web/src/library/*.ts", "web/src/library/games/manic-miner.ts", "crates/app/src/lib.rs", "!web/src/**/*.test.ts", "!crux/**/tests.rs", "!crux/**/tests/**", "!crux/**/examples/**"]
+covers = ["usage.json", "crux/usage/nerd-usage.js", "crux/usage/heard.ts", "crux/usage/src/lib.rs", "crux/telemetry/src/**", "crux/widget/**", "crux/chrome/launch.ts", "crux/chrome/harness.ts", "crux/chrome/choose.ts", "crux/chrome/time.ts", "web/tests/usage/**", "web/tests/page/suite.mjs", "web/tests/harness.mjs", "web/tests/run.mjs", "web/index.html", "web/how.html", "web/vite.config.ts", "web/app.mjs", "web/src/app.ts", "web/src/main.ts", "web/src/telemetry.ts", "web/src/state/**", "web/src/library/*.ts", "web/src/library/games/manic-miner.ts", "crates/app/src/lib.rs", "!web/src/**/*.test.ts", "!crux/**/tests.rs", "!crux/**/tests/**", "!crux/**/examples/**"]
 inputs = ["web/src/emulator/zx.wasm"]
 limit = "2m"
 
