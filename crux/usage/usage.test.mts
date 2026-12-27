@@ -21,11 +21,11 @@ import { createInterface } from "node:readline";
 import { after, before, test as one } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
-import { hide, launch } from "../chrome/launch.ts";
+import { hide, launch as starting } from "../chrome/launch.ts";
 import { granular, harnessRuns, type Of, partFiles, reader, type Shared, toldFrom } from "../chrome/touches.mts";
 import { heard } from "./heard.ts";
 
-type Browser = Awaited<ReturnType<typeof launch>>;
+type Browser = Awaited<ReturnType<typeof starting>>;
 type Page = Parameters<typeof hide>[0];
 type Line = { nerd: string; name: string; kind?: string; n?: number; ms?: number; visit?: string; browser?: string };
 
@@ -58,6 +58,17 @@ const NEW_YORK = "America/New_York";
 
 let server: ChildProcess, browser: Browser, base: string;
 const lines: Line[] = [];
+
+/** How long, in ms, what is awaited of a page may take, where Playwright gives 30 s: these pages are small and served here, and
+ * a break that leaves one waiting fails its case by then (crux#837). */
+const WAIT = 10_000;
+
+/** A Chrome whose first context waits so long, the one a reader's tabs are in. */
+async function launch(options?: Parameters<typeof starting>[0]): Promise<Browser> {
+  const started = await starting(options);
+  for (const context of started.contexts()) context.setDefaultTimeout(WAIT);
+  return started;
+}
 
 /** Starts what serves the pages, and Chrome. */
 async function starts() {
@@ -943,6 +954,7 @@ test("heard says each probe that went off with its kinds, and fails for one that
   const driven = await launch();
   try {
     const page = await driven.newPage();
+    page.setDefaultTimeout(WAIT);
     const nothing = await heard(page, LIST);
     await page.goto(base);
     await assert.rejects(nothing.all(), /navigator\.webdriver is true/);
@@ -1032,7 +1044,7 @@ test("heard fails for an event the page posts by code of its own, as it is left 
 const SHARED: Shared = {
   files: ["nerd-usage.js", "examples", "../chrome/package.json", "../chrome/package-lock.json", "../chrome/ready.sh"],
   declarations: ["doc", "hidden", "visit", "probes", "queue", "send", "next", "post", "put", "count"],
-  helpers: ["cases", "test", "here", "server", "starts", "ends", "lines", "until", "tab", "said", "event", "hit", "NEW_YORK"],
+  helpers: ["cases", "test", "here", "server", "WAIT", "launch", "starts", "ends", "lines", "until", "tab", "said", "event", "hit", "NEW_YORK"],
 };
 const OF: Of = {
   dir: here,
