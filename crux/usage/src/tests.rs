@@ -58,7 +58,7 @@ fn the_script_is_one_line_with_what_a_page_needs_of_the_list() {
         assert!(script.contains(said), "{said} is not in {script}");
     }
     // usage.test.mts holds what it is compressed; this, that it isn't there by mistake in full.
-    assert!(BUILT.len() < 3800, "{} bytes", BUILT.len());
+    assert!(BUILT.len() < 3900, "{} bytes", BUILT.len());
 }
 
 /// What counts a thing read to its end goes only to a page whose list has one (crux#789), and there before the list.
@@ -277,4 +277,126 @@ fn a_funnel_that_is_wrong_is_refused() {
     ] {
         refused(&list, why);
     }
+}
+
+/// Music Lab's list, as it is once each of Dawn's counts that has no page says its product.
+fn music_lab() -> Value {
+    json!({
+        "probes": [
+            { "name": "dawn.opened", "title": "Opened Dawn", "on": "open", "page": "/" },
+            { "name": "turn.ended", "title": "Had a turn", "on": "code", "product": "dawn" },
+            { "name": "dusk.opened", "title": "Opened Dusk", "on": "open", "page": "/dusk/" },
+            { "name": "dusk.kept", "title": "Kept a recording", "on": "code", "page": "/dusk/" },
+            { "name": "old.opened", "title": "Opened the old page", "on": "open", "page": "/old/" }
+        ],
+        "funnels": [
+            { "title": "Dawn", "steps": ["dawn.opened", "turn.ended"] },
+            { "title": "Dusk", "steps": ["dusk.opened", "dusk.kept"] }
+        ]
+    })
+}
+
+/// Which of Music Lab's products a page is of, told here by hand: this part needs no other for it.
+fn whose(page: &str) -> Option<String> {
+    let id = match page.split('/').nth(1) {
+        Some("dusk") => "dusk",
+        Some("old") => return None,
+        _ => "dawn",
+    };
+    Some(id.to_string())
+}
+
+/// What is wrong with Music Lab's list, changed so, held to its products.
+fn wrong_with(change: impl FnOnce(&mut Value)) -> Vec<String> {
+    let mut list = music_lab();
+    change(&mut list);
+    let wrong = of(&list.to_string(), &["dawn", "dusk"], whose).expect_err("nothing is wrong");
+    let lines = wrong.lines().skip(1);
+    lines
+        .map(|line| line.strip_prefix("- ").expect(line).to_string())
+        .collect()
+}
+
+#[test]
+fn a_list_held_to_its_projects_products_is_served_without_them() {
+    let list = music_lab().to_string();
+    let usage = of(&list, &["dawn", "dusk"], whose).unwrap();
+    let mut plain = music_lab();
+    for probe in plain["probes"].as_array_mut().unwrap() {
+        probe.as_object_mut().unwrap().remove("product");
+    }
+    // The page's script is byte for byte what it is of the list with no product in it.
+    let plain = plain.to_string();
+    assert_eq!(usage.script(), script(&plain));
+    assert!(!usage.script().contains("product"));
+    assert_eq!(usage.hash(), hash(&plain));
+    assert_eq!(usage.file().body, file(&plain).body);
+    assert_eq!(usage.file().path, PATH);
+}
+
+#[test]
+fn a_list_that_disagrees_with_the_products_is_refused_and_says_where() {
+    assert_eq!(
+        wrong_with(|list| list["probes"][2]["product"] = json!("dusk")),
+        ["probe \"dusk.opened\" says both a page and a product: leave out its product, as its page says it"]
+    );
+    assert_eq!(
+        wrong_with(|list| drop(list["probes"][1].as_object_mut().unwrap().remove("product"))),
+        ["probe \"turn.ended\" says neither a page nor a product, and the project has several: give it the product it \
+          counts for, one of dawn, dusk"]
+    );
+    for bad in [
+        json!("jam"),
+        json!("Dawn"),
+        json!(""),
+        json!(4),
+        json!(null),
+    ] {
+        assert_eq!(
+            wrong_with(|list| list["probes"][1]["product"] = bad.clone())[0],
+            format!("probe \"turn.ended\"'s product is {bad}, and products.json has dawn, dusk")
+        );
+    }
+    assert_eq!(
+        wrong_with(|list| list["funnels"][1]["steps"] = json!(["dusk.opened", "turn.ended"])),
+        ["funnel \"Dusk\" has steps of 2 products, dusk, dawn, where a funnel is of one"]
+    );
+    // All that is wrong is said at once, the list's own faults with these.
+    let several = wrong_with(|list| {
+        list["probes"][0]["title"] = json!("");
+        list["probes"][1]["product"] = json!("jam");
+    });
+    assert_eq!(several.len(), 2, "{several:?}");
+}
+
+/// A step on a page of no product takes its funnel from no one, as nerd draws it.
+#[test]
+fn a_page_of_no_product_is_let_through() {
+    let mut list = music_lab();
+    list["funnels"][1]["steps"] = json!(["old.opened", "dusk.opened"]);
+    assert!(of(&list.to_string(), &["dawn", "dusk"], whose).is_ok());
+}
+
+#[test]
+fn a_project_of_one_product_need_not_say_it_and_one_of_none_has_none_to_say() {
+    let said = probe(json!({ "product": "desk" }));
+    let unsaid = probe(json!({}));
+    let desk = |page: &str| page.starts_with("/admin").then(|| "desk".to_string());
+    assert!(of(&said, &["desk"], desk).is_ok());
+    assert!(of(&unsaid, &["desk"], desk).is_ok());
+    assert!(of(&unsaid, &[], |_| None).is_ok());
+    let wrong = of(&said, &[], |_| None).unwrap_err();
+    assert!(
+        wrong.ends_with("probe \"take.kept\"'s product is \"desk\", and products.json has none"),
+        "{wrong}"
+    );
+}
+
+/// A project that gives the part no products has the check of before there were any.
+#[test]
+fn a_product_in_a_list_that_is_held_to_none_is_refused() {
+    refused(
+        &probe(json!({ "product": "dusk" })),
+        "probe \"take.kept\" has a \"product\", where it may have name, title, on, count, page",
+    );
 }

@@ -1,5 +1,6 @@
 //! An error the server catches and cannot mend, logged once, at severity ERROR, with its stack, as one line:
-//! `{"severity":"ERROR","message":"..."}`, the message its first line, then its chain, then its stack.
+//! `{"severity":"ERROR","message":"..."}`, the message its first line, then its chain, then its stack; and `product`
+//! after it, where the project's router says which it is about (crux#824).
 
 use std::backtrace::Backtrace;
 use std::error::Error as StdError;
@@ -129,6 +130,8 @@ fn line(error: &(dyn StdError + 'static), stack: &Backtrace) -> String {
     struct Line<'a> {
         severity: &'static str,
         message: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        product: Option<String>,
     }
     let mut message = error.to_string();
     let mut cause = error.source();
@@ -143,6 +146,7 @@ fn line(error: &(dyn StdError + 'static), stack: &Backtrace) -> String {
     serde_json::to_string(&Line {
         severity: "ERROR",
         message: &message,
+        product: crate::product_now(),
     })
     .expect("an error's line is JSON")
 }

@@ -45,8 +45,15 @@ pub const ERROR_UP_TO: usize = 300;
 /// The most of a product's events `/nerd/feedback` prints, the last ones sent: the widget's `EVENTS`.
 pub const FEEDBACK_EVENTS: usize = 10;
 
+/// The most of a product's settings `/nerd/feedback` prints, in UTF-16 code units: the widget's `SETTINGS_UP_TO`.
+/// Longer settings are cut as the words are, at the last whole character within it.
+pub const SETTINGS_UP_TO: usize = 2000;
+
 /// The longest page `/nerd/feedback` prints, in bytes; a longer one, or one that is not a path, is left out.
 pub const PAGE_UP_TO: usize = 2048;
+
+/// How few characters a feedback note's ID may have, and how many (crux#827): nerd's own limits of one.
+pub const NOTE_ID: std::ops::RangeInclusive<usize> = 8..=64;
 
 /// How many trusted proxy hops sit in front of the server by default: Cloud Run's load balancer appends one
 /// address at the end of `X-Forwarded-For`.
@@ -86,8 +93,9 @@ fn trusted_hops_from(value: Option<&str>) -> usize {
 /// answered 204 and printed not at all, so that what nerd counts is a reader's (crux#23, crux#55); its feedback is
 /// printed, as a person's words. A client posting more than `RATE` a minute, past a burst of
 /// `BURST`, is answered 429, before its body is read, and printed not at all (crux#38); an IPv6 client is its /64
-/// (crux#660). Feedback is held to the widget's own limits, `WORDS_UP_TO`, `ERRORS`, `ERROR_UP_TO` and
-/// `FEEDBACK_EVENTS`, its page kept only where it is a path (crux#660).
+/// (crux#660). Feedback is held to the widget's own limits, `WORDS_UP_TO`, `ERRORS`, `ERROR_UP_TO`,
+/// `FEEDBACK_EVENTS` and `SETTINGS_UP_TO`, its page kept only where it is a path (crux#660), and its ID only where it has
+/// an ID's shape, `NOTE_ID` (crux#827).
 ///
 /// `/nerd/event?visit=ID` prints `visit` last on each line of the post, where `ID` is 16 lowercase hexadecimal digits,
 /// and `/nerd/event?visit=ID&browser=1` prints `browser` after it: the ID of the cookie `nerd_browser`, or, where the
@@ -392,11 +400,13 @@ fn events(body: &Value, probe: bool, sender: Sender) -> Option<Vec<String>> {
 }
 
 /// The line of the person's feedback, from the widget: their words, as they wrote them, the page's path, the
-/// product's last events and its console's last errors, each held to the widget's own limits (`WORDS_UP_TO`,
-/// `ERRORS`, `ERROR_UP_TO`, `FEEDBACK_EVENTS`; crux#660), so that a caller who is not the widget puts no more before
-/// nerd than the widget would. What is over a limit is cut as the widget cuts it, not refused, so that the person's
-/// words reach nerd whatever sent them; a page that is not a path (`PAGE_UP_TO`) is left out. None where it has no
-/// words, which nerd would drop.
+/// product's last events, its console's last errors and its settings, each held to the widget's own limits
+/// (`WORDS_UP_TO`, `ERRORS`, `ERROR_UP_TO`, `FEEDBACK_EVENTS`, `SETTINGS_UP_TO`; crux#660), so that a caller who is not
+/// the widget puts no more before nerd than the widget would. What is over a limit is cut as the widget cuts it, not
+/// refused, so that the person's words reach nerd whatever sent them; a page that is not a path (`PAGE_UP_TO`) is left
+/// out, and so are settings that are blank or no string, and an ID that is none as the widget draws one for each note, by
+/// which What's new says that something was asked for (`NOTE_ID`, crux#827). The product is the server's to say, whatever the body has of it
+/// (crux#824). None where it has no words, which nerd would drop.
 fn feedback(body: &Map<String, Value>) -> Option<String> {
     #[derive(Serialize)]
     struct Line<'a> {
@@ -408,6 +418,12 @@ fn feedback(body: &Map<String, Value>) -> Option<String> {
         events: Vec<&'a str>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         errors: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        settings: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        product: Option<String>,
     }
     let texts = |field| -> Vec<&str> {
         let list = body.get(field).and_then(Value::as_array);
@@ -446,8 +462,21 @@ fn feedback(body: &Map<String, Value>) -> Option<String> {
                 }
             })
             .collect(),
+        settings: body
+            .get("settings")
+            .and_then(Value::as_str)
+            .filter(|settings| !settings.trim().is_empty())
+            .map(|settings| up_to(settings, SETTINGS_UP_TO)),
+        id: body.get("id").and_then(Value::as_str).filter(|id| note(id)),
+        product: crate::product_now(),
     };
     Some(serde_json::to_string(&line).expect("a feedback's line is JSON"))
+}
+
+/// Whether `id` has the shape of a note's: letters, digits, dashes and underscores, as many as `NOTE_ID` says.
+fn note(id: &str) -> bool {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+    NOTE_ID.contains(&id.len()) && id.bytes().all(plain)
 }
 
 /// How long `text` is to the widget: its UTF-16 code units, a JavaScript string's `length`.
@@ -481,6 +510,125 @@ fn path(page: &str) -> bool {
         && page.len() <= PAGE_UP_TO
         && !page.chars().any(|c| c.is_whitespace() || c.is_control())
 }
+
+/// Which of a project's products a request's lines are about (crux#824): `"product":"dusk"`, last on each event,
+/// feedback note and error printed while it is answered.
+mod layer {
+    use std::future::Future;
+    use std::mem::swap;
+    use std::pin::Pin;
+    use std::sync::Arc;
+    use std::task::{Context, Poll};
+
+    use axum::extract::Request;
+    use axum::http::HeaderMap;
+    use axum::middleware::{from_fn, FromFnLayer, Next};
+    use axum::response::Response;
+
+    use crate::PRODUCT;
+
+    type Answer = Pin<Box<dyn Future<Output = Response> + Send>>;
+
+    /// The layer that has each line say its product, for the whole of a project's router, nerd's paths merged into it
+    /// already:
+    ///
+    /// ```text
+    /// let app = server::router(site)
+    ///     .merge(telemetry::routes())
+    ///     .layer(telemetry::product(move |path| products.of(path)));
+    /// ```
+    ///
+    /// `of` says the id of the product that a page is of, by its path as the address has it, or none: the part
+    /// `product`'s `Products::of`, or a function of the project's own.
+    ///
+    /// A request for a page, by its `Sec-Fetch-Dest`, is of that page. Any other is of the page it came from, by its
+    /// `Referer`, where that is a page of the same site: from another site a browser sends the site alone, which would read
+    /// as this one's front page. A request with no page to go by has no product, and its lines none.
+    ///
+    /// The lines are those printed by the handler as it runs, a panic's among them. Work that it hands to another task or
+    /// thread, as by `tokio::spawn`, and the rest of a body sent bit by bit, are not the request's any more: log what comes
+    /// of such work in the handler.
+    pub fn product<F>(
+        of: F,
+    ) -> FromFnLayer<impl Fn(Request, Next) -> Answer + Clone + Send + Sync + 'static, (), (Request,)>
+    where
+        F: Fn(&str) -> Option<String> + Send + Sync + 'static,
+    {
+        let of = Arc::new(of);
+        from_fn(move |request: Request, next: Next| {
+            let product = page(&request).and_then(|path| of(path));
+            let work = Box::pin(next.run(request));
+            Box::pin(About { product, work }) as Answer
+        })
+    }
+
+    /// The path of the page a request is of.
+    fn page(request: &Request) -> Option<&str> {
+        let headers = request.headers();
+        match said(headers, "sec-fetch-dest") {
+            Some("document" | "iframe" | "frame") => Some(request.uri().path()),
+            _ => came_from(headers),
+        }
+    }
+
+    /// The path of the page of this site that a request came from. `Sec-Fetch-Site` says whether it is this site's; where a
+    /// browser sends none, as an old one, or by http, its host is the one that was asked, which a proxy may have written
+    /// as `X-Forwarded-Host`.
+    fn came_from(headers: &HeaderMap) -> Option<&str> {
+        let from = said(headers, "referer")?;
+        let from = from
+            .strip_prefix("https://")
+            .or_else(|| from.strip_prefix("http://"))?;
+        let (host, path) = from.split_at(from.find('/')?);
+        let ours = match said(headers, "sec-fetch-site") {
+            Some(site) => site == "same-origin",
+            None => ["host", "x-forwarded-host"]
+                .into_iter()
+                .filter_map(|name| said(headers, name))
+                .flat_map(|hosts| hosts.split(','))
+                .any(|asked| asked.trim().eq_ignore_ascii_case(host)),
+        };
+        ours.then(|| path.split(['?', '#']).next().unwrap_or(path))
+    }
+
+    fn said<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+        headers.get(name)?.to_str().ok()
+    }
+
+    /// The work of answering a request, about a product: the thread's own each time that it is run, and no longer.
+    struct About<F> {
+        product: Option<String>,
+        work: Pin<Box<F>>,
+    }
+
+    impl<F: Future> Future for About<F> {
+        type Output = F::Output;
+
+        fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
+            let About { product, work } = self.get_mut();
+            let _running = Running::new(product);
+            work.as_mut().poll(cx)
+        }
+    }
+
+    /// While it stands, the thread's product is the one it was given; as it goes, by a panic too, what was there is again.
+    struct Running<'a>(&'a mut Option<String>);
+
+    impl<'a> Running<'a> {
+        fn new(product: &'a mut Option<String>) -> Self {
+            PRODUCT.with_borrow_mut(|now| swap(now, product));
+            Running(product)
+        }
+    }
+
+    impl Drop for Running<'_> {
+        fn drop(&mut self) {
+            PRODUCT.with_borrow_mut(|now| swap(now, self.0));
+        }
+    }
+}
+
+pub use layer::product;
 
 #[cfg(test)]
 mod tests {
@@ -791,6 +939,95 @@ mod tests {
                 post("/nerd/feedback", body).await,
                 (StatusCode::NO_CONTENT, vec![]),
                 "{body}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn feedback_has_the_products_settings_up_to_the_widgets_limit() {
+        assert_eq!(SETTINGS_UP_TO, 2000);
+        let sent = |settings: Value| {
+            serde_json::json!({"words": "Slow.", "errors": ["x"], "settings": settings}).to_string()
+        };
+        // At the limit, as it came: 999 characters of two units each, and two of one. Past it, cut to the last whole
+        // character within it, never inside a surrogate pair.
+        let full = format!("{}\n\"", "😀".repeat(999));
+        assert_eq!(units(&full), SETTINGS_UP_TO);
+        for (settings, kept) in [
+            (
+                "tempo=128 key=Am".to_string(),
+                "tempo=128 key=Am".to_string(),
+            ),
+            (full.clone(), full),
+            ("é".repeat(SETTINGS_UP_TO + 1), "é".repeat(SETTINGS_UP_TO)),
+            (
+                format!("{}😀", "a".repeat(SETTINGS_UP_TO - 1)),
+                "a".repeat(SETTINGS_UP_TO - 1),
+            ),
+        ] {
+            assert_eq!(
+                post("/nerd/feedback", &sent(settings.into())).await,
+                (
+                    StatusCode::NO_CONTENT,
+                    vec![format!(
+                        r#"{{"nerd":"feedback","words":"Slow.","errors":["x"],"settings":{}}}"#,
+                        serde_json::to_string(&kept).unwrap()
+                    )]
+                )
+            );
+        }
+        // Blank, or no string: the line is the one it was before there were settings.
+        for settings in [
+            serde_json::json!(""),
+            serde_json::json!(" \n"),
+            serde_json::json!(null),
+            serde_json::json!(128),
+            serde_json::json!(["tempo=128"]),
+            serde_json::json!({"tempo": 128}),
+        ] {
+            assert_eq!(
+                post("/nerd/feedback", &sent(settings.clone())).await,
+                (
+                    StatusCode::NO_CONTENT,
+                    vec![r#"{"nerd":"feedback","words":"Slow.","errors":["x"]}"#.to_string()]
+                ),
+                "{settings}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn feedback_has_its_notes_id_and_one_of_another_shape_is_left_out() {
+        let sent = |id: Value| {
+            serde_json::json!({"words": "Slow.", "settings": "x=1", "id": id, "product": "dusk"})
+                .to_string()
+        };
+        let printed =
+            |id: &str| format!(r#"{{"nerd":"feedback","words":"Slow.","settings":"x=1"{id}}}"#);
+        for id in ["2v6hq0t9wd1xk", "q3VbZx81_mNc", "a-b_C-12", &"z".repeat(64)] {
+            assert_eq!(
+                post("/nerd/feedback", &sent(id.into())).await,
+                (
+                    StatusCode::NO_CONTENT,
+                    vec![printed(&format!(r#","id":"{id}""#))]
+                )
+            );
+        }
+        for id in [
+            serde_json::json!(""),
+            serde_json::json!("1234567"),
+            serde_json::json!("z".repeat(65)),
+            serde_json::json!("2v6hq0t9 wd1xk"),
+            serde_json::json!("anna@example.com"),
+            serde_json::json!("éééééééé"),
+            serde_json::json!(12345678),
+            serde_json::json!(["2v6hq0t9wd1xk"]),
+            serde_json::json!(null),
+        ] {
+            assert_eq!(
+                post("/nerd/feedback", &sent(id.clone())).await,
+                (StatusCode::NO_CONTENT, vec![printed("")]),
+                "{id}"
             );
         }
     }
@@ -1911,5 +2148,100 @@ mod tests {
             post("/nerd/other", r#"{"name":"song.made"}"#).await,
             (StatusCode::NOT_FOUND, vec![])
         );
+    }
+}
+
+#[cfg(test)]
+mod layer_tests {
+    use axum::body::Body;
+    use axum::http::Request;
+    use axum::Router;
+    use tower::ServiceExt;
+
+    use super::product;
+    use crate::product_now as now;
+
+    /// The page that the layer goes by for a request to `/api/make` with these headers, which it is given back as a
+    /// product.
+    async fn page(headers: &[(&str, &str)]) -> Option<String> {
+        let app = Router::new()
+            .fallback(|| async { now().unwrap_or_default() })
+            .layer(product(|path| Some(path.to_string())));
+        let mut request = Request::builder().uri("/api/make?song=/dusk/");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let request = request.body(Body::empty()).unwrap();
+        let answer = app.oneshot(request).await.unwrap().into_body();
+        let path = axum::body::to_bytes(answer, 4096).await.unwrap();
+        let path = String::from_utf8(path.to_vec()).unwrap();
+        assert_eq!(
+            now(),
+            None,
+            "a request's product is there once it is answered"
+        );
+        (!path.is_empty()).then_some(path)
+    }
+
+    #[tokio::test]
+    async fn a_request_for_a_page_is_of_that_page_and_any_other_of_the_page_it_came_from() {
+        let from = ("referer", "https://lab.test/dusk/?tempo=128");
+        let host = ("host", "lab.test");
+        for dest in ["document", "iframe", "frame"] {
+            let headers = [("sec-fetch-dest", dest), from, host];
+            assert_eq!(page(&headers).await.as_deref(), Some("/api/make"), "{dest}");
+        }
+        for dest in ["empty", "script", "image", "audio", "worker", ""] {
+            let headers = [("sec-fetch-dest", dest), from, host];
+            assert_eq!(page(&headers).await.as_deref(), Some("/dusk/"), "{dest}");
+        }
+        assert_eq!(page(&[from, host]).await.as_deref(), Some("/dusk/"));
+        assert_eq!(page(&[host]).await, None);
+        assert_eq!(page(&[]).await, None);
+    }
+
+    #[tokio::test]
+    async fn another_sites_page_is_none_of_ours() {
+        // What Chrome sends of another site's page: the site alone, which reads as a front page.
+        let theirs = ("referer", "https://news.test/");
+        let ours = ("referer", "https://lab.test/dusk/");
+        let host = ("host", "lab.test");
+        for site in ["cross-site", "same-site", "none"] {
+            for from in [theirs, ours] {
+                let headers = [("sec-fetch-site", site), from, host];
+                assert_eq!(page(&headers).await, None, "{site} {from:?}");
+            }
+        }
+        assert_eq!(page(&[theirs, host]).await, None);
+        // Behind a proxy that asks by a name of its own, the browser's word is enough, or the proxy's.
+        let inner = ("host", "lab-abc123.run.app");
+        let same = ("sec-fetch-site", "same-origin");
+        assert_eq!(page(&[same, ours, inner]).await.as_deref(), Some("/dusk/"));
+        assert_eq!(page(&[ours, inner]).await, None);
+        let forwarded = ("x-forwarded-host", "front.test, Lab.test");
+        let headers = [ours, inner, forwarded];
+        assert_eq!(page(&headers).await.as_deref(), Some("/dusk/"));
+    }
+
+    #[tokio::test]
+    async fn a_referer_that_is_no_page_is_none() {
+        for from in [
+            "",
+            "about:blank",
+            "/dusk/",
+            "https://lab.test",
+            "ftp://lab.test/dusk/",
+        ] {
+            let headers = [("referer", from), ("sec-fetch-site", "same-origin")];
+            assert_eq!(page(&headers).await, None, "{from:?}");
+        }
+        for (from, path) in [
+            ("http://localhost:8080/", "/"),
+            ("https://lab.test/jam/#room", "/jam/"),
+            ("https://lab.test/?next=/dusk/", "/"),
+        ] {
+            let headers = [("referer", from), ("sec-fetch-site", "same-origin")];
+            assert_eq!(page(&headers).await.as_deref(), Some(path), "{from:?}");
+        }
     }
 }

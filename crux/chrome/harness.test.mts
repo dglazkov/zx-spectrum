@@ -1993,18 +1993,30 @@ test("within: a limit stretches on a machine that kept the run, and a hang past 
   assert.equal(await within(Promise.resolve("done"), 1, "still going", () => 0), "done");
 });
 
+/** Work held to `seconds` that is done once `within` has judged the last of its `looks`, the first being as it is called.
+ * Each says the time, in ms, and what the machine had kept by then. Its clock is the looks', not the machine's, and no
+ * timer ends the work: one a busy machine fires late judges nothing (#610, #833). */
+async function endsAtLast(seconds: number, looks: [at: number, kept: number][]) {
+  let [taken, time, done] = [0, 0, (_: string) => undefined as void];
+  const work = new Promise<string>((resolve) => (done = resolve));
+  const waited = () => {
+    const [at, kept] = looks[Math.min(taken++, looks.length - 1)];
+    time = at;
+    if (taken === looks.length) queueMicrotask(() => done("done")); // after a look that ends it
+    return kept;
+  };
+  assert.equal(await within(work, seconds, "still going", waited, undefined, () => time), "done");
+  assert.equal(taken, looks.length);
+}
+
 test("within: a stall counted just after the limit came still stretches it", [], async () => {
-  // Limit 200 ms, stretched 600 ms, the work done in 400 ms; the thread has not counted the stall at the first look.
-  let looks = 0;
-  const work = sleep(400, "done");
-  assert.equal(await within(work, 0.2, "still going", () => (looks++ < 2 ? 0 : 100)), "done");
+  // Limit 200 ms, stretched 700 ms, the work done in 400 ms; the thread has not counted the stall at the first look there.
+  await endsAtLast(0.2, [[0, 0], [200, 0], [200, 100], [400, 100]]);
 });
 
 test("within: a part the machine held past three times its limit, and then let run, ends", [], async () => {
   // Limit 100 ms, stretched 300 ms and a second kept: the work done at 600 ms, past 300 ms and short of the 1 s at the end.
-  const t0 = performance.now();
-  const work = sleep(600, "done");
-  assert.equal(await within(work, 0.1, "still going", () => (performance.now() - t0 >= 50 ? 1000 : 0)), "done");
+  await endsAtLast(0.1, [[0, 0], [100, 1000], [350, 1000], [600, 1000]]);
 });
 
 test("within: what was kept growing as fast as the clock, a hang still fails", [], async () => {
@@ -2013,20 +2025,8 @@ test("within: what was kept growing as fast as the clock, a hang still fails", [
 });
 
 test("within: a stall counted as the stretched limit comes stretches it further", [], async () => {
-  // Limit 100 ms, counted late, and stretched 340 ms; the work done once the rest is counted late at that limit too. Its
-  // clock is the looks', not the machine's: a timer a busy machine fires late judges nothing (#610).
-  const at = [100, 100, 340, 340];
-  const stalls = [0, 40, 40, 700];
-  let [looks, time, done] = [0, 0, (_: string) => undefined as void];
-  const work = new Promise<string>((resolve) => (done = resolve));
-  const waited = () => {
-    const look = Math.min(looks++, at.length - 1);
-    time = at[look];
-    if (look === at.length - 1) done("done");
-    return stalls[look];
-  };
-  assert.equal(await within(work, 0.1, "still going", waited, 0, () => time), "done");
-  assert.equal(looks, 4);
+  // Limit 100 ms, counted late, and stretched 340 ms; the work done once the rest is counted late at that limit too.
+  await endsAtLast(0.1, [[0, 0], [100, 0], [100, 40], [340, 40], [340, 700]]);
 });
 
 test("reach: the limit alone on a machine that kept nothing, then three times it and what was kept, up to its end", [], () => {

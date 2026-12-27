@@ -5,6 +5,7 @@
 // node_modules/.bin/tsx --test touches.test.mts    (as `nerd test chrome` runs it)
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -92,6 +93,63 @@ test("blocks: a declaration with the comments above it, a header with the first 
   );
   assert.equal(blocks(TESTS).at(-1)!.kind, "other");
   assert.deepEqual(blocks("const a = 1;\n// left at the end\n").map((b) => b.kind), ["named", "comment"]);
+});
+
+test("blocks: a template's text starts none, whatever its lines start with, and what is after it does (crux#829)", () => {
+  const style = "const STYLE = `\n.a { color: red; }\n// Not a comment.\nconst b = ${\nnested(`\nfunction c`)} \\\nlet d\n`;";
+  assert.deepEqual(blocks(`const a = 1;\n${style}\n// E's.\nconst e = 2;\ndeclare global {\n  interface Window {}\n}\nf();`).map((b) => [b.kind, b.name, b.from, b.to]), [
+    ["named", "a", 0, 0], ["named", "STYLE", 1, 4], ["other", "", 5, 8], ["named", "e", 9, 10], ["type", "", 11, 13], ["other", "", 14, 14],
+  ]);
+});
+
+// A script served as it is written: a header, a line to leave by, a template whose text is not code, and what listens.
+const SCRIPT = `// The header.
+//
+// Of a script.
+(() => {
+  if (window.done) return;
+
+  // A's.
+  const a = 1;
+  const STYLE = \`
+  .a { color: red; }
+const no = 1;
+  \`;
+  const b = () => {
+    const inner = a;
+    return inner;
+  };
+  addEventListener("click", b);
+})();
+`;
+
+test("blocks: a script that is one function called at once is read by what is in it, each at its own lines (crux#830)", () => {
+  const read = (text: string) => blocks(text).map((b) => [b.kind, b.name, b.from, b.to]);
+  assert.deepEqual(read(SCRIPT), [
+    ["comment", "", 0, 3], ["other", "", 4, 5], ["named", "a", 6, 7], ["named", "STYLE", 8, 11], ["named", "b", 12, 15], ["other", "", 16, 18],
+  ]);
+  assert.deepEqual(read("(() => {\n  const a = 1;\n})();"), [["comment", "", 0, 0], ["named", "a", 1, 2]], "with no header");
+  // With code outside the function, or called otherwise, it is a module like any other.
+  for (const text of [`${SCRIPT}f();\n`, `f();\n${SCRIPT}`, SCRIPT.replace("(() =>", "(async () =>"), SCRIPT.replace("})();", "})(1);")]) {
+    assert.ok(!blocks(text).some((b) => b.kind === "named"), text);
+  }
+});
+
+test("touched: in a script that is one function, what a change to it is in, and all where it is no longer one (crux#830)", () => {
+  const change = (from: string, to: string) => {
+    assert.ok(SCRIPT.includes(from));
+    const { named, all } = touched(SCRIPT, SCRIPT.replace(from, to));
+    return all ? "all" : [...named].join();
+  };
+  assert.equal(change("inner;", "inner + 1;"), "b");
+  assert.equal(change("red", "blue"), "STYLE");
+  assert.equal(change("// A's.", "// A's own."), "a");
+  assert.equal(change("  const b =", "  const c = 2;\n  const b ="), "c", "a new one");
+  assert.equal(change("// Of a script.", "// Of this script."), "", "a comment before it stands for nothing");
+  assert.equal(change("window.done", "window.did"), "all");
+  assert.equal(change('"click"', '"press"'), "all");
+  assert.equal(change("(() =>", "(async () =>"), "all");
+  assert.equal(change("})();", "})(1);"), "all");
 });
 
 test("changedLines: what is in no run the two share, on either side", () => {
@@ -213,6 +271,57 @@ test("an Of: another part's test file is narrowed and held as the harness's is, 
     const wide = all.map((c) => ({ ...c, claims: [...c.claims, "y"].filter((claim, i, list) => list.indexOf(claim) === i) }));
     assert.match(granular(wide, shared, [], undefined, of).join(), /^b\.ts's y runs 3 of the 3 cases, more than 40%/);
     assert.throws(() => granular([{ name: "one", claims: ["../a/gone.ts"] }], shared, [], undefined, of), /^Error: b\.test\.mts: "one" claims \.\.\/a\/gone\.ts, which is not there: no file or directory of .*\/b is at/);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+// Run for real, as node:test runs such a file: d.test.mts, whose three cases claim d.ts's two declarations and a file.
+test("chosen: the cases what changed touches run, and are told of before, and the rest are skipped; and none where the test is not granular", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cases-"));
+  try {
+    writeFileSync(join(dir, "d.ts"), "const x = 1;\n\nconst y = 2;\n");
+    writeFileSync(join(dir, "d.txt"), "");
+    writeFileSync(join(dir, "d.test.mts"), `import { before, test as one } from "node:test";
+import { chosen, type Held } from ${JSON.stringify(join(import.meta.dirname, "touches.mts"))};
+
+const cases: Held[] = [];
+const test = (...held: Held) => void cases.push(held);
+let started = "nothing";
+
+test("one", ["x"], () => console.log("one ran, with", started));
+
+test("two", ["y"], () => console.log("two ran, with", started));
+
+test("three", ["d.txt"], () => console.log("three ran, with", started));
+
+const { run, given } = chosen(cases, { files: [], declarations: [], helpers: ["cases", "test", "started"] }, { dir: import.meta.dirname, tests: "d.test.mts", modules: ["d.ts"], others: [], most: 0.4, always: process.env.ALWAYS?.split(" ") }, process.env.CHANGED!.split(" ").filter(Boolean));
+if (run.size) before(() => void (started = [...run].join("+")));
+for (const [name, how, fn] of given) one(name, how, fn);
+`);
+    const { NODE_TEST_CONTEXT: _, NERD_CHANGED: _c, NERD_BASE: _b, NERD_REPORT: _r, ...env } = process.env;
+    const runs = (CHANGED: string, more: Record<string, string> = {}) => {
+      const { status, stdout, stderr } = spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"), "--test-reporter=tap", join(dir, "d.test.mts")], { env: { ...env, CHANGED, ...more }, encoding: "utf8" });
+      return { status, out: stdout + stderr, ran: [...stdout.matchAll(/^(\w+) ran, with (\S+)$/gm)].map(([, name, started]) => `${name} with ${started}`), skipped: [...stdout.matchAll(/^ok \d+ - (\w+) # SKIP (.*)$/gm)].map(([, name, why]) => `${name}: ${why}`) };
+    };
+    const touches = "what changed touches nothing it tests";
+    const some = runs("d.txt");
+    assert.deepEqual([some.status, some.ran, some.skipped], [0, ["three with three"], [`one: ${touches}`, `two: ${touches}`]], some.out);
+    assert.match(some.out, /^d\.test\.mts runs 1 of its 3 cases: what d\.txt touches\.$/m);
+    const whole = runs("");
+    assert.deepEqual([whole.status, whole.ran.length, whole.skipped], [0, 3, []], whole.out);
+    // A case that runs whatever changed (crux#830), and one said to that is not there.
+    const always = runs("d.txt", { ALWAYS: "one" });
+    assert.deepEqual([always.status, always.ran, always.skipped], [0, ["one with three+one", "three with three+one"], [`two: ${touches}`]], always.out);
+    assert.match(always.out, /^d\.test\.mts runs 2 of its 3 cases: what d\.txt touches, and 1 that always run\.$/m);
+    const gone = runs("d.txt", { ALWAYS: "four" });
+    assert.deepEqual([gone.status, gone.ran], [1, []], gone.out);
+    assert.match(gone.out, /d\.test\.mts: always "four", which is no case/);
+    writeFileSync(join(dir, "new.txt"), "");
+    const wrong = runs("d.txt");
+    assert.deepEqual([wrong.status, wrong.ran, wrong.skipped.length], [1, [], 3], wrong.out);
+    assert.match(wrong.out, /^not ok \d+ - granular$/m);
+    assert.match(wrong.out, /new\.txt is claimed by no case: claim it in the cases that test it/);
   } finally {
     rmSync(dir, { recursive: true });
   }

@@ -11,6 +11,10 @@
 //!   and pass `Cookie` and `Set-Cookie` on. That stores an ID in a person's browser: the part `usage`, which every
 //!   product's pages count with, asks for it on every page, but where the browser's time zone is Europe's or names no
 //!   place (crux#765). A page that asks for neither gets no cookie, and its lines have neither field, as page speed's.
+//! - Which of the project's products each is about (crux#824), where it has several: `app.layer(telemetry::product(of))`,
+//!   around the whole router, puts `"product":"dusk"` last on each line printed while a request is answered. `of` says
+//!   the product of a page by its path, as the part `product` does from the project's list. The layer finds the page by
+//!   the request's own headers, and no body says a product. A project without the layer has the lines it had.
 //! - An error the server cannot mend: a handler returns `Result<_, telemetry::Error>`, and `?` keeps the error and
 //!   its stack, logged once, at severity ERROR, as the request is answered 500; or `telemetry::error(&err)` where
 //!   it is caught outside a request, as in a job.
@@ -25,12 +29,29 @@ pub use error::{error, panics, Error};
 pub use event::{sanitize_kind, Event};
 #[cfg(feature = "routes")]
 pub use routes::{
-    routes, routes_with_hops, BURST, ERRORS, ERROR_UP_TO, EVENTS, FEEDBACK_EVENTS, LIMIT,
-    PAGE_UP_TO, RATE, TRUSTED_HOPS, WORDS_UP_TO,
+    product, routes, routes_with_hops, BURST, ERRORS, ERROR_UP_TO, EVENTS, FEEDBACK_EVENTS, LIMIT,
+    PAGE_UP_TO, RATE, SETTINGS_UP_TO, TRUSTED_HOPS, WORDS_UP_TO,
 };
 
+use std::cell::RefCell;
 use std::io::Write;
 use std::sync::{Arc, Mutex, MutexGuard};
+
+thread_local! {
+    /// The product of the request whose work this thread is running now: none where it has none, or there is no request.
+    /// `product` keeps it there, beside the request's own work, and so a handler's events and errors have it with nothing
+    /// passed to them (crux#824).
+    static PRODUCT: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// The product a line printed now is about.
+pub(crate) fn product_now() -> Option<String> {
+    // A panic's line is said by its hook, wherever it came: with no product rather than a second panic.
+    PRODUCT
+        .try_with(|now| now.try_borrow().ok()?.clone())
+        .ok()
+        .flatten()
+}
 
 /// Whether a client emits shared nerd telemetry events and errors automatically (`Server`) or
 /// stays quiet for local CLI tools (`Silent`).

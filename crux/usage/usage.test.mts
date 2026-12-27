@@ -201,7 +201,14 @@ test("each way a probe goes off, in a shadow root too, and each way it counts", 
     event("thing.kept"),
   ];
   assert.deepEqual(all.map(said), expected);
-  assert.deepEqual(told, expected.map((e) => e.name), "the feedback widget is told of each");
+  // The widget is told of each, those a visit had counted already among them, with its kind.
+  assert.deepEqual(told, [
+    "page.opened",
+    ...["plain", "plain", "inner"].flatMap((kind) => [`button.pressed.${kind}`, `button.presses.${kind}`]),
+    "knob.turned.wander", "knob.turned.wander",
+    "thing.made", "thing.made", "thing.made.round", "thing.made.round",
+    "thing.kept.round", "thing.kept.round", "thing.kept",
+  ]);
   for (const line of all) {
     assert.match(line.visit!, VISIT);
     assert.match(line.browser!, BROWSER);
@@ -211,6 +218,34 @@ test("each way a probe goes off, in a shadow root too, and each way it counts", 
   assert.deepEqual(t.posts[0].names, ["page.opened"]);
   assert.equal(t.posts.at(-1)!.type, "ping", "and the rest by beacon as the page is hidden");
   assert.deepEqual(t.errors, []);
+});
+
+test("the feedback widget is told of each step with its kind, counted or not, and by its name alone where the two are too long (crux#806)", ["tell", "count", "here", "KIND"], async () => {
+  const t = await tab();
+  const name = "k".repeat(40);
+  await reading(t.page, '<input type="range" id="one" data-usage-kind="wander"><input type="range" id="two" data-usage-kind="drone.level">', [
+    { name: "knob", on: "input input" },
+    { name, on: "code" },
+    { name: "elsewhere", on: "code", page: "/elsewhere/" },
+  ]);
+  await t.page.goto(`${base}/read/`);
+  // One knob, another, and the first again.
+  for (const id of ["one", "two", "one"]) await t.page.locator(`#${id}`).press("ArrowRight");
+  const told = async () => (await t.page.evaluate("window.told.splice(0)")) as string[];
+  assert.deepEqual(await told(), ["knob.wander", "knob.drone.level", "knob.wander"]);
+  // 64 characters with its dot, and one more; no name; and a page the list has nothing for.
+  const kinds = ["a".repeat(23), "b".repeat(24)];
+  for (const kind of kinds) await hit(t.page, name, { kind });
+  await hit(t.page, name, { kind: "Anna's song" });
+  await hit(t.page, "elsewhere", { kind: "wander" });
+  assert.deepEqual(await told(), [`${name}.${kinds[0]}`, name, name]);
+  assert.deepEqual((await t.done()).map(said), [
+    event("knob", { kind: "wander" }),
+    event("knob", { kind: "drone.level" }),
+    ...kinds.map((kind) => event(name, { kind })),
+    event(name),
+  ], "and each is counted once a visit, as it was");
+  assert.deepEqual(t.errors, [`nerdUsage: ${name} has a bad kind`]);
 });
 
 test("inline under a policy that allows it by its hash, on a page some probes are for", [...SERVED, "here"], async () => {
@@ -577,7 +612,7 @@ test("a page of / is the front page alone, any other is the start of a path, and
 });
 
 /** A page of this body at /read/, whatever follows it in the address, with these probes. */
-async function reading(page: Page, body: string, probes = [{ name: "read", on: "reach .writing" }], html = "") {
+async function reading(page: Page, body: string, probes: Parameters<typeof listing>[1] = [{ name: "read", on: "reach .writing" }], html = "") {
   await page.route(`${base}/read/**`, (route) =>
     route.fulfill({ contentType: "text/html", body: `<!doctype html><html${html}><link rel="icon" href="data:,"><script src="/nerd-usage.js"></script><style>* { margin: 0 }</style><body>${body}</body></html>` }));
   await page.addInitScript(`window.landed = false; addEventListener("scrollend", () => (window.landed = true));`);
@@ -594,7 +629,7 @@ const scrollTo = async (page: Page, y: number, of = "html") => {
   await page.evaluate(([y, of]) => (document.querySelector(of as string)!.scrollTop = y as number), [y, of] as const);
   await looks(page);
 };
-/** How often the page has counted something read, told to its feedback widget as it is. */
+/** How often something was read to its end, as the feedback widget is told each time, counted again or not. */
 const reads = (page: Page) => page.evaluate(() => (window as unknown as { told: string[] }).told.filter((name) => name === "read").length);
 
 // Its foot is at 5,000 px, below a last block that is taller than the window, and its comments go on after it.
@@ -611,11 +646,11 @@ test("a long page is read once its foot comes up into view, once a visit, and a 
     const view = await t.page.evaluate("innerHeight") as number;
     await looks(t.page);
     // Into the last block, which fills the window; then to 10 px above its foot, and to it.
-    for (const [y, read] of [[2000, 0], [5000 - view - 10, 0], [5000 - view, 1], [2000, 1], [5000 - view + 50, 1]]) {
+    for (const [y, read] of [[2000, 0], [5000 - view - 10, 0], [5000 - view, 1], [2000, 1], [5000 - view + 50, 2]]) {
       await scrollTo(t.page, y);
       assert.equal(await reads(t.page), read, `scrolled to ${y}, in a window ${view} high${older ? ", with no scrollMargin" : ""}`);
     }
-    assert.deepEqual((await t.done()).map(said), [event("read")]);
+    assert.deepEqual((await t.done()).map(said), [event("read")], "read twice, and counted once");
     assert.deepEqual(t.errors, []);
   }
 

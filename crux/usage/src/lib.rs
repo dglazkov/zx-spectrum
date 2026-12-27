@@ -13,10 +13,14 @@
 //!   `crux/usage` to its members;
 //! - merges the part `telemetry`'s routes into its router, where the events go: `app.merge(telemetry::routes())`;
 //! - gives the list as text, `include_str!("../../usage.json")`, to [`file`], for the server's table, and loads it in
-//!   each page's `<head>`, after the feedback widget: `<script src="/nerd-usage.js"></script>`; or to [`script`], and
-//!   puts what it gives inline there, `<script>…</script>`;
+//!   each page's `<head>`, after the feedback widget, `nerdFeedback`, which it tells of each step:
+//!   `<script src="/nerd-usage.js"></script>`; or to [`script`], and puts what it gives inline there,
+//!   `<script>…</script>`;
 //! - where its pages have a content security policy, allows the script by its [`hash`], `script-src '{hash}'`, where it
 //!   is inline, and lets it send home, `connect-src 'self'`.
+//!
+//! Where the project has several products, its `products.json` read by the part `product`, it gives the list to [`of`] in
+//! their place, with the products, and takes the file, the script and the hash from what that gives (crux#824).
 //!
 //! Each of the three checks the list first, and panics where [`check`] refuses it, as the server starts: a list that
 //! counts nothing would otherwise go live unseen.
@@ -53,12 +57,55 @@ fn built(probes: &[Map<String, Value>]) -> &'static str {
     }
 }
 
+/// A project's list, checked, whose probes and funnels are told apart by its products ([`of`]).
+#[derive(Clone, Debug)]
+pub struct Usage {
+    probes: Vec<Map<String, Value>>,
+}
+
+impl Usage {
+    /// As [`script`], of this list.
+    pub fn script(&self) -> String {
+        script_of(&self.probes)
+    }
+
+    /// As [`hash`], of this list.
+    pub fn hash(&self) -> String {
+        hash_of(&self.script())
+    }
+
+    /// As [`file`], of this list.
+    pub fn file(&self) -> File {
+        File::new(PATH, CONTENT_TYPE, Bytes::from(self.script()))
+    }
+}
+
+/// The list of a project with a list of products, held to it too: `ids` are its products', and `of` says which of them a
+/// page is of, by its path, or none (crux#824). They are plain values, so that this part needs no other for them; the part
+/// `product` says both: `usage::of(USAGE, &products.ids(), |page| products.of(page))?`.
+///
+/// A probe with a `page` is of that page's product. One with none says its `product`, where the project has several. A
+/// funnel is of its steps' one product. Where anything is wrong, all that is, as [`check`] says it.
+pub fn of(list: &str, ids: &[&str], of: impl Fn(&str) -> Option<String>) -> Result<Usage, String> {
+    let probes = read(list, Some(&Products { ids, of: &of }))?;
+    Ok(Usage { probes })
+}
+
+/// The products a list is held to.
+struct Products<'a> {
+    ids: &'a [&'a str],
+    of: &'a dyn Fn(&str) -> Option<String>,
+}
+
 /// The script with the project's list, minified, as it goes inline in a page: only what the list needs of it. Of the
-/// list it has what a page needs, each probe's `name`, `on`, `count` and `page`; the titles and the funnels are nerd's
-/// to read.
+/// list it has what a page needs, each probe's `name`, `on`, `count` and `page`; the titles, the products and the funnels
+/// are nerd's to read.
 pub fn script(list: &str) -> String {
-    let list = read(list).unwrap_or_else(|wrong| panic!("{wrong}"));
-    let built = built(&list);
+    script_of(&read(list, None).unwrap_or_else(|wrong| panic!("{wrong}")))
+}
+
+fn script_of(list: &[Map<String, Value>]) -> String {
+    let built = built(list);
     let probes: Vec<Value> = list
         .iter()
         .map(|probe| {
@@ -97,20 +144,21 @@ pub fn file(list: &str) -> File {
 }
 
 /// Whether the list is as `GUIDE.md` says one is; where it is not, all that is wrong with it, a line each, naming the
-/// probe or the funnel. A selector is read by the browser alone, which says one it can't read as the page opens.
+/// probe or the funnel. A selector is read by the browser alone, which says one it can't read as the page opens. A list
+/// that names products is [`of`]'s to check, as this knows of none, and takes a `product` for a mistake.
 pub fn check(list: &str) -> Result<(), String> {
-    read(list).map(|_| ())
+    read(list, None).map(|_| ())
 }
 
 /// The list's probes, or all that is wrong with it.
-fn read(list: &str) -> Result<Vec<Map<String, Value>>, String> {
+fn read(list: &str, products: Option<&Products>) -> Result<Vec<Map<String, Value>>, String> {
     let mut wrong = Vec::new();
     let mut probes = Vec::new();
     match serde_json::from_str(list) {
         Ok(Value::Object(list)) => {
             known(&list, "the list", &["probes", "funnels"], &mut wrong);
-            probes = checked_probes(&list, &mut wrong);
-            checked_funnels(&list, &probes, &mut wrong);
+            probes = checked_probes(&list, products, &mut wrong);
+            checked_funnels(&list, &probes, products, &mut wrong);
         }
         Ok(_) => wrong.push("it is not an object with a list of probes".to_string()),
         Err(err) => wrong.push(format!("it is not JSON: {err}")),
@@ -124,7 +172,11 @@ fn read(list: &str) -> Result<Vec<Map<String, Value>>, String> {
     ))
 }
 
-fn checked_probes(list: &Map<String, Value>, wrong: &mut Vec<String>) -> Vec<Map<String, Value>> {
+fn checked_probes(
+    list: &Map<String, Value>,
+    products: Option<&Products>,
+    wrong: &mut Vec<String>,
+) -> Vec<Map<String, Value>> {
     let Some(given) = list.get("probes").and_then(Value::as_array) else {
         wrong.push("it has no list of probes".to_string());
         return Vec::new();
@@ -142,8 +194,9 @@ fn checked_probes(list: &Map<String, Value>, wrong: &mut Vec<String>) -> Vec<Map
             wrong.push(format!("{who} is not an object"));
             continue;
         };
-        let known_keys = ["name", "title", "on", "count", "page"];
-        known(probe, &who, &known_keys, wrong);
+        let known_keys = ["name", "title", "on", "count", "page", "product"];
+        let keys = if products.is_some() { 6 } else { 5 };
+        known(probe, &who, &known_keys[..keys], wrong);
         match text(probe, "name") {
             None => wrong.push(format!("{who} has no name")),
             Some(name) if !shaped(name) => wrong.push(format!(
@@ -181,14 +234,53 @@ fn checked_probes(list: &Map<String, Value>, wrong: &mut Vec<String>) -> Vec<Map
                 ));
             }
         }
+        if let Some(products) = products {
+            products.whose(probe, &who, wrong);
+        }
         probes.push(probe.clone());
     }
     probes
 }
 
+impl Products<'_> {
+    /// Says it where a probe doesn't say whose it is, or says it in more than one way.
+    fn whose(&self, probe: &Map<String, Value>, who: &str, wrong: &mut Vec<String>) {
+        let ids = self.ids.join(", ");
+        match (probe.get("page"), probe.get("product")) {
+            (Some(_), Some(_)) => wrong.push(format!(
+                "{who} says both a page and a product: leave out its product, as its page says it"
+            )),
+            (None, None) if self.ids.len() > 1 => wrong.push(format!(
+                "{who} says neither a page nor a product, and the project has several: give it the product it counts for, \
+                 one of {ids}"
+            )),
+            (None, Some(said)) if !said.as_str().is_some_and(|said| self.ids.contains(&said)) => {
+                wrong.push(format!(
+                    "{who}'s product is {said}, and products.json has {}",
+                    if ids.is_empty() { "none" } else { &ids }
+                ))
+            }
+            _ => {}
+        }
+    }
+
+    /// The product of a probe, as its page or its own word says: none where that is no product, which `whose` says.
+    fn of(&self, probe: &Map<String, Value>) -> Option<String> {
+        match text(probe, "page") {
+            Some(page) => (self.of)(page),
+            None => {
+                let said = text(probe, "product");
+                said.filter(|said| self.ids.contains(said))
+                    .map(str::to_string)
+            }
+        }
+    }
+}
+
 fn checked_funnels(
     list: &Map<String, Value>,
     probes: &[Map<String, Value>],
+    products: Option<&Products>,
     wrong: &mut Vec<String>,
 ) {
     let funnels = match list.get("funnels") {
@@ -220,11 +312,23 @@ fn checked_funnels(
                 STEPS.1
             ));
         }
+        let mut of: Vec<String> = Vec::new();
         for step in steps {
             let name = step.as_str();
-            if name.is_none() || !probes.iter().any(|probe| text(probe, "name") == name) {
+            let probe = probes.iter().find(|probe| text(probe, "name") == name);
+            let Some(probe) = probe.filter(|_| name.is_some()) else {
                 wrong.push(format!("{who} has a step {step}, which no probe is named"));
-            }
+                continue;
+            };
+            let product = products.and_then(|products| products.of(probe));
+            of.extend(product.filter(|product| !of.contains(product)));
+        }
+        if of.len() > 1 {
+            wrong.push(format!(
+                "{who} has steps of {} products, {}, where a funnel is of one",
+                of.len(),
+                of.join(", ")
+            ));
         }
     }
 }

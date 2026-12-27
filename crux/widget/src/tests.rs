@@ -1,5 +1,6 @@
-//! The copy against the widget `nerd machine telemetry widget` prints, and the part `server` answering
-//! `/nerd-feedback.js` with it, compressed, over HTTP.
+//! What of the widget is served, its limits against the part `telemetry`'s, and the part `server` answering
+//! `/nerd-feedback.js` with it, less its comments, compressed, over HTTP. A product takes these tests, so none asks the
+//! nerd installed: crux's own `widget.test.mts` does (crux#818).
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -8,25 +9,50 @@ use std::time::Duration;
 
 use super::*;
 
+/// What `uncommented` keeps of `text`, checked against the length made for it.
+fn kept<const N: usize>(text: &str) -> String {
+    assert_eq!(uncommented_len(text.as_bytes()), N, "{text:?}");
+    String::from_utf8(uncommented::<N>(text.as_bytes()).to_vec()).unwrap()
+}
+
+/// A line goes where it is only a comment, and every other line stays as it is, to its last byte.
 #[test]
-fn the_copy_is_nerds() {
-    let out = std::process::Command::new("nerd")
-        .args(["machine", "telemetry", "widget"])
-        .output()
-        .expect("nerd, to print its widget: is it installed?");
+fn a_line_that_is_only_a_comment_goes() {
+    assert_eq!(kept::<0>(""), "");
+    assert_eq!(kept::<0>("// a"), "", "with no line feed at its end");
+    assert_eq!(kept::<4>("//\na;\n\t // b\n\n"), "a;\n\n");
+    let whole = "a; // b\n  \"//c\";\n / /d/;\n/\n\n  e /";
+    assert_eq!(kept::<33>(whole), whole);
+}
+
+/// What is served is the program as it is written: the lines left out are comments, and none is a line of a text
+/// between backticks, or in or at the end of a comment between `/*` and `*/`, which would change what runs.
+#[test]
+fn only_comments_are_left_out() {
+    let written = std::str::from_utf8(SOURCE).expect("the widget is UTF-8");
+    let mut expected = String::new();
+    let mut left_out = 0;
+    for (at, line) in written.split_inclusive('\n').enumerate() {
+        if !line.trim_start().starts_with("//") {
+            expected.push_str(line);
+            continue;
+        }
+        left_out += 1;
+        assert!(
+            expected.matches('`').count().is_multiple_of(2),
+            "line {} of nerd-feedback.js starts with // inside a text between backticks: {line}",
+            at + 1
+        );
+        assert!(
+            expected.matches("/*").count() == expected.matches("*/").count(),
+            "line {} of nerd-feedback.js starts with // inside a /* comment: {line}",
+            at + 1
+        );
+    }
+    assert!(left_out > 0, "nerd-feedback.js has no comment to leave out");
     assert!(
-        out.status.success(),
-        "nerd machine telemetry widget: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(
-        String::from_utf8_lossy(&out.stdout).contains("window.nerdFeedback"),
-        "nerd machine telemetry widget printed no widget"
-    );
-    assert!(
-        SCRIPT == out.stdout.as_slice(),
-        "nerd-feedback.js is not the widget nerd prints: write it out again with \
-         `nerd machine telemetry widget > nerd-feedback.js` in the part's directory"
+        SCRIPT == expected.as_bytes(),
+        "what is served is not nerd-feedback.js without its whole-line comments"
     );
 }
 
@@ -49,8 +75,8 @@ fn widget_const(name: &str) -> usize {
 }
 
 /// What the widget cuts and keeps of what it sends is what `/nerd/feedback` holds a post to (crux#660): one set of
-/// numbers, telemetry's, which nerd's widget is checked against here, so that a widget of nerd's with other limits
-/// fails this, not a person's words cut short.
+/// numbers, telemetry's, which the widget is checked against here, so that a change to one alone fails this, and cuts
+/// no person's words short.
 #[test]
 fn the_widget_holds_to_the_limits_telemetry_holds() {
     for (name, held) in [
@@ -58,12 +84,13 @@ fn the_widget_holds_to_the_limits_telemetry_holds() {
         ("ERRORS", telemetry::ERRORS),
         ("ERROR_UP_TO", telemetry::ERROR_UP_TO),
         ("EVENTS", telemetry::FEEDBACK_EVENTS),
+        ("SETTINGS_UP_TO", telemetry::SETTINGS_UP_TO),
     ] {
         assert_eq!(
             widget_const(name),
             held,
-            "nerd's widget holds {name} to {}, telemetry's /nerd/feedback to {held}: change the part telemetry's \
-             limit in crates/telemetry/src/routes.rs to the widget's",
+            "the widget holds {name} to {}, telemetry's /nerd/feedback to {held}: change nerd-feedback.js and the part \
+             telemetry's src/routes.rs together, in crux",
             widget_const(name)
         );
     }
@@ -154,6 +181,9 @@ fn the_server_serves_it_compressed() {
                 SCRIPT.len()
             );
         }
-        assert!(script == SCRIPT, "{accept}: the widget, whole");
+        assert!(
+            script == SCRIPT,
+            "{accept}: the widget as it is served, whole"
+        );
     }
 }

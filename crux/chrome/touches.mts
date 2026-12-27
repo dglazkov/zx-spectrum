@@ -20,7 +20,10 @@
 // than a quarter of harness.test.mts's cases claim and is not said to be shared, counting cases and no clock.
 //
 // Another part's node:test file is narrowed the same way (crux#780): it says itself in an `Of`, as ts/usage/usage.test.mts
-// does, whose cases claim files outside its directory too, by their paths from there.
+// does, whose cases claim files outside its directory too, by their paths from there. `chosen` gives the
+// cases of such a file as node:test is to have them, as ts/releases's two do (crux#829). A script served as it is written,
+// all of it in one function called at once, is read by the declarations in that function (crux#830), as
+// ts/widget/widget.test.mts reads nerd-feedback.js.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -56,6 +59,9 @@ export type Of = {
   everyone?: string[];
   /** The most of the cases, of 1, that `granular` lets a file, declaration or helper run and not be shared: a quarter when not said. */
   most?: number;
+  /** The cases that run whatever changed: what they hold is not only files, as what an installed tool says is not, and
+   * nerd names a changed tool in no NERD_CHANGED. */
+  always?: string[];
 };
 
 /** The harness's own test. */
@@ -70,14 +76,23 @@ export const isPath = (claim: string) => /[./]/.test(claim);
 export type Block = { kind: "import" | "type" | "case" | "named" | "comment" | "other"; name: string; from: number; to: number; text: string };
 
 /** A module's top-level blocks, by its lines (from 0): each starts at a line that starts with neither a space nor a
- * closing bracket, the comment lines right above it with it, and runs to the next. A file's comments before its first
- * import are that import's; those with no code after them are a block of their own. */
+ * closing bracket, the comment lines right above it with it, and runs to the next. A line of a template string's text starts
+ * none, as those of a style sheet in one (crux#829). A file's comments before its first
+ * import are that import's; those with no code after them are a block of their own. In a script that is one function called
+ * at once, the blocks are those of its body, after one of comments: those before it, and the line that opens it (crux#830). */
 export function blocks(text: string): Block[] {
-  const lines = text.split("\n");
+  const { lines, opens } = unwrapped(text.split("\n"));
   const starts: number[] = [];
+  const templated = new Set<number>();
+  code(lines.join("\n"), templated);
   let pending: number | null = null;
   for (const [i, line] of lines.entries()) {
-    if (!/^\S/.test(line) || /^[}\])]/.test(line)) continue;
+    if (i === opens) {
+      starts.push(pending ?? i);
+      pending = null;
+      continue;
+    }
+    if (!/^\S/.test(line) || /^[}\])]/.test(line) || templated.has(i)) continue;
     if (/^(\/\/|\/\*)/.test(line)) {
       pending ??= i;
       continue;
@@ -95,9 +110,19 @@ export function blocks(text: string): Block[] {
   });
 }
 
+/** A module's lines, and those of a script whose code is all in one `(() => {` … `})();` as if its body were a module's own,
+ * with the line that opens it, a comment here: a change to that line, or to the last, leaves no such script. */
+function unwrapped(lines: string[]): { lines: string[]; opens?: number } {
+  const isCode = (line: string) => line.trim() !== "" && !line.startsWith("//");
+  const [opens, last] = [lines.findIndex(isCode), lines.findLastIndex(isCode)];
+  if (lines[opens] !== "(() => {" || lines[last] !== "})();") return { lines };
+  return { opens, lines: lines.map((line, at) => (at === opens ? "//" : at > opens && at < last ? line.replace(/^ {2}/, "") : line)) };
+}
+
 function kindOf(code: string | undefined): Pick<Block, "kind" | "name"> {
   if (code === undefined) return { kind: "comment", name: "" };
   if (/^import\b/.test(code)) return { kind: "import", name: "" };
+  if (/^declare\s+global\b/.test(code)) return { kind: "type", name: "" };
   let m = code.match(/^(?:export\s+)?(?:declare\s+)?(?:type|interface)\s+([\w$]+)/);
   if (m) return { kind: "type", name: m[1] };
   m = code.match(/^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|var|class)\s+([\w$]+)/);
@@ -147,9 +172,16 @@ export function imported(text: string): Set<string> {
 }
 
 /** `text` with its comments, the words of its strings and regular expressions, and the text of its template strings taken
- * out: what its code names. What is inside a template's `${…}` is code, and kept (crux#596). */
-export function code(text: string): string {
+ * out: what its code names. What is inside a template's `${…}` is code, and kept (crux#596). The lines, from 0, that start in
+ * a template's text are added to `templated`. */
+export function code(text: string, templated?: Set<number>): string {
   let out = "";
+  let [line, counted] = [0, 0];
+  /** The line after the one that ends at `end` starts in a template's text. */
+  const goesOn = (end: number) => {
+    for (; counted <= end; counted++) if (text[counted] === "\n") line++;
+    templated?.add(line);
+  };
   // Where each open `${…}` is, by the depth of braces inside it: a `}` at depth 0 goes back to its template's text.
   const holes: number[] = [];
   // Whether a `/` here starts a regular expression rather than dividing: after an operator, a bracket or a keyword.
@@ -162,8 +194,9 @@ export function code(text: string): string {
   const template = () => {
     // From just inside a backtick to the closing backtick or the start of a `${`, keeping its lines.
     for (; i < text.length; i++) {
-      if (text[i] === "\\") i++;
-      else if (text[i] === "`") {
+      if (text[i] === "\\") {
+        if (text[++i] === "\n") goesOn(i);
+      } else if (text[i] === "`") {
         out += "`";
         i++;
         return;
@@ -172,7 +205,10 @@ export function code(text: string): string {
         i += 2;
         holes.push(0);
         return;
-      } else if (text[i] === "\n") out += "\n";
+      } else if (text[i] === "\n") {
+        out += "\n";
+        goesOn(i);
+      }
     }
   };
   while (i < text.length) {
@@ -435,4 +471,36 @@ export function granular(cases: Case[], shared: Shared, files: string[], text = 
   for (const d of declarations(text, of.modules)) if (!shared.declarations.includes(d.name)) judge(`${d.file}'s ${d.name}`, count((c) => c.declarations.includes(d.name)));
   for (const b of blocks(text(of.tests))) if (b.kind === "named" && !shared.helpers.includes(b.name)) judge(`${of.tests}'s ${b.name}`, count((c) => c.helpers.includes(b.name)), false);
   return wrong;
+}
+
+/** A case as its test file holds it until all are read: its name, what it claims, and what it does. */
+export type Held = [name: string, claims: string[], fn: () => void | Promise<void>];
+
+/** The cases of `of.tests` as node:test is to be given them, those that `changed` touches to run and the rest to skip, and the
+ * names of those that run, by which the file's `before` starts only what they need. Where a file of the part or of what
+ * changed, a declaration or a helper is not granular, none runs, and one more case, `granular`, fails and says which.
+ *
+ * The test file gives them to node:test itself, as a part is named for the file that does (report.mjs). It is for a test that
+ * runs in crux alone: in a product, `changed` has files that no case of crux's can claim (crux#788). */
+export function chosen(held: Held[], shared: Shared, of: Of, changed = toldFrom(of.dir)): { run: Set<string>; given: [name: string, how: { skip?: string }, fn: Held[2]][] } {
+  const cases = held.map(([name, claims]) => ({ name, claims }));
+  const files = [...partFiles(of.dir), ...changed.filter((file) => existsSync(join(of.dir, file)))];
+  const wrong = granular(cases, shared, [...new Set(files)], undefined, of);
+  if (wrong.length) {
+    const said = `the test runs more than a change touches:\n${wrong.map((line) => `  ${line}`).join("\n")}`;
+    console.error(`granular: ${said}`);
+    // Under a --test-name-pattern that leaves the case out too.
+    process.exitCode = 1;
+    const fails = () => {
+      throw new Error(said);
+    };
+    return { run: new Set(), given: [["granular", {}, fails], ...held.map(([name, , fn]): [string, { skip: string }, Held[2]] => [name, { skip: "granular failed" }, fn])] };
+  }
+  const { run, because } = harnessRuns(cases, shared, changed, reader(undefined, of.dir), undefined, of);
+  for (const name of of.always ?? []) {
+    if (!cases.some((c) => c.name === name)) throw new Error(`${of.tests}: always "${name}", which is no case`);
+    run.add(name);
+  }
+  console.log(`${of.tests} runs ${run.size} of its ${cases.length} cases: ${because}${of.always?.length && run.size < cases.length ? `, and ${of.always.length} that always run` : ""}.`);
+  return { run, given: held.map(([name, , fn]) => [name, run.has(name) ? {} : { skip: "what changed touches nothing it tests" }, fn]) };
 }

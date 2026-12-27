@@ -48,7 +48,7 @@ impl Event {
     }
 
     /// The event as the fields of a body sent to `/nerd/event`: those of another type are left out, and so is any
-    /// other field, a `visit` or a `browser` of its own among them, as the server alone says those (`Sender`).
+    /// other field, a `visit`, a `browser` or a `product` of its own among them, as the server alone says those.
     #[cfg(feature = "routes")]
     pub(crate) fn from_body(body: &Map<String, Value>) -> Self {
         let text = |field| body.get(field).and_then(Value::as_str).map(str::to_string);
@@ -71,7 +71,7 @@ impl Event {
     }
 
     /// Its line, as `line` has it, with the visit and the browser it came from after its own fields, where the
-    /// server knows them (crux#760).
+    /// server knows them (crux#760), and the product it is about (crux#824).
     pub(crate) fn line_from(&self, sender: Sender) -> Option<String> {
         #[derive(Serialize)]
         struct Line<'a> {
@@ -87,6 +87,8 @@ impl Event {
             visit: Option<&'a str>,
             #[serde(skip_serializing_if = "Option::is_none")]
             browser: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            product: Option<String>,
         }
         if !shaped(&self.name) {
             return None;
@@ -99,6 +101,7 @@ impl Event {
             ms: self.ms.as_ref(),
             visit: sender.visit,
             browser: sender.browser,
+            product: crate::product_now(),
         };
         Some(serde_json::to_string(&line).expect("an event's line is JSON"))
     }

@@ -23,6 +23,10 @@
 // - A probe counted by time adds up the time between on and off, and sends what it has added every 5 minutes, as the
 //   page is hidden or left, and as it goes off in a hidden page. No one stretch is over 6 minutes, as that timer never
 //   lets one be: more is a machine that slept, or a page the browser froze.
+// - The feedback widget is told of each thing that goes off, before it is judged whether to count it (crux#806): a knob
+//   turned again is one of the last steps that go with a person's words, though the visit has counted it. It is told
+//   NAME.KIND, or NAME alone where the two are more than the 64 characters a step has. It drops a step said twice in a
+//   row, so a knob on the move is one.
 // - At most 200 events a visit. A failed post is dropped without a word: a page never slows or breaks for a count.
 // - Nothing is sent where navigator.webdriver is true, as the part load has it, but a wrong call is said there too, so
 //   that a test of the page hears it: crux's harness fails a test on console.error. Neither a kind nor a number is
@@ -85,7 +89,11 @@ let going: boolean | undefined;
 let settled: boolean | undefined, unsure: boolean | undefined;
 
 const wrong = (name: string, why: string) => console.error(`nerdUsage: ${name} ${why}`);
-const tell = (name: string) => (window as { nerdFeedback?: { event(name: string): void } }).nerdFeedback?.event(name);
+/** Tells the feedback widget of a step, by its name and its kind where the two make a name: 64 characters at most. */
+const tell = (name: string, kind?: string) => {
+  const step = kind ? name + "." + kind : name;
+  (window as { nerdFeedback?: { event(name: string): void } }).nerdFeedback?.event(KIND.test(step) ? step : name);
+};
 
 /** What the next list is posted with, and where. */
 function next(): [string, string] {
@@ -160,12 +168,12 @@ function count(probe: Probe, { kind, n, ms }: More = {}) {
     wrong(name, "has a bad kind");
     kind = undefined;
   }
+  tell(name, kind);
   if (probe.count != "every") {
     const once = name + " " + kind;
     if (had.has(once)) return;
     had.add(once);
   }
-  tell(name);
   put({ name, kind, n: Number.isFinite(n) ? n : undefined, ms: ms! >= 0 && ms! < Infinity ? Math.round(ms!) : undefined });
 }
 

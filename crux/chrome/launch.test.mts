@@ -16,7 +16,7 @@ import { skipFor } from "./touches.mts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import type { Browser, Page } from "playwright-core";
-import { chromeProcess, hide, launch, type Options, ownEvents, ownPosted, readerAgent } from "./launch.ts";
+import { chromeProcess, devtoolsAt, hide, launch, type Options, ownEvents, ownPosted, readerAgent } from "./launch.ts";
 
 // What uses the environment goes first, by `one`, with nothing beside it; the rest are held as the file is read, and run side by side at its end: node:test goes one at a time but in a suite that says otherwise.
 // Each case is skipped where what changed touches nothing this file tests (crux#227).
@@ -114,6 +114,10 @@ const server = createServer((request, response) => {
   asked.set(request.url, request.headers);
   // As strict as a product's pages are, which refuses what a test might run in the page by a string.
   if (request.url === "/strict") response.setHeader("Content-Security-Policy", "default-src 'none'");
+  if (request.url === "/file") {
+    response.setHeader("Content-Disposition", "attachment; filename=served.txt");
+    return void response.end("served");
+  }
   response.setHeader("Content-Type", "text/html");
   response.end("<p>a page");
 });
@@ -247,6 +251,41 @@ test("a reader's tab is hidden as a reader's is, and sends what it sends then", 
   });
 }, "shared");
 
+test("where Chrome listens is read once its file holds it whole, and one never filled fails, saying so (crux#816)", async () => {
+  const profile = mkdtempSync(join(scratch, "profile-"));
+  const file = join(profile, "DevToolsActivePort");
+  await assert.rejects(devtoolsAt(profile, 20), /wrote no port and path to .*DevToolsActivePort in 0\.02 s/);
+  const path = "/devtools/browser/01234567-89ab-cdef-0123-456789abcdef";
+  for (const part of ["", "4", "4567\n", `4567\n${path.slice(0, -1)}`]) {
+    writeFileSync(file, part);
+    await assert.rejects(devtoolsAt(profile, 20), /wrote no port and path/, JSON.stringify(part));
+  }
+  const address = devtoolsAt(profile);
+  writeFileSync(file, `4567\n${path}`);
+  assert.equal(await address, `ws://127.0.0.1:4567${path}`);
+}, "shared");
+
+// In a Chrome of its own, as any other context opened first had Chrome tell of downloads (crux#816), and with a home of
+// its own, so that a file that goes to the default folder goes to no person's.
+test("a lone page of a reader's Chrome hears its downloads, and they are kept in its profile alone", async (t) => {
+  const home = mkdtempSync(join(scratch, "home-"));
+  const browser = await chrome(t, { reader: true, env: { ...process.env, HOME: home, XDG_CONFIG_HOME: undefined } });
+  assert.equal(browser.contexts().length, 1);
+  const { profile } = await chromeProcess(browser);
+  const page = await browser.contexts()[0].newPage();
+  await page.goto(base);
+  await page.setContent(`<a id="made" download="made.txt" href="data:text/plain,made">made</a><a id="served" href="${base}file">served</a>`);
+  for (const what of ["made", "served"]) {
+    const [download] = await Promise.all([page.waitForEvent("download", { timeout: 10_000 }), page.click(`#${what}`)]);
+    assert.equal(download.suggestedFilename(), `${what}.txt`);
+    const path = await download.path();
+    assert.ok(path.startsWith(`${profile}/`), path);
+    assert.equal(readFileSync(path, "utf8"), what);
+  }
+  const inHome = readdirSync(home, { recursive: true, encoding: "utf8" });
+  assert.deepEqual(inHome.filter((name) => /(made|served)\.txt|^Downloads\//.test(name)), []);
+}, "shared");
+
 test("a page that cannot be hidden fails, saying so, whatever its policy", async (t) => {
   const browser = await sharedChrome(true);
   const context = await browser.newContext();
@@ -278,7 +317,7 @@ after(async () => {
   shared.clear();
   rmSync(scratch, { recursive: true, force: true });
   if (!touched.skip && ranCases === cases.length) {
-    assert.ok(launchChromeLaunches <= 10, `expected <= 10 Chrome launches in launch.test.mts, got ${launchChromeLaunches}`);
+    assert.ok(launchChromeLaunches <= 11, `expected <= 11 Chrome launches in launch.test.mts, got ${launchChromeLaunches}`);
   }
 });
 

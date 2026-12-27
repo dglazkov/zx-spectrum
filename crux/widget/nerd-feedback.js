@@ -1,5 +1,5 @@
-// nerd's feedback widget: the same in every product (nerd#172). Written out by `nerd telemetry widget`, which a
-// project runs again to bring it up to date; edit it in nerd, not here.
+// nerd's feedback widget: the same in every product (nerd#172). Its source is crux's, ts/widget/nerd-feedback.js in the
+// part widget (crux#818): edit it there, never in a product's copy, which takes a change with `nerd crux update`.
 //
 // Load it first in the page's <head>, so that it hears the console's errors from the start:
 //
@@ -9,20 +9,37 @@
 //
 //   nerdFeedback.open()                    from the product's own entry: a menu item, a button
 //   nerdFeedback.shortcut("Alt+Shift+F")   a key that opens it too
-//   nerdFeedback.event("list.opened")      as the product emits each of its events: the last few go with what is sent
+//   nerdFeedback.event("list.opened")      as the product emits each of its events: the last few go with what is sent,
+//                                          one that comes twice in a row once
+//   nerdFeedback.settings(() => "tempo=128")
+//                                          the product's settings, as text: asked as words are sent, and sent with them
+//   await nerdFeedback.send(words)         from a card of the product's own, in place of open(): null once the server
+//                                          has the words, or why not, in a few words. It never rejects
 //
-// The person's words go, with the page, those events and the console's errors, as a POST to /nerd/feedback on the
-// product's own server, whose body's own fields it prints as one line: {"nerd":"feedback","words":…,"page":…,
-// "events":[…],"errors":[…]} (nerd guide telemetry). nerd reads it from the product's Cloud Logging, and knows the commit from the revision.
+// The person's words go, with the page, those events, the console's errors and the settings, as a POST to
+// /nerd/feedback on the product's own server, whose body's own fields it prints as one line: {"nerd":"feedback",
+// "words":…,"page":…,"events":[…],"errors":[…],"settings":…,"id":…} (nerd machine telemetry events), with no settings
+// where the product has none. nerd reads it from the product's Cloud Logging, and knows the commit from the revision. What
+// the line holds is nerd's to say: a field nerd does not read is lost, so nerd reads a new one before the widget sends it.
+//
+// The id is drawn at random for each note, and says nothing of who sent it. This browser alone keeps the last few, under
+// ASKED, by which the part releases marks what they led to with "You asked for this" (crux#827).
 (() => {
   if (window.nerdFeedback) return;
 
-  const EVENTS = 10; // the last few events
-  const ERRORS = 10; // the console's last errors since the page opened
+  // The last few events.
+  const EVENTS = 10;
+  // The console's last errors since the page opened.
+  const ERRORS = 10;
   const ERROR_UP_TO = 300;
   const WORDS_UP_TO = 4000;
+  const SETTINGS_UP_TO = 2000;
+  // Where the ids of the last notes are kept, a space between them, as releases.ts reads them.
+  const ASKED = "nerd-feedback.asked";
+  const ASKED_UP_TO = 20;
   const PATH = "/nerd/feedback";
-  const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/; // an event's name, as nerd keeps it
+  // An event's name, as nerd keeps it.
+  const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
   const events = [];
   const errors = [];
@@ -30,8 +47,12 @@
     list.push(item);
     if (list.length > most) list.splice(0, list.length - most);
   };
+  // upTo is a text's first units, as many as are taken: never half of a character written in two, which a server that
+  // reads JSON strictly refuses, and the words with it.
+  const upTo = (text, most) => (text.length > most ? text.slice(0, most).replace(/[\uD800-\uDBFF]$/, "") : text);
   const said = (thing) => {
-    if (thing instanceof Error) return String(thing); // "TypeError: x is undefined"
+    // As "TypeError: x is undefined".
+    if (thing instanceof Error) return String(thing);
     if (typeof thing === "string") return thing;
     try {
       return JSON.stringify(thing);
@@ -42,7 +63,7 @@
   const heard = (text) => {
     text = String(text).trim();
     if (!text) return;
-    keep(errors, ERRORS, text.length > ERROR_UP_TO ? text.slice(0, ERROR_UP_TO - 1) + "…" : text);
+    keep(errors, ERRORS, text.length > ERROR_UP_TO ? upTo(text, ERROR_UP_TO - 1) + "…" : text);
     if (panel && !sent) list();
   };
 
@@ -52,7 +73,8 @@
     return consoleError.apply(this, args);
   };
   addEventListener("error", (e) => {
-    if (e.target && e.target !== window) return; // a resource that failed to load, not the page's own error
+    // A resource that failed to load, not the page's own error.
+    if (e.target && e.target !== window) return;
     heard(e.error ? said(e.error) : e.message);
   });
   addEventListener("unhandledrejection", (e) => heard("Uncaught (in promise) " + said(e.reason)));
@@ -87,6 +109,7 @@
     textarea::placeholder { color: var(--dim); }
     :focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
     textarea:focus-visible { outline-offset: -1px; }
+    .panel:focus-visible { outline: none; }
     .with { margin: 10px 0 12px; padding: 8px 10px; border-radius: 8px; background: var(--well); font-size: 12px; color: var(--dim); }
     .with-title { font-weight: 600; margin-bottom: 4px; }
     dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; }
@@ -100,16 +123,19 @@
     .note.bad { color: var(--bad); }
     .send { all: unset; cursor: pointer; padding: 7px 16px; border-radius: 999px; background: var(--button); color: var(--on-button);
       font-weight: 600; font-size: 13px; }
-    .send:disabled { cursor: default; opacity: 0.4; }
+    .send:disabled, .send[aria-disabled] { cursor: default; opacity: 0.4; }
     .send:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
     .done { padding: 12px 0 4px; text-align: center; }
     .done-title { font-weight: 600; font-size: 16px; margin-bottom: 4px; }
     .done-note { color: var(--dim); font-size: 13px; }
   `;
 
-  let host = null; // the element the panel is drawn in, its styles its own
+  // The element the panel is drawn in, its styles its own.
+  let host = null;
   let panel = null;
   let sent = false;
+  // Whether the product had settings to send as the panel opened, which its list says.
+  let withSettings = false;
   let opener = null;
   const el = (tag, cls, text) => {
     const e = document.createElement(tag);
@@ -118,7 +144,60 @@
     return e;
   };
   const page = () => location.pathname || "/";
-  const line = (words) => ({ nerd: "feedback", words: words.slice(0, WORDS_UP_TO), page: page(), events: [...events], errors: [...errors] });
+
+  // settings takes how the product says its settings. What it answers with is asked for as words are sent; where it
+  // throws, or answers with no text, the words go without.
+  let say = null;
+  const settings = (how) => {
+    say = how;
+    if (panel && !sent) {
+      withSettings = !!settled();
+      list();
+    }
+  };
+  const settled = () => {
+    try {
+      const text = typeof say === "function" ? say() : "";
+      return typeof text === "string" && text.trim() ? upTo(text, SETTINGS_UP_TO) : "";
+    } catch {
+      return "";
+    }
+  };
+
+  // drawn is a new note's id: kept before the note goes, so that it is there though the page is left before the answer
+  // comes. Where the browser keeps nothing, the note goes all the same, and nothing is marked later.
+  const drawn = () => {
+    const id = crypto.getRandomValues(new BigUint64Array(1))[0].toString(36).padStart(13, "0");
+    try {
+      localStorage.setItem(ASKED, `${localStorage.getItem(ASKED) || ""} ${id}`.trim().split(" ").slice(-ASKED_UP_TO).join(" "));
+    } catch {}
+    return id;
+  };
+
+  const line = (words) => {
+    const with_ = settled();
+    return { nerd: "feedback", words: upTo(words, WORDS_UP_TO), page: page(), events: [...events], errors: [...errors],
+      ...(with_ && { settings: with_ }), id: drawn() };
+  };
+
+  // send posts the person's words with all that goes with them: the one way words leave a page, the panel's and a card
+  // of the product's own. It resolves to null once the server has taken them, or to why it did not; it never rejects.
+  const send = async (words) => {
+    try {
+      const text = String(words ?? "");
+      if (!text.trim()) return "there are no words to send";
+      const body = JSON.stringify(line(text));
+      let answer;
+      try {
+        answer = await fetch(PATH, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+      } catch {
+        return "the server could not be reached";
+      }
+      return answer.ok ? null : `${answer.status} ${answer.statusText}`.trim();
+    } catch {
+      return "the words could not be read";
+    }
+  };
 
   // list is what goes with the words, drawn again as it changes.
   const list = () => {
@@ -139,24 +218,46 @@
     };
     row("Page", [page()]);
     row("Events", events.length ? [events.join(", ")] : []);
+    if (withSettings) dl.append(el("dt", null, "Settings"), el("dd", null, "As they are when you send"));
     row("Errors", errors, "error");
   };
 
   const close = () => {
-    if (!host) return;
+    if (!host?.isConnected) return;
     host.remove();
     host = panel = null;
     if (opener && opener.isConnected) opener.focus();
     opener = null;
   };
 
+  // The plain card of the part releases, What's new, opens in the same corner, so only one of the two shows (crux#820):
+  // each says CARD on the window as it is to open, and goes as it hears it. This one is put away whole, not closed, so
+  // that the words typed in it, and what comes of words on their way, are there as it is opened again. Focus stays where
+  // the person put it, and goes back to what opened the card only where it was in the card.
+  const CARD = "nerd-card";
+  addEventListener(CARD, () => {
+    if (!host?.isConnected) return;
+    if (document.activeElement === host) opener?.focus();
+    host.remove();
+    if (sent) host = panel = null;
+    opener = null;
+  });
+
   const open = () => {
-    if (host) {
-      panel.querySelector("textarea, .send")?.focus();
-      return;
+    if (!host?.isConnected) {
+      dispatchEvent(new Event(CARD));
+      opener = document.activeElement;
+      if (!host) return make();
+      withSettings = !!settled();
+      document.body.append(host);
+      if (!sent) list();
     }
-    opener = document.activeElement;
+    panel.querySelector("textarea, .send")?.focus();
+  };
+
+  const make = () => {
     sent = false;
+    withSettings = !!settled();
     host = el("div");
     host.id = "nerd-feedback";
     const root = host.attachShadow({ mode: "open" });
@@ -165,9 +266,11 @@
     sheet.replaceSync(STYLE);
     root.adoptedStyleSheets = [sheet];
 
-    panel = el("div", "panel");
+    const card = (panel = el("div", "panel"));
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-label", "Send feedback");
+    // So that a click on its words leaves the keys with it, Escape among them.
+    panel.tabIndex = -1;
     const head = el("div", "head");
     const x = el("button", "close", "×");
     x.setAttribute("aria-label", "Close");
@@ -182,27 +285,25 @@
     with_.append(el("div", "with-title", "Sent with it"), el("dl"));
     const foot = el("div", "foot");
     const note = el("div", "note");
-    const send = el("button", "send", "Send");
-    send.disabled = true;
-    foot.append(note, send);
-    words.addEventListener("input", () => (send.disabled = !words.value.trim()));
+    const button = el("button", "send", "Send");
+    button.disabled = true;
+    foot.append(note, button);
+    words.addEventListener("input", () => (button.disabled = !words.value.trim()));
 
     const submit = async () => {
-      if (!words.value.trim() || send.disabled) return;
-      send.disabled = true;
+      if (!words.value.trim() || button.ariaDisabled) return;
+      // Not `disabled`, which takes the focus from the button just clicked, and out of the card: Escape would go unheard.
+      button.ariaDisabled = "true";
       note.className = "note";
       note.textContent = "Sending…";
-      let answer;
-      try {
-        answer = await fetch(PATH, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(line(words.value)) });
-      } catch (e) {
-        answer = { ok: false, statusText: "the server could not be reached" };
-      }
-      if (!panel) return;
-      if (!answer.ok) {
+      const why = await send(words.value);
+      // Closed meanwhile, it has nothing left to say, and a card opened since holds other words, still being typed. One put
+      // away for What's new is still `panel`, and says what came of them as it is opened again.
+      if (panel !== card) return;
+      if (why !== null) {
         note.className = "note bad";
-        note.textContent = "Not sent: " + (answer.status ? answer.status + " " : "") + (answer.statusText || "") + ". Try again?";
-        send.disabled = false;
+        note.textContent = `Not sent: ${why}. Try again?`;
+        button.ariaDisabled = null;
         return;
       }
       sent = true;
@@ -215,7 +316,7 @@
       panel.replaceChildren(done, okFoot);
       ok.focus();
     };
-    send.addEventListener("click", submit);
+    button.addEventListener("click", submit);
     panel.addEventListener("keydown", (e) => {
       if (e.key === "Escape") close();
       else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -237,6 +338,8 @@
 
   const event = (name) => {
     if (typeof name !== "string" || !NAME.test(name)) return;
+    // A knob on the move is one step.
+    if (events.at(-1) === name) return;
     keep(events, EVENTS, name);
     if (panel && !sent) list();
   };
@@ -257,5 +360,5 @@
     });
   };
 
-  window.nerdFeedback = { open, close, event, shortcut };
+  window.nerdFeedback = { open, close, event, shortcut, settings, send };
 })();

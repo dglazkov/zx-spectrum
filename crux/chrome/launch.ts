@@ -22,8 +22,9 @@ import { type Browser, chromium, type LaunchOptions, type Page } from "playwrigh
 
 export type Options = Omit<LaunchOptions, "executablePath" | "chromiumSandbox" | "handleSIGTERM" | "handleSIGHUP"> & {
   /** Chrome as a reader's, not as automation leaves it: `navigator.webdriver` false, not saying itself headless, and
-   * its tabs hidden as a reader's are, as `hide` says. A page that sends what it measured to readers alone, as crux's
-   * load does, sends it here. */
+   * its tabs hidden as a reader's are, as `hide` says. What a page downloads is told to its test and kept
+   * in the profile, as automation's is. A page that sends what it measured to readers alone, as crux's load does, sends
+   * it here. */
   reader?: boolean;
 };
 
@@ -141,6 +142,19 @@ export async function chromeProcess(browser: Browser): Promise<{ pid: number; pr
   return { pid, profile };
 }
 
+/** Where the Chrome of that profile listens, by the file it writes the port and path to. Chrome makes the file and then
+ * fills it, so one with less than both is waited on as one not there is: read between the two on a full machine, it gave
+ * a port `undefined` (crux#816). */
+export async function devtoolsAt(profile: string, timeoutMs = 10_000): Promise<string> {
+  const active = join(profile, "DevToolsActivePort");
+  for (let waited = 0; ; waited += 10) {
+    const [, port, path] = (existsSync(active) && readFileSync(active, "utf8").match(/^(\d+)\n(\/devtools\/browser\/[\da-f-]{36})\s*$/)) || [];
+    if (port) return `ws://127.0.0.1:${port}${path}`;
+    if (waited >= timeoutMs) throw new Error(`Chrome wrote no port and path to ${active} in ${timeoutMs / 1000} s`);
+    await sleep(10);
+  }
+}
+
 /** The same Chrome over a second connection, whose first context holds no tab visible. Playwright keeps every page it
  * drives shown, by focus emulation (Emulation.setFocusEmulationEnabled), so that no page of chromium.launch's is ever
  * hidden, and another session's call cannot lift it: what a page sends as it is hidden, as crux's load does, is never
@@ -148,19 +162,28 @@ export async function chromeProcess(browser: Browser): Promise<{ pid: number; pr
  * the Chrome launch started, which keeps what to do where the test dies. */
 async function asReader(started: Browser): Promise<Browser> {
   const { profile } = await chromeProcess(started);
-  const active = join(profile, "DevToolsActivePort");
-  for (let waited = 0; !existsSync(active); waited += 10) {
-    if (waited === 10_000) throw new Error(`Chrome wrote no ${active} in 10 s`);
-    await sleep(10);
-  }
-  const [port, path] = readFileSync(active, "utf8").split("\n");
+  const address = await devtoolsAt(profile);
   // A connection's own temporary directory, where none is given, goes only with a clean close: the profile goes always.
   const connection = { noDefaults: true, isLocal: true, artifactsDir: profile };
   // crux gives no `timeout` here, so it waits as Playwright says: Playwright 1.64.1 gives chromium.connectOverCDP 30 s
   // to connect to a Chrome already started (DEFAULT_PLAYWRIGHT_TIMEOUT, playwright-core's lib/coreBundle.js), then fails.
-  const browser = await chromium.connectOverCDP(`ws://127.0.0.1:${port}${path}`, connection);
+  const browser = await chromium.connectOverCDP(address, connection);
   browser.close = (options) => started.close(options);
+  await takeDownloads(browser, profile);
   return browser;
+}
+
+/** Has the first context's downloads told to the test, as its page's `download`, and kept where `download.path()` looks,
+ * in the profile, as those of every other context are (crux#816). `noDefaults` leaves both undone for that context alone:
+ * its test waited for an event that never came, and the file went to the person's own Downloads. */
+async function takeDownloads(browser: Browser, profile: string): Promise<void> {
+  // Chrome tells a session of downloads once it asks, for all contexts, and Playwright's own session, the one it hears,
+  // asks only as it opens a context: this one is for that alone, and what it asked outlives it.
+  await (await browser.newContext()).close();
+  // Where they go holds while the session that said it is attached, so this one stays for as long as Chrome does. A test
+  // may still say a place of its own, by a session of its own: the last said holds.
+  const session = await browser.newBrowserCDPSession();
+  await session.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: profile });
 }
 
 export type HideOptions = {

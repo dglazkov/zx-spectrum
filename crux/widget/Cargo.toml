@@ -5,7 +5,7 @@ version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
-description = "nerd's feedback widget, as `nerd machine telemetry widget` prints it, served by the part server at /nerd-feedback.js."
+description = "nerd's feedback widget, whose source this is, served without its comments by the part server at /nerd-feedback.js."
 
 # It has no documentation test to run, so cargo test starts no rustdoc for it. One that is added needs this gone.
 [lib]
@@ -18,7 +18,7 @@ server = { workspace = true }
 
 [dev-dependencies]
 # The part telemetry, as the part server takes it, for the limits /nerd/feedback holds what the widget sends to
-# (crux#660), which `the_widget_holds_to_the_limits_telemetry_holds` checks this copy's against.
+# (crux#660), which `the_widget_holds_to_the_limits_telemetry_holds` checks the widget's against.
 telemetry = { workspace = true }
 brotli = "8"
 flate2 = "1"

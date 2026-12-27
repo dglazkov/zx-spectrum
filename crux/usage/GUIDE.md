@@ -2,7 +2,7 @@
 
 This part counts how far people get with a project's pages: who opened one, started it, turned a knob and kept what
 they made. You list what to count in `usage.json`. The part's script counts it, the part `telemetry` prints it, and nerd
-draws it in the project's **Usage** tab. You write no code but where a page's markup can't say that something happened.
+draws it on the board. You write no code but where a page's markup can't say that something happened.
 
 A thing you count is a probe. A visit is one opening of a page. A browser is one person's browser, as well as a cookie
 can tell.
@@ -59,6 +59,9 @@ A new project has all of this already, and counts one thing, `home.opened`: go o
 
    A list that is wrong stops the server as it starts, and says which probe and what is wrong. Call
    `usage::check(USAGE)` in a test, so that it stops there first.
+   Where the project has a list of products, give it that too, in place of `usage::file(USAGE)`:
+   `usage::of(USAGE, &products.ids(), |page| products.of(page))?.file()`. crux/product/GUIDE.md says where `products` comes
+   from, and **Say which product a count is of** what the check then asks for.
 4. Where a page has a content security policy, let it post home, `connect-src 'self'`, and let the script run:
    `script-src 'self'` as a file, or its hash inline, `script-src '{}'` with `usage::hash(USAGE)`.
 5. Where a dev server serves the page, serve `crux/usage/nerd-usage.js` whole there, then `nerdUsage.start(` + the text
@@ -108,8 +111,22 @@ A list has at most 40 probes and 5 funnels. A probe has these, and nothing else:
   count on every page. Elsewhere it does nothing, though it's called. It's compared with the page's path alone. Where
   another page has the same path, as search results at `/?s=words`, have that page say in its markup which one it is:
   `<html data-usage-page="/search/">`. The page then counts as that path, for every probe.
+- **`product`:** Only in a project with several products, on a probe with no `page`: the `id` of the product it counts for.
 
 A visit sends 200 events at most, so don't count `every` move of a pointer or a knob.
+
+### Say which product a count is of
+
+A project's products are in its `products.json`, and nerd draws each one's counts on its own page:
+
+- **A probe with a `page`:** It's of that page's product. It says nothing more.
+- **A probe with no `page`:** Where the project has several products, it says whose it is: `"product": "dawn"`. Where the
+  project has one, leave it out.
+- **A funnel:** It's of its steps' product, so each of its steps is of the same one.
+
+The server doesn't start where a probe says both a page and a product, or neither, where its product isn't in the list, or
+where a funnel has steps of two. A probe whose page belongs to no product is let through, and counts for none. The page's
+script never has a product in it: the server says it on each event, as crux/product/GUIDE.md sets up.
 
 ## Choose between a selector and a call
 
@@ -172,7 +189,19 @@ kept, and the rest of the visit is lost. So:
 A name that isn't in the list, or a call its `on` or `count` doesn't allow, is an error in the console and counts nothing.
 crux's Chrome harness fails a test on it.
 
-The script tells the feedback widget of each thing it counts. Don't call `nerdFeedback.event` for it too.
+The script tells the feedback widget of each thing the list names, so that the last ten go with a person's words. It
+tells each time a thing happens, with its kind after its name, `dusk.knob.wander`, and also where a visit counts it once.
+Where the two are longer than 64 characters, it tells the name alone. So:
+
+- **A step in the list:** Don't call `nerdFeedback.event` for it too.
+- **A step you don't count:** Tell the widget yourself, `window.nerdFeedback?.event("ignition.next.drop")`, which counts
+  nothing.
+- **What the page is set to:** Give the widget `nerdFeedback.settings(() => "tempo=128")`, up to 2,000 characters that it
+  asks for as words are sent. The part `telemetry` prints them as `settings`.
+- **A feedback card of the project's own:** Send its words with `await nerdFeedback.send(words)`, and the steps, the
+  errors and the settings go with them.
+
+Steps and settings are the project's own names and values. As with a kind, never put a name that a person gave in one.
 
 ## Count something read to its end
 
