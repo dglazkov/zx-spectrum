@@ -14,8 +14,9 @@ Tests of your pages in a real Chrome: one way to start it, and a runner for test
   `{ reader: true }`, the page can't tell it from a person's Chrome. It replaces Puppeteer, the browsers that
   Playwright downloads, a DevTools client of your own, and the list of flags that you copied from another project.
 - **`harness.ts`:** Runs suites of checks in one Chrome, four side by side. It runs only the checks that a change
-  touches, fails a check on an error in the page's console, and tells a slow machine from a slow page. It replaces a
-  test runner of your own, `sleep` in tests, and scripts that choose what to run.
+  touches, fails a check on an error in the page's console, and tells a slow machine from a slow page. It also answers
+  requests to other servers from recordings (`recordings`), starts Vite (`vite`) and stops the page's clock (`pause`).
+  It replaces a test runner of your own, `sleep` in tests, and scripts that choose what to run.
 - **`report.mjs`:** For tests that you write with Node's own `node:test`, without the harness: names each one to nerd,
   so that a failure says which.
 
@@ -38,4 +39,6 @@ Tests of your pages in a real Chrome: one way to start it, and a runner for test
   history.
 - **One look at a live page:** `nerd device look ADDRESS` does it, with no script to keep.
 - **Android:** `nerd device apps` says how an app is tested.
+- **Comparing a page with a saved picture of it:** It has no such check. Playwright takes the picture, and your check
+  says what to look for.
 - **What goes into your image:** Nothing of it ships.

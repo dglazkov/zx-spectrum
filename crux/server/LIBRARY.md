@@ -11,12 +11,14 @@ in.
 
 ## What it gives, and what of yours it replaces
 
-- **`server`:** Compression, tags and "not modified" answers, parts of a file for video, a year's cache for hashed
-  files, an app's page for its routes, the headers that each answer needs, and a panic that ends one request and not
-  the server. It replaces a Node server, nginx or `serve` in the image, compression and cache middleware, and code
-  that ends slow connections. Your own routes stay yours: merge them into its router.
-- **`auth`:** Checks a Firebase ID token against Google's keys, lets in the addresses and domains that you name, and
-  keeps a session in a cookie. It replaces a JWT library, your own key fetch and cache, and a session table.
+- **`server`:** Compression (brotli and gzip), tags and "not modified" answers (ETag and 304), parts of a file for video
+  (ranges), a year's cache for hashed files, an app's page for its routes, the headers that each answer needs, such as
+  COOP and COEP, a line for each request off Cloud Run, and a panic that ends one request and not the server. It
+  replaces a Node server, nginx or `serve` in the image, compression and cache middleware, and code that ends slow
+  connections. Your own routes stay yours: merge them into its router.
+- **`auth`:** Checks a Firebase ID token against Google's keys, lets in the addresses, domains and sign-in providers
+  that you name, gives you the token's claims, and keeps a session in a cookie. It replaces a JWT library, your own key
+  fetch and cache, and a session table.
 
 ## Take it
 

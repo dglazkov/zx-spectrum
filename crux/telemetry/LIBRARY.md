@@ -15,19 +15,22 @@ new project from `nerd project new` has all of it already.
 Each part stands alone. Take the ones that you need, and delete what does the same job in your project:
 
 - **`telemetry`:** Your server's events, errors and panics, in the lines that nerd reads, and the addresses that pages
-  post to. It replaces an events endpoint, a logging format and a panic hook of your own.
-- **`usage`:** Counts what `usage.json` lists. It replaces any code in a page that sends events. The code that knows
-  when something happened stays yours, and calls `hit`.
-- **`widget`:** The feedback card, with the last steps, errors and settings beside a person's words. It replaces a
-  form, a `mailto:` link, or a second copy of `nerd-feedback.js`. You can draw a card of your own and still send with
-  it.
-- **`load`:** How long each real load took, sent as the person leaves. It replaces timing code in a page.
-- **`probe`:** The speed test, which nerd runs as you deploy and holds to your baseline. It replaces a script that
-  weighs or times pages.
+  post to, with a limit on how often each visitor may. It replaces an events endpoint, a logging format and a panic hook
+  of your own.
+- **`usage`:** Counts what `usage.json` lists: a page opened, a click, a change, something read to its end, time spent,
+  or a call from your code. nerd draws the counts, who came back, and funnels. `heard.ts` tests the list. It replaces
+  any code in a page that sends events. The code that knows when something happened stays yours, and calls `hit`.
+- **`widget`:** The feedback card, with the last steps, errors and settings beside a person's words. It replaces a form,
+  a `mailto:` link, or a second copy of `nerd-feedback.js`. You can draw a card of your own and still send with it.
+- **`load`:** How long each real load took, sent as the person leaves: Web Vitals (TTFB, FCP, LCP, INP and CLS), and
+  when the page was ready. It replaces timing code in a page.
+- **`probe`:** The speed test, which nerd runs as you deploy and holds to your baseline: a page's bytes, requests,
+  weight on a phone, the server's time to answer, and moments that the page marks. It replaces a script that weighs or
+  times pages.
 - **`product`:** Reads `products.json`, the list of your products, and says which one a page is of. Take it once your
   project has more than one, or a release log.
-- **`releases`:** What's new: a log for each product, checked, served, and shown on its page. It replaces a changelog
-  page.
+- **`releases`:** What's new: a log for each product, checked, served, and shown on its page by a dot and a card.
+  `record.ts` films a page as a short clip. It replaces a changelog page.
 
 ## Take it
 
