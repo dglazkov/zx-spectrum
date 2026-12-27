@@ -13,7 +13,7 @@ counts as a browser of its own.
 
 ## Whose job is what
 
-crux supplies the analytics library, "like ga.js and then each project is free to use it as they please" (Dimitri,
+crux supplies what counts, "like ga.js and then each project is free to use it as they please" (Dimitri,
 Dec 23, 2026, crux#765). Every project whose pages are on crux counts with it, and a new project has it from its first
 day.
 
@@ -21,23 +21,23 @@ day.
   helper, and the charts that nerd draws.
 - **The project's job, and its own choice:** What to count, what to call it, which funnel to draw, and knowing when a
   thing happened. The code that works that out stays in the project, however long it is. Only Grocery Run knows when a
-  shopping trip is over: it keeps that code, and hands the library the result with `hit`.
+  shopping trip is over: it keeps that code, and hands the part the result with `hit`.
 
 To tell the two apart, ask what the code knows. Code that knows about the project is the project's. Code that any page
 could use unchanged is crux's. Where it could be either, such as a script that notices what a person copied, keep it
-in the project, and file an issue on crux so that the library learns it for every page. A project's own timing stays too,
-where the library's would say something else: the time of each game, say, and not of the whole visit.
+in the project, and file an issue on crux so that the part learns it for every page. A project's own timing stays too,
+where the part's would say something else: the time of each game, say, and not of the whole visit.
 
-When you make a page, or come to one that doesn't count with the library yet:
+When you make a page, or come to one that doesn't count with this part yet:
 
-- Take the library, however few visitors the project has and whoever they are, and where it counts nothing but page speed
+- Take the part, however few visitors the project has and whoever they are, and where it counts nothing but page speed
   too. Don't ask the person whether to.
 - Don't ask about the ID either. It's settled for every project, as it's said above, with no banner.
-- Never write or paste code that sends events. Replace any you find with a call to the library, as **Move events a page
+- Never write or paste code that sends events. Replace any you find with a call to this one, as **Move events a page
   sends itself** says. crux's Chrome harness and `heard.ts` fail a test whose page posts an event that names no visit,
-  as the library names one in every post. Page speed, the part `load`'s, is let through. In the harness, a test that means
+  as the part names one in every post. Page speed, the part `load`'s, is let through. In the harness, a test that means
   such a post says so: `{ reports: [/posted song\.made/] }`.
-- Never drop, reshape or simplify a count so that it fits the library. Events keep their names, numbers and times.
+- Never drop, reshape or simplify a count so that it fits the part. Events keep their names, numbers and times.
 - Choose what to count yourself, and say what you chose. Ask the person only before you count something that names a
   person, or that follows one from site to site.
 

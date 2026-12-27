@@ -978,6 +978,8 @@ test("what granular reads and judges", ["standin/granular"], () => {
   assert.deepEqual(coarse(suite, ["t"], 0.5), [], "exactly its share is allowed");
   assert.equal(coarse(suite, ["t", "t"]).length, 1, "a file said twice is said once");
   assert.equal(coarse(suite, ["nobody"]).length, 1);
+  assert.deepEqual(coarse(suite, ["crux/server/LIBRARY.md"]), [], "a library's guide needs no part");
+  assert.equal(coarse(suite, ["docs/LIBRARY.md", "crux/server/README.md"]).length, 2, "no other text goes unclaimed");
 });
 
 test("claimable and holdGranular skip symlinked ignored directories such as node_modules", ["claimable", "holdGranular", "exit"], async () => {
@@ -1647,6 +1649,15 @@ test("chooseGroups: the harness's own files are shared, and patterns read as ner
   assert.deepEqual(mixed.chosen.map((c) => c.group.name), ["two"]);
   assert.equal(mixed.because, "two, for src/three.ts");
   assert.deepEqual(chooseGroups(suite, ["src/one/gone.ts"], () => false).chosen.map((c) => c.group.name), ["one"], "a deleted file still claimed runs its group");
+});
+
+test("chooseGroups: a library's guide, which no test reads, runs nothing (crux#834)", ["isGuide"], () => {
+  const guides = ["crux/chrome/LIBRARY.md", "crux/server/LIBRARY.md"];
+  const alone = chooseGroups(suite, guides);
+  assert.deepEqual(alone.chosen, [], "shared by all, or claimed by none");
+  assert.equal(alone.because, "nothing, for crux/chrome/LIBRARY.md, crux/server/LIBRARY.md, which no test reads");
+  assert.deepEqual(names([...guides, "src/three.ts"]), ["two"], "and what changed beside it runs what it did");
+  assert.deepEqual(names(["src/LIBRARY.md"]), ["one", "two"], "a project's own file of the name is no guide of crux's");
 });
 
 test("ranOn: of the part's directory, only what a suite runs on; the rest of the root as it was", [], () => {

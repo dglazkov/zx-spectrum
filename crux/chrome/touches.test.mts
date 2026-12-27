@@ -327,10 +327,10 @@ for (const [name, how, fn] of given) one(name, how, fn);
   }
 });
 
-test("partFiles: all but what is installed and the part's own README, which no case can claim", () => {
+test("partFiles: all but what is installed, the part's own README and its library's guide, which no case can claim", () => {
   const dir = mkdtempSync(join(tmpdir(), "part-"));
   try {
-    for (const file of ["README.md", "harness.ts", "node_modules/a/index.js", "standin/README.md", "standin/b.ts"]) {
+    for (const file of ["README.md", "LIBRARY.md", "harness.ts", "node_modules/a/index.js", "standin/README.md", "standin/b.ts"]) {
       mkdirSync(dirname(join(dir, file)), { recursive: true });
       writeFileSync(join(dir, file), "");
     }

@@ -221,5 +221,5 @@ when = ["deploy"]
 baseline = "probe/speed.json"
 
 [crux]
-commit = "28e0e9c6a186fc1ed3498add33ab752bf7f74080"
+commit = "717760598bbcce7bb967b8d6a65e1c7f481e0a06"
 parts = ["server", "telemetry", "widget", "load", "probe", "wasm", "chrome", "usage"]

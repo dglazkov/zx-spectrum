@@ -12,10 +12,13 @@ import type { Options } from "./harness.ts";
 
 export const short = (list: string[]) => (list.length > 3 ? `${list.slice(0, 3).join(", ")} and ${list.length - 3} more` : list.join(", "));
 
+/** Whether a file is the guide of a library of crux's, in a project's copy of it (crux#834): prose that no test reads. */
+const isGuide = (file: string) => /(^|\/)crux\/[^/]+\/LIBRARY\.md$/.test(file);
+
 /** The parts `changed` (the changed files a test covers, as nerd gives them) call for, by group, and why: those that
  * cover one of them; all of them for a file every group shares, or an existing file (`exists`) no part claims, which is
  * said, so that it is given to the parts that test it. A deleted file no part covers runs nothing. Nothing changed: all
- * of them. A file of the harness's own code (`suite.sampled`, shared though it is) runs one part of each group (crux#622),
+ * of them. A library's guide (`isGuide`) runs none, whoever covers it. A file of the harness's own code (`suite.sampled`, shared though it is) runs one part of each group (crux#622),
  * picked by the group's name and `salt`, what the run gives of the change, so that the same change runs the same parts
  * and the next change others. */
 export function chooseGroups<G extends { name: string; parts: { own: string[] }[] }>(
@@ -26,8 +29,10 @@ export function chooseGroups<G extends { name: string; parts: { own: string[] }[
 ) {
   const whole = suite.groups.map((group) => ({ group, parts: group.parts as G["parts"] }));
   if (!changed.length) return { chosen: whole, because: "every group" };
-  const sampled = changed.filter((p) => covered(suite.sampled ?? [], p));
-  const rest = changed.filter((p) => !sampled.includes(p));
+  const read = changed.filter((p) => !isGuide(p));
+  if (!read.length) return { chosen: [], because: `nothing, for ${short(changed)}, which no test reads` };
+  const sampled = read.filter((p) => covered(suite.sampled ?? [], p));
+  const rest = read.filter((p) => !sampled.includes(p));
   const everyone = rest.filter((p) => covered(suite.shared, p));
   const nobody = rest.filter((p) => exists(p) && !covered(suite.shared, p) && !suite.groups.some((g) => g.parts.some((part) => covered(part.own, p))));
   if (everyone.length) return { chosen: whole, because: `every group, for ${short(everyone)}, which they all share` };
@@ -145,11 +150,11 @@ export function claimable(root: string, patterns: string[]): string[] {
 }
 
 /** What keeps a suite from running only what a change touches, a line each: of `files`, one neither shared nor claimed
- * by a part, and one not shared that more than `most` of the parts claim. */
+ * by a part, and one not shared that more than `most` of the parts claim. A library's guide needs no part to claim it. */
 export function coarse(suite: { shared: string[]; groups: { parts: { own: string[] }[] }[] }, files: string[], most = 0.25): string[] {
   const parts = suite.groups.flatMap((g) => g.parts);
   return [...new Set(files)].flatMap((file) => {
-    if (covered(suite.shared, file)) return [];
+    if (isGuide(file) || covered(suite.shared, file)) return [];
     const claims = parts.filter((p) => covered(p.own, file)).length;
     if (!claims) return [`${file} is claimed by no part: name it in the covers of the parts that test it`];
     if (claims > parts.length * most) return [`${file} runs ${claims} of the ${parts.length} parts, more than ${Math.floor(most * 100)}%: split what holds them, or say it is shared`];
