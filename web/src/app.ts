@@ -1160,7 +1160,13 @@ export class App {
     const tape = this.tapeFile?.game === key ? { game: key, name: this.tapeFile.name, bytes: this.tapeFile.bytes } : null;
     const kept = await this.saves.put(s, tape);
     window.nerdUsage?.hit('slot.saved', { kind: slot === 0 ? 'quick' : 'slot' });
-    toast(kept ? slotWords(slot, 'Saved in the quick slot.', 'Saved in slot {n}.') : slotWords(slot, 'Saved in the quick slot while this page is open: this browser is keeping no site data.', 'Saved in slot {n} while this page is open: this browser is keeping no site data.'));
+    toast(
+      kept === 'stored'
+        ? slotWords(slot, 'Saved in the quick slot.', 'Saved in slot {n}.')
+        : kept === 'full'
+          ? slotWords(slot, 'Saved in the quick slot while this page is open: this browser’s storage is full.', 'Saved in slot {n} while this page is open: this browser’s storage is full.')
+          : slotWords(slot, 'Saved in the quick slot while this page is open: this browser is keeping no site data.', 'Saved in slot {n} while this page is open: this browser is keeping no site data.'),
+    );
     await this.showSlots();
   }
 

@@ -26,6 +26,12 @@ export interface SavedTape {
   readonly bytes: Uint8Array;
 }
 
+/** Where a save went: to storage, or to memory alone, as storage is `full`, or there is `none` to be had. */
+export type Kept = 'stored' | 'full' | 'none';
+
+/** Why storage refused: it is full, or (whatever else it says) this page has none. */
+const refusal = (e: unknown): 'full' | 'none' => ((e as { name?: unknown } | null)?.name === 'QuotaExceededError' ? 'full' : 'none');
+
 export const SLOTS = 4;
 
 /** A slot's picture: the paper and 16 pixels of border around it, every third pixel. */
@@ -67,6 +73,8 @@ export class Saves {
   /** Where IndexedDB is not to be had, or refused a slot: the slots of this page only. */
   private readonly memory = new Map<string, Slot>();
   private readonly tapes = new Map<string, SavedTape>();
+  /** Why there is no store, where there is none: a disk with no room left can refuse to open one. */
+  private unopened: 'full' | 'none' = 'none';
   /** The store has been let go (a newer page wants it): memory from here on. */
   private closed = false;
 
@@ -97,7 +105,8 @@ export class Saves {
         db.onclose = () => (this.closed = true);
       }
       return db;
-    } catch {
+    } catch (e) {
+      this.unopened = refusal(e);
       return null;
     }
   }
@@ -139,29 +148,29 @@ export class Saves {
     return kept && (!stored || kept.savedAt > stored.savedAt) ? kept : stored;
   }
 
-  /** One write, true once it is in storage: false where there is none, or it refused. */
-  private async write(name: 'slots' | 'tapes', value: Slot | SavedTape): Promise<boolean> {
+  /** One write: `stored` once it is in storage, or why it is not. */
+  private async write(name: 'slots' | 'tapes', value: Slot | SavedTape): Promise<Kept> {
     try {
       const store = await this.store(name, 'readwrite');
-      if (!store) return false;
+      if (!store) return this.unopened;
       store.put(value);
       await committed(store.transaction);
-      return true;
-    } catch {
-      return false;
+      return 'stored';
+    } catch (e) {
+      return refusal(e);
     }
   }
 
-  /** Keeps `slot` (and the game's tape, when there is one): true if it went to storage, false if any only to memory. */
-  async put(slot: Slot, tape: SavedTape | null): Promise<boolean> {
+  /** Keeps `slot` (and the game's tape, when there is one): `stored` if all of it is, or why any is only in memory. */
+  async put(slot: Slot, tape: SavedTape | null): Promise<Kept> {
     // Memory follows the slot's own write at once, before the tape's: a later save of the slot may end meanwhile.
     const kept = await this.write('slots', slot);
-    if (kept) this.memory.delete(slot.id);
+    if (kept === 'stored') this.memory.delete(slot.id);
     else this.memory.set(slot.id, slot);
     if (!tape) return kept;
-    if (kept && (await this.write('tapes', tape))) return true;
-    this.tapes.set(tape.game, tape);
-    return false;
+    const all = kept === 'stored' ? await this.write('tapes', tape) : kept;
+    if (all !== 'stored') this.tapes.set(tape.game, tape);
+    return all;
   }
 
   async tape(game: string): Promise<SavedTape | null> {

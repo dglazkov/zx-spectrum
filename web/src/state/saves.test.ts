@@ -7,7 +7,7 @@ const slot = (game: string, n: number, byte = n): Slot => ({ id: `${game}:${n}`,
 describe('save slots without storage', () => {
   it('keep each game’s slots apart, by number, and its tape', async () => {
     const saves = new Saves(null);
-    expect(await saves.put(slot('zxdb:0004293', 0), { game: 'zxdb:0004293', name: 's.tzx', bytes: new Uint8Array([1, 2]) })).toBe(false);
+    expect(await saves.put(slot('zxdb:0004293', 0), { game: 'zxdb:0004293', name: 's.tzx', bytes: new Uint8Array([1, 2]) })).toBe('none');
     await saves.put(slot('zxdb:0004293', 2), null);
     await saves.put(slot('basic', 0, 9), null);
     expect((await saves.list('zxdb:0004293')).map((s) => s?.slot ?? null)).toEqual([0, null, 2, null]);
@@ -37,17 +37,17 @@ describe('save slots when another page holds the store', () => {
       },
     } as unknown as IDBFactory;
     const saves = new Saves(blocked);
-    expect(await saves.put(slot('basic', 3), null)).toBe(false);
+    expect(await saves.put(slot('basic', 3), null)).toBe('none');
     expect((await saves.list('basic'))[3]?.slot).toBe(3);
   });
 });
 
 /**
  * A stand-in for IndexedDB, as far as Saves uses it. As in Chrome 156 with its storage full, a write's request succeeds,
- * and its transaction then aborts as it commits, with nothing kept: for the stores named in `full`. A store's writes
- * commit no sooner than its promise in `held`.
+ * and its transaction then aborts as it commits, for `why`, with nothing kept: for the stores named in `full`. A
+ * store's writes commit no sooner than its promise in `held`.
  */
-function standIn() {
+function standIn(why = 'QuotaExceededError') {
   type Row = Record<string, unknown>;
   const kept: Record<string, Map<string, Row>> = { slots: new Map(), tapes: new Map() };
   const full = new Set<string>();
@@ -70,7 +70,7 @@ function standIn() {
           await held.get(name);
           if (full.has(name)) {
             log.push(`${name} aborted`);
-            tx.error = new Error('QuotaExceededError');
+            tx.error = new DOMException('', why);
             tx.onabort?.();
           } else {
             change();
@@ -97,7 +97,7 @@ describe('save slots when storage is full', () => {
   it('go to storage while there is room, for the next page to find', async () => {
     const { factory } = standIn();
     const saves = new Saves(factory);
-    expect(await saves.put(slot('basic', 1), tape)).toBe(true);
+    expect(await saves.put(slot('basic', 1), tape)).toBe('stored');
     const next = new Saves(factory);
     expect((await next.get('basic', 1))?.slot).toBe(1);
     expect((await next.tape('basic'))?.name).toBe('s.tzx');
@@ -109,7 +109,7 @@ describe('save slots when storage is full', () => {
     const { factory, full, log } = standIn();
     const saves = new Saves(factory);
     full.add('slots');
-    expect(await saves.put(slot('basic', 1, 7), tape)).toBe(false);
+    expect(await saves.put(slot('basic', 1, 7), tape)).toBe('full');
     expect(log).toEqual(['put succeeded', 'slots aborted']);
     expect((await saves.get('basic', 1))?.state[0]).toBe(7);
     expect((await saves.list('basic'))[1]?.state[0]).toBe(7);
@@ -119,14 +119,14 @@ describe('save slots when storage is full', () => {
   it('give the newer save, not the one storage still has', async () => {
     const { factory, full } = standIn();
     const saves = new Saves(factory);
-    expect(await saves.put(slot('basic', 1, 7), null)).toBe(true);
+    expect(await saves.put(slot('basic', 1, 7), null)).toBe('stored');
     full.add('slots');
-    expect(await saves.put({ ...slot('basic', 1, 8), savedAt: 2 }, null)).toBe(false);
+    expect(await saves.put({ ...slot('basic', 1, 8), savedAt: 2 }, null)).toBe('full');
     expect((await saves.get('basic', 1))?.state[0]).toBe(8);
     expect((await saves.list('basic'))[1]?.state[0]).toBe(8);
     // With room again, the next save goes to storage, and is the one given.
     full.clear();
-    expect(await saves.put({ ...slot('basic', 1, 9), savedAt: 3 }, null)).toBe(true);
+    expect(await saves.put({ ...slot('basic', 1, 9), savedAt: 3 }, null)).toBe('stored');
     expect((await saves.get('basic', 1))?.state[0]).toBe(9);
   });
 
@@ -134,7 +134,7 @@ describe('save slots when storage is full', () => {
     const { factory, full } = standIn();
     const saves = new Saves(factory);
     full.add('tapes');
-    expect(await saves.put(slot('basic', 1, 7), tape)).toBe(false);
+    expect(await saves.put(slot('basic', 1, 7), tape)).toBe('full');
     expect((await saves.get('basic', 1))?.state[0]).toBe(7);
     expect((await saves.tape('basic'))?.name).toBe('s.tzx');
   });
@@ -147,10 +147,31 @@ describe('save slots when storage is full', () => {
     const earlier = saves.put(slot('basic', 1, 7), tape);
     while (log.filter((l) => l === 'put succeeded').length < 2) await new Promise((r) => setTimeout(r, 0));
     full.add('slots');
-    expect(await saves.put({ ...slot('basic', 1, 8), savedAt: 2 }, null)).toBe(false);
+    expect(await saves.put({ ...slot('basic', 1, 8), savedAt: 2 }, null)).toBe('full');
     letGo();
-    expect(await earlier).toBe(true);
+    expect(await earlier).toBe('stored');
     expect((await saves.get('basic', 1))?.state[0]).toBe(8);
+  });
+
+  it('say so too where the store cannot even be opened for want of room', async () => {
+    const noRoom = {
+      open: () => {
+        const req = { error: new DOMException('', 'QuotaExceededError'), onerror: null as (() => void) | null };
+        setTimeout(() => req.onerror?.(), 0);
+        return req;
+      },
+    } as unknown as IDBFactory;
+    const saves = new Saves(noRoom);
+    expect(await saves.put(slot('basic', 1, 7), tape)).toBe('full');
+    expect((await saves.get('basic', 1))?.state[0]).toBe(7);
+  });
+
+  it('do not call storage full when a write aborts for another reason', async () => {
+    const { factory, full } = standIn('UnknownError');
+    const saves = new Saves(factory);
+    full.add('slots');
+    expect(await saves.put(slot('basic', 1, 7), tape)).toBe('none');
+    expect((await saves.get('basic', 1))?.state[0]).toBe(7);
   });
 
   it('are as they were when a removal aborts', async () => {

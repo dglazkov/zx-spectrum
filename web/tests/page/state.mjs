@@ -29,6 +29,30 @@ test('save slots: F2 keeps the machine, F4 puts it back, after a reload too, wit
   return `tape at ${after.tape.position.toFixed(1)} s`;
 });
 
+// Chrome's own refusal: the origin's quota set to a byte, so that a save's transaction aborts as it commits.
+for (const [lang, name, quick, numbered] of [
+  ['en', 'English', 'Saved in the quick slot while this page is open: this browser’s storage is full.', 'Saved in slot 2 while this page is open: this browser’s storage is full.'],
+  ['ru', 'Russian', 'Сохранено в быструю ячейку, пока открыта эта страница: хранилище браузера заполнено.', 'Сохранено в ячейку 2, пока открыта эта страница: хранилище браузера заполнено.'],
+])
+  test(`with storage full, a save says so in ${name}, and lasts while the page is open`, { covers: ['web/src/state/saves.ts', 'web/src/ui/game.ts', 'web/src/i18n'] }, async ({ page }) => {
+    await open(page, { query: `?lang=${lang}&game=4293` });
+    assert(await until(page, () => document.querySelector('[data-slot="2"] .slot-save') !== null, null, { step: 100, max: 5_000 }), 'no slots to save in');
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(page.url()).origin, quotaSize: 1 });
+    const says = (text) => until(page, (wanted) => [...document.querySelectorAll('.toast-text')].some((t) => t.textContent === wanted), text, { step: 100, max: 5_000 });
+    const toasts = () => page.evaluate(() => [...document.querySelectorAll('.toast-text')].map((t) => t.textContent).join(' | '));
+    await page.evaluate(() => window.zx.emulator.poke(0x8000, 0x5a));
+    await page.mouse.click(5, 300);
+    await page.keyboard.press('F2');
+    assert(await says(quick), `the quick slot’s save says: ${await toasts()}`);
+    await page.click('[data-slot="2"] .slot-save');
+    assert(await says(numbered), `slot 2’s save says: ${await toasts()}`);
+    await page.evaluate(() => window.zx.emulator.poke(0x8000, 0));
+    await page.keyboard.press('F4');
+    assert(await until(page, () => window.zx.emulator.peek(0x8000) === 0x5a, null, { step: 100, max: 5_000 }), 'F4 did not put it back');
+    return quick;
+  });
+
 test('saves a snapshot, and loads one dropped on the page', async ({ page }) => {
   await open(page);
   await wait(page, 2000);

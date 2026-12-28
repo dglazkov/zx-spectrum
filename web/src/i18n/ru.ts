@@ -95,6 +95,8 @@ export const RU: Readonly<Record<string, Entry>> = {
   'Saved in slot {n}.': 'Сохранено в ячейку {n}.',
   'Saved in the quick slot while this page is open: this browser is keeping no site data.': 'Сохранено в быструю ячейку, пока открыта эта страница: браузер не хранит данные сайтов.',
   'Saved in slot {n} while this page is open: this browser is keeping no site data.': 'Сохранено в ячейку {n}, пока открыта эта страница: браузер не хранит данные сайтов.',
+  'Saved in the quick slot while this page is open: this browser’s storage is full.': 'Сохранено в быструю ячейку, пока открыта эта страница: хранилище браузера заполнено.',
+  'Saved in slot {n} while this page is open: this browser’s storage is full.': 'Сохранено в ячейку {n}, пока открыта эта страница: хранилище браузера заполнено.',
   'Nothing is saved in the quick slot yet: F2 saves there.': 'В быстрой ячейке пока ничего нет: F2 сохраняет в неё.',
   'Nothing is saved in slot {n} yet.': 'В ячейке {n} пока ничего нет.',
   'What is in the quick slot cannot be read by this version of the page.': 'Эта версия страницы не может прочитать то, что лежит в быстрой ячейке.',
