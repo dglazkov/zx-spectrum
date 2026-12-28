@@ -35,7 +35,7 @@
 //   # nerd.toml: an alone suite's selects, so that a change it runs no part for begins at once, not after the machine's
 //   # other tests (nerd#2432). --chosen prints each part a change would run on stdout, `group › title` one a line, and
 //   # nothing where none would; its summary goes to stderr. It loads the suite and starts no server or Chrome, and a
-//   # granular fault, words no part has, or any error exits non-zero.
+//   # granular fault or any error exits 1, and words no part has exit 2.
 //   selects = "sh tests/tsx.sh tests/run.mjs SUITE --chosen"
 //
 //   // a product's unit test of which parts a change runs, in process, with nothing run: the groups --list prints
@@ -43,7 +43,8 @@
 //   const suite = await readSuite({ root: new URL("..", import.meta.url), tests: new URL(".", import.meta.url) }, "SUITE");
 //   chooseGroups(suite, ["web/src/library/list.ts"]).chosen;
 //
-// - words: only the parts whose group and title have every one of them.
+// - words: only the parts whose group and title have every one of them. Words no part has are refused: why is written in
+//   the file NERD_REFUSED names and on stderr, no part is reported, and it exits 2, so nerd keeps no run of them (crux#846).
 // - Without words, NERD_CHANGED chooses the parts that cover what changed, each by its group's covers, or by its own where
 //   it says them, and always its file; a change to what every group shares, or to an existing file no part claims, runs
 //   them all, and those not run are reported skipped. A deleted file no part covers runs nothing. A suite's `granular`
@@ -742,21 +743,40 @@ async function holdGranular(suite: Suite & { granular: NonNullable<Options["gran
   if (wrong.length) await refuse("granular", `${name} runs more than a change touches`, wrong);
 }
 
-/** How a suite's parts are run, the whole form, with `words` carried over, each quoted where it holds a space, and what
- * words choose: said where a run is refused or its words choose nothing, as an agent meets the rule there first
+/** What words choose: said where a run is refused or its words choose nothing, as an agent meets the rule there first
  * (crux#490). */
+const WORDS_RULE = `Every word must be in one part's group and title, so two parts take two calls; quote words that go together, as "pinned instant".`;
+
+/** `words` as a shell takes them, each quoted where it holds a space or what a shell reads. */
+const typed = (words: string[]) => words.map((w) => (/[\s"'$`\\]/.test(w) ? `'${w.replaceAll("'", `'\\''`)}'` : w));
+
+/** How a suite's parts are run, the whole form, with `words` carried over: said where a run outside nerd is refused. */
 function howToRun(name: string, words: string[]): string {
-  const given = words.map((w) => (/[\s"'$`\\]/.test(w) ? `'${w.replaceAll("'", `'\\''`)}'` : w));
   const form = `nerd test ${name} [WORDS]`;
-  const asked = words.length ? `\`${["nerd test", name, ...given].join(" ")}\`, as \`${form}\` says` : `\`${form}\``;
-  return `Run it as ${asked}. Every word must be in one part's group and title, so two parts take two calls; quote words that go together, as "pinned instant".`;
+  const asked = words.length ? `\`${["nerd test", name, ...typed(words)].join(" ")}\`, as \`${form}\` says` : `\`${form}\``;
+  return `Run it as ${asked}. ${WORDS_RULE}`;
+}
+
+/** Refuses words no part has, as nerd's contract says (`nerd test writing`): why, in the file NERD_REFUSED names and on
+ * stderr, no part reported, and exit 2, so that nerd keeps nothing of a run that never was (crux#846). It gives no command
+ * that would be refused again: an option among the words, which was for nerd, is named, with the command that puts it
+ * before the test's name; `has` says whether any part has the words left. The test's name is nerd's, not the suite's. */
+async function refuseWords(suite: Suite, name: string, words: string[], has: (words: string[]) => boolean): Promise<never> {
+  const options = words.filter((w) => /^--./.test(w) && !has([w]));
+  const rest = words.filter((w) => !options.includes(w));
+  const command = ["nerd test", ...typed(options), process.env.NERD_TEST ?? name, ...(has(rest) ? typed(rest) : ["[WORDS]"])].join(" ");
+  const misplaced = options.length ? ` No part has ${options.map((o) => `"${o}"`).join(" or ")}: an option goes before the test's name, as \`${command}\`.` : "";
+  const why = `No part of ${name} has the words "${words.join(" ")}". Its groups: ${suite.groups.map((g) => g.name).join(", ")}. ${WORDS_RULE}${misplaced}`;
+  if (process.env.NERD_REFUSED) writeFileSync(process.env.NERD_REFUSED, `${why}\n`);
+  console.error(why);
+  return await exit(2);
 }
 
 /** The parts a run is for, by group, and why: those with every one of `words`, or else those what changed touches. Exits
  * where no part has the words. */
 async function choose(suite: Suite, name: string, root: string, words: string[]): Promise<{ chosen: Unit[]; because: string }> {
   if (words.length) {
-    const has = (g: Group, p: Part) => {
+    const has = (g: Group, p: Part, words: string[]) => {
       const label = `${g.name} › ${p.title}`.toLowerCase();
       const plain = `${g.name} ${p.title}`.toLowerCase();
       return words.every((w) => {
@@ -764,12 +784,9 @@ async function choose(suite: Suite, name: string, root: string, words: string[])
         return label.includes(q) || plain.includes(q);
       });
     };
-    const chosen = suite.groups.map((group) => ({ group, parts: group.parts.filter((p) => has(group, p)) })).filter((c) => c.parts.length);
-    if (!chosen.length) {
-      console.log(`No part of ${name} has the words "${words.join(" ")}". Its groups: ${suite.groups.map((g) => g.name).join(", ")}.`);
-      console.log(howToRun(name, words));
-      return await exit(1);
-    }
+    const having = (words: string[]) => suite.groups.map((group) => ({ group, parts: group.parts.filter((p) => has(group, p, words)) })).filter((c) => c.parts.length);
+    const chosen = having(words);
+    if (!chosen.length) return await refuseWords(suite, name, words, (some) => having(some).length > 0);
     return { chosen, because: `the parts with "${words.join(" ")}"` };
   }
   const { told, changes } = changesFor(suite, name, root);
@@ -1070,7 +1087,8 @@ export function runnerArgs(argv: readonly string[] = process.argv.slice(2), tabl
 }
 
 /** A runner of a product's suites: `root` is what every path in a group's covers is written from, and each directory
- * of `tests` with a suite.mjs is a suite. The rest are the defaults of every suite. Exits, 1 where a part failed. */
+ * of `tests` with a suite.mjs is a suite. The rest are the defaults of every suite. Exits, 1 where a part failed, and 2
+ * where it was asked wrongly. */
 export async function run({ root: rootAt, tests, ...defaults }: Options & { root: string | URL; tests: string | URL }): Promise<never> {
   const root = asPath(rootAt);
   const runner = process.argv[1];

@@ -55,7 +55,7 @@ function overLaunched(got: number) {
 }
 
 // Under node's test runner, a child's test would report to it, not print.
-const { NODE_TEST_CONTEXT: _, NERD_CHANGED: _c, NERD_BASE: _b, NERD_USUAL: _u, NERD_REPORT: _r, ...env } = process.env;
+const { NODE_TEST_CONTEXT: _, NERD_CHANGED: _c, NERD_BASE: _b, NERD_USUAL: _u, NERD_REPORT: _r, NERD_REFUSED: _f, ...env } = process.env;
 
 type Reported = { part: string; seconds: number; outcome: string; said?: string };
 let runs = 0;
@@ -693,7 +693,7 @@ test("the part's own tests and stand-ins run none of a product's parts, though i
   assert.deepEqual(beside.outcomes, { "one › runs": "passed", "two › runs": "passed" }, "beside one it runs on, all run");
 });
 
-test("a run's refusal and its words that choose nothing each say the whole form and the words' rule (crux#490)", ["standin/tests/narrow", "run", "choose", "howToRun"], async () => {
+test("a run outside nerd is refused with the whole form, and it and words that choose nothing say the words' rule (crux#490)", ["standin/tests/narrow", "run", "choose", "howToRun", "WORDS_RULE", "typed"], async () => {
   const rule = "Every word must be in one part's group and title, so two parts take two calls";
   const bare = await stand(["narrow"], { NERD_TEST: "" });
   assert.equal(bare.code, 2, bare.out);
@@ -704,9 +704,43 @@ test("a run's refusal and its words that choose nothing each say the whole form 
   assert.ok(worded.out.includes("Run it as `nerd test narrow two 'pinned instant'`, as `nerd test narrow [WORDS]` says."), worded.out);
   assert.ok(worded.out.includes(rule), worded.out);
   const none = await stand(["narrow", "one", "two"]);
-  assert.equal(none.code, 1, none.out);
+  assert.equal(none.code, 2, none.out);
   assert.ok(none.out.includes('No part of narrow has the words "one two".'), none.out);
-  assert.ok(none.out.includes("Run it as `nerd test narrow one two`, as `nerd test narrow [WORDS]` says.") && none.out.includes(rule), none.out);
+  assert.ok(none.out.includes(rule), none.out);
+  assert.ok(!none.out.includes("nerd test"), `the command that chose nothing isn't said again: ${none.out}`);
+});
+
+test("words no part has are refused as nerd's contract says: why in NERD_REFUSED, no part reported, exit 2 (crux#846)", ["standin/tests/narrow", "choose", "refuseWords", "typed", "exit"], async () => {
+  const refused = async (words: string[], given: Record<string, string> = {}) => {
+    const file = join(scratch, `refused-${++runs}`);
+    const got = await stand(["narrow", ...words], { NERD_REFUSED: file, NERD_TEST: "sound", ...given });
+    return { ...got, why: existsSync(file) ? readFileSync(file, "utf8") : null };
+  };
+  const [none, chosen, option, two, alone, neither, word] = await Promise.all([
+    refused(["zzz"]),
+    refused(["zzz", "--chosen"]),
+    refused(["TWO", "--again"]),
+    refused(["two", "› runs", "--again", "--no-record"]),
+    refused(["--again"]),
+    refused(["zzz", "--again"]),
+    refused(["two"]),
+  ]);
+  for (const [said, got] of Object.entries({ none, chosen, option, two, alone, neither })) {
+    assert.equal(got.code, 2, `${said}: ${got.out}`);
+    assert.deepEqual(got.parts, [], `${said}: no part is reported`);
+    assert.equal(got.why, got.out, `${said}: what NERD_REFUSED names holds what is printed`);
+    assert.match(got.why!, /^No part of narrow has the words ".*"\. Its groups: one, two\. .*\n$/, said);
+  }
+  for (const { why } of [none, chosen]) assert.ok(!why!.includes("nerd test") && !why!.includes("option"), why!);
+  const says = (got: typeof none, end: string) => assert.ok(got.why!.endsWith(` ${end}\n`), got.why!);
+  says(option, 'No part has "--again": an option goes before the test\'s name, as `nerd test --again sound TWO`.');
+  says(two, 'No part has "--again" or "--no-record": an option goes before the test\'s name, as `nerd test --again --no-record sound two \'› runs\'`.');
+  says(alone, 'No part has "--again": an option goes before the test\'s name, as `nerd test --again sound`.');
+  // The words left would be refused too, so they are not given to run again.
+  says(neither, 'No part has "--again": an option goes before the test\'s name, as `nerd test --again sound [WORDS]`.');
+  assert.equal(word.code, 0, word.out);
+  assert.deepEqual(word.outcomes, { "one › runs": "skipped", "two › runs": "passed" });
+  assert.equal(word.why, null, "words a part has refuse nothing");
 });
 
 test("nothing changed runs all, and words run the parts that have them", ["standin/tests/narrow", "choose"], async () => {
@@ -715,7 +749,7 @@ test("nothing changed runs all, and words run the parts that have them", ["stand
   const word = await stand(["narrow", "TWO"]);
   assert.deepEqual(word.outcomes, { "one › runs": "skipped", "two › runs": "passed" });
   const none = await stand(["narrow", "nothing-has-this"]);
-  assert.equal(none.code, 1);
+  assert.equal(none.code, 2);
   assert.match(none.out, /No part of narrow has the words "nothing-has-this"\. Its groups: one, two/);
 });
 
@@ -731,7 +765,7 @@ test("word filter matches printed group › title labels as a whole, across toke
     assert.deepEqual(got.outcomes, ofApart(["apart › says one file"]), args.join(" "));
   }
   const miss = await stand(["narrow", "one › runs two"]);
-  assert.equal(miss.code, 1);
+  assert.equal(miss.code, 2);
   assert.match(miss.out, /No part of narrow has the words "one › runs two"/);
 });
 
@@ -1377,7 +1411,7 @@ test("--chosen prints chosen parts without NERD_TEST, serve, or Chrome, and chec
   assert.equal(worded.stdout, "  apart › says one file\n");
 
   const missingWord = await run(standinRun, ["narrow", "--chosen", "nothing-has-this"]);
-  assert.equal(missingWord.code, 1, missingWord.out);
+  assert.equal(missingWord.code, 2, missingWord.out);
   assert.match(missingWord.out, /No part of narrow has the words "nothing-has-this"/);
   assert.equal(missingWord.stdout, "");
 
