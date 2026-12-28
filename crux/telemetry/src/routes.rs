@@ -7,13 +7,14 @@ use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::http::{header, Extensions, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::middleware::{from_fn, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
 use serde::Serialize;
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 
 use crate::event::{shaped, Event, Sender};
 
@@ -71,6 +72,12 @@ const VISIT_DIGITS: usize = 16;
 /// How many digits a browser's ID has.
 const BROWSER_DIGITS: usize = 32;
 
+/// The cookie that holds a person's feedback mark, set by the board for `/nerd/feedback` alone (crux#864, nerd#3125).
+const MARK: &str = "nerd_mark";
+
+/// How many lowercase hexadecimal digits a mark has.
+const MARK_DIGITS: usize = 64;
+
 /// Where a line goes: standard output, but in the tests.
 type Print = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -104,6 +111,11 @@ fn trusted_hops_from(value: Option<&str>) -> usize {
 /// and `/nerd/event?visit=ID&browser=1` prints `browser` after it: the ID of the cookie `nerd_browser`, or, where the
 /// request has none, one drawn at random and set by the answer. A post that does not ask has its cookie neither read
 /// nor set, and neither field is ever taken from a body (crux#760).
+///
+/// `/nerd/feedback` prints `sender` last on its line (after `product` where both appear): the SHA-256 of the signed-in
+/// address returned by [`sender`], else of the cookie `nerd_mark` when it is 64 lowercase hexadecimal digits, else no
+/// field (crux#864). Neither field is ever read from a body, and neither the address nor the mark is printed.
+/// [`routes_with_check`] and [`routes_with_hops`] share the same behavior.
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     let hops = trusted_hops_from(std::env::var("TRUSTED_PROXY_HOPS").ok().as_deref());
     routes_with_hops(hops)
@@ -186,17 +198,22 @@ fn routes_checked<S: Clone + Send + Sync + 'static>(
         )
         .route(
             "/nerd/feedback",
-            post(move |uri: Uri, body: Bytes| async move {
-                answer(
-                    &body,
-                    |body| check(&uri, body),
-                    |body| {
-                        body.as_object()
-                            .map(|body| feedback(body).into_iter().collect())
-                    },
-                    &print,
-                )
-            })
+            post(
+                move |uri: Uri, headers: HeaderMap, extensions: Extensions, body: Bytes| async move {
+                    let sender = layer::sender_of(&extensions)
+                        .or_else(|| cookie(&headers, MARK, MARK_DIGITS).map(sha256_hex));
+                    answer(
+                        &body,
+                        |body| check(&uri, body),
+                        |body| {
+                            body.as_object().map(|body| {
+                                feedback(body, sender.as_deref()).into_iter().collect()
+                            })
+                        },
+                        &print,
+                    )
+                },
+            )
             .route_layer(limited),
         )
         .layer(DefaultBodyLimit::max(LIMIT))
@@ -351,7 +368,11 @@ fn event(uri: &Uri, headers: &HeaderMap, body: &[u8], check: &Check, print: &Pri
     let probe = driven(headers);
     let visit = asked(query, "visit").filter(|id| hex(id, VISIT_DIGITS));
     let browser = visit.is_some() && asked(query, "browser") == Some("1") && !probe;
-    let kept = if browser { cookie(headers) } else { None };
+    let kept = if browser {
+        cookie(headers, BROWSER, BROWSER_DIGITS)
+    } else {
+        None
+    };
     let drawn = if browser && kept.is_none() {
         draw()
     } else {
@@ -389,16 +410,27 @@ fn hex(id: &str, digits: usize) -> bool {
     id.len() == digits && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// The browser's ID, from its cookie: none where it has no such cookie, or none of an ID's shape. HTTP/2 may split
-/// the cookies over several headers.
-fn cookie(headers: &HeaderMap) -> Option<&str> {
+/// The value of cookie `named`, where it is `digits` lowercase hexadecimal digits. HTTP/2 may split the cookies over
+/// several headers.
+fn cookie<'a>(headers: &'a HeaderMap, named: &str, digits: usize) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|cookies| cookies.to_str().ok())
         .flat_map(|cookies| cookies.split(';'))
         .filter_map(|cookie| cookie.trim().split_once('='))
-        .find_map(|(name, id)| (name == BROWSER && hex(id, BROWSER_DIGITS)).then_some(id))
+        .find_map(|(name, id)| (name == named && hex(id, digits)).then_some(id))
+}
+
+/// Lowercase SHA-256 hex digest of `text`'s UTF-8 bytes.
+fn sha256_hex(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text.as_bytes()))
+}
+
+/// Lowercase SHA-256 hex digest of a trimmed, ASCII-lowercased address, or `None` when blank.
+fn address_hash(address: &str) -> Option<String> {
+    let address = address.trim().to_ascii_lowercase();
+    (!address.is_empty()).then(|| sha256_hex(&address))
 }
 
 /// A new browser's ID, from the system's random source: none where it gives nothing, and the events are then printed
@@ -459,9 +491,10 @@ fn events(body: &Value, probe: bool, sender: Sender) -> Option<Vec<String>> {
 /// the widget puts no more before nerd than the widget would. What is over a limit is cut as the widget cuts it, not
 /// refused, so that the person's words reach nerd whatever sent them; a page that is not a path (`PAGE_UP_TO`) is left
 /// out, and so are settings that are blank or no string, and an ID that is none as the widget draws one for each note, by
-/// which What's new says that something was asked for (`NOTE_ID`, crux#827). The product is the server's to say, whatever the body has of it
-/// (crux#824). None where it has no words, which nerd would drop.
-fn feedback(body: &Map<String, Value>) -> Option<String> {
+/// which What's new says that something was asked for (`NOTE_ID`, crux#827). The product and the sender are the
+/// server's to say, whatever the body has of them (crux#824, crux#864). None where it has no words, which nerd would
+/// drop.
+fn feedback(body: &Map<String, Value>, sender: Option<&str>) -> Option<String> {
     #[derive(Serialize)]
     struct Line<'a> {
         nerd: &'static str,
@@ -478,6 +511,8 @@ fn feedback(body: &Map<String, Value>) -> Option<String> {
         id: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         product: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sender: Option<&'a str>,
     }
     let texts = |field| -> Vec<&str> {
         let list = body.get(field).and_then(Value::as_array);
@@ -523,6 +558,7 @@ fn feedback(body: &Map<String, Value>) -> Option<String> {
             .map(|settings| up_to(settings, SETTINGS_UP_TO)),
         id: body.get("id").and_then(Value::as_str).filter(|id| note(id)),
         product: crate::product_now(),
+        sender,
     };
     Some(serde_json::to_string(&line).expect("a feedback's line is JSON"))
 }
@@ -575,13 +611,60 @@ mod layer {
     use std::task::{Context, Poll};
 
     use axum::extract::Request;
-    use axum::http::HeaderMap;
+    use axum::http::{Extensions, HeaderMap};
     use axum::middleware::{from_fn, FromFnLayer, Next};
     use axum::response::Response;
 
+    use super::address_hash;
     use crate::PRODUCT;
 
     type Answer = Pin<Box<dyn Future<Output = Response> + Send>>;
+
+    /// The SHA-256 hex digest of the signed-in address that [`sender`] attached to the request.
+    /// Kept private so only [`sender`] can write it, and only the hash is carried down the stack.
+    #[derive(Clone)]
+    struct SignedIn(String);
+
+    /// The layer that tells `/nerd/feedback` who is signed in, for the whole of a project's router, as [`product`]
+    /// tells it which product a request is of (crux#864):
+    ///
+    /// ```text
+    /// let app = server::router(site)
+    ///     .merge(telemetry::routes())
+    ///     .layer(telemetry::sender(move |headers| {
+    ///         let cookies = headers.get("cookie")?.to_str().ok()?;
+    ///         auth.address(cookies)
+    ///     }));
+    /// ```
+    ///
+    /// `of` is given the request's headers and returns the signed-in address, or `None`. The address is trimmed,
+    /// ASCII-lowercased, and hashed immediately with SHA-256; only the 64-character lowercase hex digest is kept on
+    /// the request, so the address itself is never printed. A blank address counts as `None`, letting `/nerd/feedback`
+    /// fall back to the `nerd_mark` cookie.
+    pub fn sender<F>(
+        of: F,
+    ) -> FromFnLayer<impl Fn(Request, Next) -> Answer + Clone + Send + Sync + 'static, (), (Request,)>
+    where
+        F: Fn(&HeaderMap) -> Option<String> + Send + Sync + 'static,
+    {
+        let of = Arc::new(of);
+        from_fn(move |mut request: Request, next: Next| {
+            let hash = of(request.headers()).and_then(|address| address_hash(&address));
+            match hash {
+                Some(hash) => {
+                    request.extensions_mut().insert(SignedIn(hash));
+                }
+                None => {
+                    request.extensions_mut().remove::<SignedIn>();
+                }
+            }
+            Box::pin(next.run(request)) as Answer
+        })
+    }
+
+    pub(super) fn sender_of(extensions: &Extensions) -> Option<String> {
+        extensions.get::<SignedIn>().map(|signed| signed.0.clone())
+    }
 
     /// The layer that has each line say its product, for the whole of a project's router, nerd's paths merged into it
     /// already:
@@ -682,7 +765,7 @@ mod layer {
     }
 }
 
-pub use layer::product;
+pub use layer::{product, sender};
 
 #[cfg(test)]
 mod tests {
@@ -2460,5 +2543,472 @@ mod layer_tests {
             let headers = [("referer", from), ("sec-fetch-site", "same-origin")];
             assert_eq!(page(&headers).await.as_deref(), Some(path), "{from:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod sender_tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
+
+    use axum::body::Body;
+    use axum::http::{HeaderMap, Request, StatusCode};
+    use axum::Router;
+    use tower::ServiceExt;
+
+    use super::{product, routes_checked, routes_to, sender, sha256_hex, TRUSTED_HOPS};
+
+    const MARK: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const OTHER_MARK: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+    const ADDRESS: &str = "  Alice@Example.COM  ";
+    const LOWER_ADDRESS: &str = "alice@example.com";
+
+    fn check_clean(lines: &[String]) {
+        for line in lines {
+            assert!(!line.contains(ADDRESS), "raw address leaked: {line}");
+            assert!(
+                !line.contains(LOWER_ADDRESS),
+                "lowercase address leaked: {line}"
+            );
+            assert!(
+                !line.contains("Alice@Example.COM"),
+                "address leaked: {line}"
+            );
+            assert!(!line.contains(MARK), "raw mark leaked: {line}");
+            assert!(!line.contains(OTHER_MARK), "other raw mark leaked: {line}");
+        }
+    }
+
+    async fn post_to(
+        app: &Router,
+        printed: &Mutex<Vec<String>>,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> (StatusCode, Vec<String>) {
+        let before = printed.lock().unwrap().len();
+        let mut request = Request::builder().method("POST").uri(path);
+        for &(name, value) in headers {
+            request = request.header(name, value);
+        }
+        let request = request.body(Body::from(body.to_string())).unwrap();
+        let status = app.clone().oneshot(request).await.unwrap().status();
+        let lines = printed.lock().unwrap()[before..].to_vec();
+        check_clean(&lines);
+        (status, lines)
+    }
+
+    fn app_with_sender(
+        of: impl Fn(&HeaderMap) -> Option<String> + Send + Sync + 'static,
+    ) -> (Router, Arc<Mutex<Vec<String>>>) {
+        let printed = Arc::new(Mutex::new(Vec::new()));
+        let to = printed.clone();
+        let app = routes_to(
+            Arc::new(move |line: &str| to.lock().unwrap().push(line.to_string())),
+            Arc::new(Instant::now),
+            TRUSTED_HOPS,
+        )
+        .layer(sender(of));
+        (app, printed)
+    }
+
+    #[test]
+    fn sha256_hex_matches_known_vector() {
+        assert_eq!(
+            sha256_hex("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[tokio::test]
+    async fn feedback_prints_sender_from_layer_else_cookie_else_none() {
+        let mark_hash = sha256_hex(MARK);
+        let addr_hash = sha256_hex(LOWER_ADDRESS);
+        assert_eq!(mark_hash.len(), 64);
+        assert_eq!(addr_hash.len(), 64);
+        assert_ne!(mark_hash, addr_hash);
+
+        let (app, printed) = app_with_sender(|headers| {
+            headers
+                .get("x-test-user")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        });
+        let body = r#"{"words":"Too quiet.","page":"/song","id":"q3VbZx81_mNc"}"#;
+        let base = r#"{"nerd":"feedback","words":"Too quiet.","page":"/song","id":"q3VbZx81_mNc""#;
+        let cookie = format!("nerd_mark={MARK}");
+
+        // Cookie alone -> hash of the cookie, last on line.
+        assert_eq!(
+            post_to(
+                &app,
+                &printed,
+                "/nerd/feedback",
+                &[("cookie", &cookie)],
+                body
+            )
+            .await,
+            (
+                StatusCode::NO_CONTENT,
+                vec![format!(r#"{base},"sender":"{mark_hash}"}}"#)]
+            )
+        );
+        // Layer address in mixed case with whitespace -> hash of trimmed lowercase address.
+        assert_eq!(
+            post_to(
+                &app,
+                &printed,
+                "/nerd/feedback",
+                &[("x-test-user", ADDRESS)],
+                body
+            )
+            .await,
+            (
+                StatusCode::NO_CONTENT,
+                vec![format!(r#"{base},"sender":"{addr_hash}"}}"#)]
+            )
+        );
+        // Both address and cookie -> address wins.
+        assert_eq!(
+            post_to(
+                &app,
+                &printed,
+                "/nerd/feedback",
+                &[("x-test-user", ADDRESS), ("cookie", &cookie)],
+                body
+            )
+            .await,
+            (
+                StatusCode::NO_CONTENT,
+                vec![format!(r#"{base},"sender":"{addr_hash}"}}"#)]
+            )
+        );
+        // Neither -> no sender field.
+        assert_eq!(
+            post_to(&app, &printed, "/nerd/feedback", &[], body).await,
+            (StatusCode::NO_CONTENT, vec![format!("{base}}}")])
+        );
+        // Blank address from layer falls back to cookie, or none without cookie.
+        assert_eq!(
+            post_to(
+                &app,
+                &printed,
+                "/nerd/feedback",
+                &[("x-test-user", "   "), ("cookie", &cookie)],
+                body
+            )
+            .await,
+            (
+                StatusCode::NO_CONTENT,
+                vec![format!(r#"{base},"sender":"{mark_hash}"}}"#)]
+            )
+        );
+        assert_eq!(
+            post_to(
+                &app,
+                &printed,
+                "/nerd/feedback",
+                &[("x-test-user", "   ")],
+                body
+            )
+            .await,
+            (StatusCode::NO_CONTENT, vec![format!("{base}}}")])
+        );
+    }
+
+    #[tokio::test]
+    async fn sender_and_nerd_mark_in_body_never_reach_the_line() {
+        let mark_hash = sha256_hex(MARK);
+        let addr_hash = sha256_hex(LOWER_ADDRESS);
+        let (app, printed) = app_with_sender(|headers| {
+            headers
+                .get("x-test-user")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        });
+        let cookie = format!("nerd_mark={MARK}");
+        for body in [
+            format!(r#"{{"words":"Slow.","sender":"{OTHER_MARK}"}}"#),
+            format!(r#"{{"words":"Slow.","nerd_mark":"{OTHER_MARK}"}}"#),
+            format!(r#"{{"words":"Slow.","sender":"{ADDRESS}","nerd_mark":"{MARK}"}}"#),
+        ] {
+            // Neither header nor cookie -> no sender field.
+            assert_eq!(
+                post_to(&app, &printed, "/nerd/feedback", &[], &body).await,
+                (
+                    StatusCode::NO_CONTENT,
+                    vec![r#"{"nerd":"feedback","words":"Slow."}"#.to_string()]
+                ),
+                "{body}"
+            );
+            // Cookie -> cookie's hash, not body's.
+            assert_eq!(
+                post_to(
+                    &app,
+                    &printed,
+                    "/nerd/feedback",
+                    &[("cookie", &cookie)],
+                    &body
+                )
+                .await,
+                (
+                    StatusCode::NO_CONTENT,
+                    vec![format!(
+                        r#"{{"nerd":"feedback","words":"Slow.","sender":"{mark_hash}"}}"#
+                    )]
+                ),
+                "{body}"
+            );
+            // Layer address -> address's hash, not body's.
+            assert_eq!(
+                post_to(
+                    &app,
+                    &printed,
+                    "/nerd/feedback",
+                    &[("x-test-user", ADDRESS)],
+                    &body
+                )
+                .await,
+                (
+                    StatusCode::NO_CONTENT,
+                    vec![format!(
+                        r#"{{"nerd":"feedback","words":"Slow.","sender":"{addr_hash}"}}"#
+                    )]
+                ),
+                "{body}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn malformed_nerd_mark_cookie_is_ignored() {
+        let printed = Arc::new(Mutex::new(Vec::new()));
+        let to = printed.clone();
+        let app: Router = routes_to(
+            Arc::new(move |line: &str| to.lock().unwrap().push(line.to_string())),
+            Arc::new(Instant::now),
+            TRUSTED_HOPS,
+        );
+        let body = r#"{"words":"Slow."}"#;
+        let mark_hash = sha256_hex(MARK);
+        for bad in [
+            "nerd_mark=".to_string(),
+            "nerd_mark".to_string(),
+            format!("nerd_mark={}", &MARK[1..]),
+            format!("nerd_mark={MARK}0"),
+            format!("nerd_mark={}", MARK.to_uppercase()),
+            format!("nerd_mark={}g", &MARK[1..]),
+            format!(r#"nerd_mark="{}""#, &MARK[2..]),
+            format!("Nerd_Mark={MARK}"),
+            format!("nerd_marks={MARK}"),
+            format!("my_nerd_mark={MARK}"),
+        ] {
+            let (status, lines) =
+                post_to(&app, &printed, "/nerd/feedback", &[("cookie", &bad)], body).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{bad}");
+            assert_eq!(lines, [r#"{"nerd":"feedback","words":"Slow."}"#], "{bad}");
+        }
+        // Valid cookie among other cookies, across split Cookie headers, or after an invalid one.
+        for cookies in [
+            vec![format!("theme=dark; nerd_mark={MARK}; other=1")],
+            vec!["theme=dark".to_string(), format!("nerd_mark={MARK}")],
+            vec![format!("nerd_mark=short; nerd_mark={MARK}")],
+        ] {
+            let headers: Vec<_> = cookies.iter().map(|c| ("cookie", c.as_str())).collect();
+            assert_eq!(
+                post_to(&app, &printed, "/nerd/feedback", &headers, body).await,
+                (
+                    StatusCode::NO_CONTENT,
+                    vec![format!(
+                        r#"{{"nerd":"feedback","words":"Slow.","sender":"{mark_hash}"}}"#
+                    )]
+                ),
+                "{cookies:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn sender_comes_after_product_and_leaves_event_unchanged() {
+        let mark_hash = sha256_hex(MARK);
+        let addr_hash = sha256_hex(LOWER_ADDRESS);
+        let cookie = format!("nerd_mark={MARK}");
+        let note = r#"{"words":"Slow.","id":"q3VbZx81_mNc"}"#;
+        let event_body = r#"{"name":"song.made","kind":"drums"}"#;
+        let event_line = r#"{"nerd":"event","name":"song.made","kind":"drums","product":"dusk"}"#;
+
+        for sender_outer in [true, false] {
+            let printed = Arc::new(Mutex::new(Vec::new()));
+            let to = printed.clone();
+            let base = routes_to(
+                Arc::new(move |line: &str| to.lock().unwrap().push(line.to_string())),
+                Arc::new(Instant::now),
+                TRUSTED_HOPS,
+            );
+            let app = if sender_outer {
+                base.layer(product(|_| Some("dusk".into())))
+                    .layer(sender(|headers| {
+                        headers
+                            .get("x-test-user")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_string)
+                    }))
+            } else {
+                base.layer(sender(|headers| {
+                    headers
+                        .get("x-test-user")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string)
+                }))
+                .layer(product(|_| Some("dusk".into())))
+            };
+            assert_eq!(
+                post_to(
+                    &app,
+                    &printed,
+                    "/nerd/feedback",
+                    &[
+                        ("sec-fetch-site", "same-origin"),
+                        ("referer", "https://lab.test/dusk/"),
+                        ("x-test-user", ADDRESS),
+                        ("cookie", &cookie),
+                    ],
+                    note
+                )
+                .await,
+                (
+                    StatusCode::NO_CONTENT,
+                    vec![format!(
+                        r#"{{"nerd":"feedback","words":"Slow.","id":"q3VbZx81_mNc","product":"dusk","sender":"{addr_hash}"}}"#
+                    )]
+                ),
+                "sender_outer={sender_outer}"
+            );
+            assert_eq!(
+                post_to(
+                    &app,
+                    &printed,
+                    "/nerd/feedback",
+                    &[
+                        ("sec-fetch-site", "same-origin"),
+                        ("referer", "https://lab.test/dusk/"),
+                        ("cookie", &cookie),
+                    ],
+                    note
+                )
+                .await,
+                (
+                    StatusCode::NO_CONTENT,
+                    vec![format!(
+                        r#"{{"nerd":"feedback","words":"Slow.","id":"q3VbZx81_mNc","product":"dusk","sender":"{mark_hash}"}}"#
+                    )]
+                ),
+                "sender_outer={sender_outer}"
+            );
+            // `/nerd/event` never gets `sender`, even with the layer and cookie.
+            assert_eq!(
+                post_to(
+                    &app,
+                    &printed,
+                    "/nerd/event",
+                    &[
+                        ("sec-fetch-site", "same-origin"),
+                        ("referer", "https://lab.test/dusk/"),
+                        ("x-test-user", ADDRESS),
+                        ("cookie", &cookie),
+                    ],
+                    event_body
+                )
+                .await,
+                (StatusCode::NO_CONTENT, vec![event_line.to_string()]),
+                "sender_outer={sender_outer}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn inner_sender_layer_returning_none_clears_outer_sender() {
+        let printed = Arc::new(Mutex::new(Vec::new()));
+        let to = printed.clone();
+        let app: Router = routes_to(
+            Arc::new(move |line: &str| to.lock().unwrap().push(line.to_string())),
+            Arc::new(Instant::now),
+            TRUSTED_HOPS,
+        )
+        .layer(sender(|_| None))
+        .layer(sender(|_| Some(ADDRESS.to_string())));
+
+        assert_eq!(
+            post_to(&app, &printed, "/nerd/feedback", &[], r#"{"words":"Hi."}"#).await,
+            (
+                StatusCode::NO_CONTENT,
+                vec![r#"{"nerd":"feedback","words":"Hi."}"#.to_string()]
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn routes_with_check_prints_sender_when_allowed_and_none_when_refused() {
+        let addr_hash = sha256_hex(LOWER_ADDRESS);
+        let mark_hash = sha256_hex(MARK);
+        let cookie = format!("nerd_mark={MARK}");
+        let printed = Arc::new(Mutex::new(Vec::new()));
+        let to = printed.clone();
+        let app: Router = routes_checked(
+            Arc::new(move |line: &str| to.lock().unwrap().push(line.to_string())),
+            Arc::new(Instant::now),
+            TRUSTED_HOPS,
+            Arc::new(|_, body| body["words"] == "Keep."),
+        )
+        .layer(sender(|headers| {
+            headers
+                .get("x-test-user")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        }));
+
+        assert_eq!(
+            post_to(
+                &app,
+                &printed,
+                "/nerd/feedback",
+                &[("x-test-user", ADDRESS)],
+                r#"{"words":"Keep."}"#
+            )
+            .await,
+            (
+                StatusCode::NO_CONTENT,
+                vec![format!(
+                    r#"{{"nerd":"feedback","words":"Keep.","sender":"{addr_hash}"}}"#
+                )]
+            )
+        );
+        assert_eq!(
+            post_to(
+                &app,
+                &printed,
+                "/nerd/feedback",
+                &[("cookie", &cookie)],
+                r#"{"words":"Drop."}"#
+            )
+            .await,
+            (StatusCode::BAD_REQUEST, vec![])
+        );
+        assert_eq!(
+            post_to(
+                &app,
+                &printed,
+                "/nerd/feedback",
+                &[("cookie", &cookie)],
+                r#"{"words":"Keep."}"#
+            )
+            .await,
+            (
+                StatusCode::NO_CONTENT,
+                vec![format!(
+                    r#"{{"nerd":"feedback","words":"Keep.","sender":"{mark_hash}"}}"#
+                )]
+            )
+        );
     }
 }

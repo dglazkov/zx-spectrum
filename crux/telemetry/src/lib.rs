@@ -18,6 +18,12 @@
 //!   around the whole router, puts `"product":"dusk"` last on each line printed while a request is answered. `of` says
 //!   the product of a page by its path, as the part `product` does from the project's list. The layer finds the page by
 //!   the request's own headers, and no body says a product. A project without the layer has the lines it had.
+//! - Who sent a feedback note (crux#864), where a server knows who is signed in or the board's mark is sent:
+//!   `/nerd/feedback` puts `"sender"` last on its line (after `product` where both appear), as the lowercase SHA-256 hex
+//!   of the signed-in address, else of the cookie `nerd_mark` (64 lowercase hexadecimal digits), else no field. Never from
+//!   the body, and neither address nor mark is printed. Put `app.layer(telemetry::sender(of))` around the router, as
+//!   `telemetry::product`: `of` reads the request's headers and returns the signed-in address or `None`. `/nerd/event`
+//!   does not change.
 //! - An error the server cannot mend: a handler returns `Result<_, telemetry::Error>`, and `?` keeps the error and
 //!   its stack, logged once, at severity ERROR, as the request is answered 500; or `telemetry::error(&err)` where
 //!   it is caught outside a request, as in a job.
@@ -32,8 +38,8 @@ pub use error::{error, panics, Error};
 pub use event::{sanitize_kind, Event};
 #[cfg(feature = "routes")]
 pub use routes::{
-    product, routes, routes_with_check, routes_with_hops, BURST, ERRORS, ERROR_UP_TO, EVENTS,
-    FEEDBACK_EVENTS, LIMIT, PAGE_UP_TO, RATE, SETTINGS_UP_TO, TRUSTED_HOPS, WORDS_UP_TO,
+    product, routes, routes_with_check, routes_with_hops, sender, BURST, ERRORS, ERROR_UP_TO,
+    EVENTS, FEEDBACK_EVENTS, LIMIT, PAGE_UP_TO, RATE, SETTINGS_UP_TO, TRUSTED_HOPS, WORDS_UP_TO,
 };
 
 use std::cell::RefCell;
