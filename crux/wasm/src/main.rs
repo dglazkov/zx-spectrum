@@ -16,6 +16,11 @@
 //!   exported.
 //! - `--opt` runs wasm-opt -O3 (binaryen) on it. wasm-opt is `$WASM_OPT` where that is set, else `wasm-opt` on the
 //!   PATH: one lookup, and where it finds none the build fails, rather than writing a module that was not optimised.
+//! - wasm-opt takes nearly all of a build's time, so it is not run where it would make what is there (crux#845). A stamp
+//!   for each FILE, in the target directory's `wasm-opt/`, holds four digests: of the module cargo made, of wasm-opt, of
+//!   its flags, and of what it wrote. Where all four still hold, FILE is written again from its own bytes, so that it is
+//!   as new as after a run, and stderr says `wasm-opt -O3 skipped`. No stamp, or one that cannot be read, is a run. A
+//!   wasm-opt that is a script is known by the script's bytes, not by those of what it starts.
 //! - FILE is written beside its place and moved in, so that two builds at once never leave half a file, and a build
 //!   that fails leaves what was there.
 //! - It says on stderr what it wrote; `--json` says it on stdout, as `{"crate", "out" (its whole path), "bytes",
@@ -45,7 +50,8 @@ usage: wasm build CRATE --out FILE [--features F] [--opt] [--json]
   --out FILE     where the module goes, written whole or not at all
   --features F   the crate's features, as cargo takes them
   --opt          runs wasm-opt -O3 on it. wasm-opt is $WASM_OPT where that is set, else wasm-opt on the PATH
-                 (binaryen); where neither is there, the build fails.
+                 (binaryen); where neither is there, the build fails. It is skipped, and stderr says so, where the
+                 module, wasm-opt, its flags and FILE are all as the last run left them.
   --json         says what it built on stdout: crate, out, bytes, sha256, opt, memory, features
 
 Run it from the product's workspace: cargo run -p wasm -- build CRATE --out FILE.
@@ -262,6 +268,75 @@ impl Drop for Temp {
     }
 }
 
+fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// What wasm-opt makes of a module, and the stamp to write once that is in its place: where it goes and what it says,
+/// or none where wasm-opt was skipped, as the stamp there says it.
+struct Optimised {
+    bytes: Vec<u8>,
+    stamp: Option<(PathBuf, String)>,
+}
+
+/// Runs wasm-opt on `module`, or takes what is at `out` where the stamp says a run would write that. `dir` is where the
+/// stamps are, and `out` a whole path, so that two workspaces that share a target directory have a stamp each.
+fn optimise(
+    tool: &Path,
+    shared: bool,
+    module: &[u8],
+    out: &Path,
+    dir: &Path,
+) -> Result<Optimised, String> {
+    let mut flags = vec!["-O3"];
+    flags.extend(FEATURES);
+    if shared {
+        flags.push("--enable-threads");
+    }
+    let program = std::fs::read(tool).map_err(|e| format!("{}: {e}", tool.display()))?;
+    let given = format!(
+        "module {}\nwasm-opt {}\nflags {}\n",
+        sha256(module),
+        sha256(&program),
+        sha256(flags.join("\n").as_bytes())
+    );
+    let says = |out: &[u8]| format!("{given}out {}\n", sha256(out));
+    let key = sha256(out.as_os_str().as_encoded_bytes());
+    let stamp = dir.join(format!("{key}.stamp"));
+    if let (Ok(was), Ok(bytes)) = (std::fs::read(&stamp), std::fs::read(out)) {
+        if was == says(&bytes).as_bytes() {
+            return Ok(Optimised { bytes, stamp: None });
+        }
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    // wasm-opt is given the very bytes the digest is of: another build can replace cargo's own file meanwhile.
+    let pid = std::process::id();
+    let from = Temp(dir.join(format!("{key}.{pid}.in.wasm")));
+    let to = Temp(dir.join(format!("{key}.{pid}.out.wasm")));
+    std::fs::write(&from.0, module).map_err(|e| format!("{}: {e}", from.0.display()))?;
+    let mut cmd = Command::new(tool);
+    cmd.args(&flags).arg(&from.0).arg("-o").arg(&to.0);
+    run(&format!("{} -O3", tool.display()), &mut cmd)?;
+    let bytes = std::fs::read(&to.0).map_err(|e| format!("{}: {e}", to.0.display()))?;
+    let stamp = Some((stamp, says(&bytes)));
+    Ok(Optimised { bytes, stamp })
+}
+
+/// Writes a stamp by rename. Without it the module is as good, and the next build runs wasm-opt again: so one that
+/// cannot be written is said, and fails nothing.
+fn write_stamp(stamp: &Path, says: &str) {
+    let temp = Temp(stamp.with_extension(format!("{}.tmp", std::process::id())));
+    if let Err(e) = std::fs::write(&temp.0, says).and_then(|()| std::fs::rename(&temp.0, stamp)) {
+        eprintln!(
+            "wasm: {}: {e}: the next build runs wasm-opt again",
+            stamp.display()
+        );
+    }
+}
+
 fn build(a: &Ask) -> Result<serde_json::Value, String> {
     for var in ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"] {
         if std::env::var_os(var).is_some_and(|v| !v.is_empty()) {
@@ -331,53 +406,55 @@ fn build(a: &Ask) -> Result<serde_json::Value, String> {
         .out
         .file_name()
         .ok_or_else(|| format!("--out {}: not a file", a.out.display()))?;
-    let temp = Temp(dir.join(format!(
-        ".{}.{}.tmp",
-        name.to_string_lossy(),
-        std::process::id()
-    )));
-    match &opt {
+    let module = std::fs::read(&built).map_err(|e| format!("{}: {e}", built.display()))?;
+    let optimised = match &opt {
         Some(tool) => {
-            let mut cmd = Command::new(tool);
-            cmd.arg("-O3").args(FEATURES);
-            if c.shared {
-                cmd.arg("--enable-threads");
-            }
-            cmd.arg(&built).arg("-o").arg(&temp.0);
-            run(&format!("{} -O3", tool.display()), &mut cmd)?;
+            let whole = dir
+                .canonicalize()
+                .map_err(|e| format!("{}: {e}", dir.display()))?
+                .join(name);
+            let stamps = target.join("wasm-opt");
+            Some(optimise(tool, c.shared, &module, &whole, &stamps)?)
         }
-        None => {
-            std::fs::copy(&built, &temp.0).map_err(|e| format!("{}: {e}", temp.0.display()))?;
-        }
-    }
-    let bytes = std::fs::read(&temp.0).map_err(|e| format!("{}: {e}", temp.0.display()))?;
+        None => None,
+    };
+    let bytes = optimised.as_ref().map_or(&module, |o| &o.bytes);
     if !bytes.starts_with(b"\0asm") {
         return Err(format!(
             "what {} wrote is not a module",
             opt.as_deref().unwrap_or(&built).display()
         ));
     }
+    let temp = Temp(dir.join(format!(
+        ".{}.{}.tmp",
+        name.to_string_lossy(),
+        std::process::id()
+    )));
+    std::fs::write(&temp.0, bytes).map_err(|e| format!("{}: {e}", temp.0.display()))?;
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&temp.0, std::fs::Permissions::from_mode(0o644))
             .map_err(|e| format!("{}: {e}", temp.0.display()))?;
     }
     std::fs::rename(&temp.0, &a.out).map_err(|e| format!("{}: {e}", a.out.display()))?;
-    let sha256: String = Sha256::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    if let Some((stamp, says)) = optimised.as_ref().and_then(|o| o.stamp.as_ref()) {
+        write_stamp(stamp, says);
+    }
     eprintln!(
         "wasm: {} ({} bytes{})",
         a.out.display(),
         bytes.len(),
-        if a.opt { ", wasm-opt -O3" } else { "" }
+        match &optimised {
+            Some(o) if o.stamp.is_none() => ", wasm-opt -O3 skipped: nothing changed since it ran",
+            Some(_) => ", wasm-opt -O3",
+            None => "",
+        }
     );
     Ok(serde_json::json!({
         "crate": a.krate,
         "out": a.out.canonicalize().unwrap_or_else(|_| a.out.clone()),
         "bytes": bytes.len(),
-        "sha256": sha256,
+        "sha256": sha256(bytes),
         "opt": a.opt,
         "memory": if c.shared { "shared" } else { "own" },
         "features": a.features.as_deref().unwrap_or(""),

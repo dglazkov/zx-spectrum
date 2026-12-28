@@ -7,6 +7,8 @@
 //! - A crate that asks for shared memory imports memory that is shared; one that does not has its own, not shared.
 //! - `--opt` runs the wasm-opt `$WASM_OPT` names, or the PATH's; where there is none, or it fails, the build fails,
 //!   and what was at `--out` is as it was, with nothing left beside it.
+//! - wasm-opt runs once for what has not changed, and again, once, where the module, wasm-opt, its flags, what is at
+//!   `--out` or the stamp has; the bytes are the same either way (crux#845).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -270,8 +272,9 @@ fn stand_in(dir: &Path, fails: bool) -> PathBuf {
     let tool = bin.join("wasm-opt");
     // Where it fails, it does so having written half a module where it was told to.
     let script = format!(
-        "#!/bin/sh\necho \"$@\" > \"{asked}\"\nin=\"\" out=\"\"\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -o) out=\"$2\"; shift ;;\n    -*) ;;\n    *) in=\"$1\" ;;\n  esac\n  shift\ndone\n{fail}\ncat \"$in\" > \"$out\"\nprintf '\\000\\004\\003opt' >> \"$out\"\n",
+        "#!/bin/sh\necho \"$@\" > \"{asked}\"\necho ran >> \"{runs}\"\nin=\"\" out=\"\"\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -o) out=\"$2\"; shift ;;\n    -*) ;;\n    *) in=\"$1\" ;;\n  esac\n  shift\ndone\n{fail}\ncat \"$in\" > \"$out\"\nprintf '\\000\\004\\003opt' >> \"$out\"\n",
         asked = dir.join("asked").display(),
+        runs = dir.join("runs").display(),
         fail = if fails {
             "head -c 8 \"$in\" > \"$out\"; echo 'wasm-opt: refused' >&2; exit 1"
         } else {
@@ -359,6 +362,149 @@ fn opt_runs_the_wasm_opt_it_finds() {
         asked.contains("--enable-threads"),
         "wasm-opt was asked {asked}"
     );
+}
+
+/// The stamps in the fixture's target directory, and all else that is where they are.
+fn stamps(dir: &Path) -> Vec<PathBuf> {
+    let at = dir.join("ws/target/wasm/wasm-opt");
+    let mut all: Vec<_> = std::fs::read_dir(at)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn opt_is_skipped_where_nothing_changed() {
+    let dir = fixture("skip");
+    let tool = stand_in(&dir, false);
+    let out = dir.join("out/engine.wasm");
+    // A build of `krate` into `to`: how often it ran wasm-opt, and the bytes it left.
+    let build = |krate: &str, to: &str| {
+        let _ = std::fs::remove_file(dir.join("runs"));
+        let mut c = wasm(&dir, &[krate, "--out", to, "--opt", "--json"]);
+        c.env("WASM_OPT", &tool);
+        let ran = c.output().unwrap();
+        let err = String::from_utf8_lossy(&ran.stderr).into_owned();
+        assert!(ran.status.success(), "it failed: {err}");
+        let bytes = built(&serde_json::from_slice(&ran.stdout).unwrap());
+        let runs = std::fs::read_to_string(dir.join("runs")).map_or(0, |said| said.lines().count());
+        assert_eq!(runs == 0, err.contains("wasm-opt -O3 skipped"), "{err}");
+        (runs, bytes)
+    };
+    let engine = || build("fixture-engine", "../out/engine.wasm");
+    // What a change must cost: one run, and then none, with the same bytes either way.
+    let once = |why: &str| {
+        let (runs, bytes) = engine();
+        assert_eq!(runs, 1, "{why}: wasm-opt's runs");
+        let (runs, again) = engine();
+        assert_eq!(runs, 0, "{why}, and built again: wasm-opt's runs");
+        assert!(again == bytes, "{why}: skipped, the bytes are others");
+        bytes
+    };
+
+    let first = once("the first build");
+    assert!(first.ends_with(b"\0\x04\x03opt"));
+
+    // Skipped, the file is as new as a run leaves it, for a caller that asks whether it is older than its sources.
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    let file = std::fs::File::options().write(true).open(&out).unwrap();
+    file.set_modified(old).unwrap();
+    assert_eq!(engine().0, 0);
+    let now = std::fs::metadata(&out).unwrap().modified().unwrap();
+    assert!(now > old, "skipped, the file kept its old time");
+
+    // What is at --out.
+    std::fs::write(&out, b"\0asm, but not what was written").unwrap();
+    assert!(once("another file at --out") == first);
+    std::fs::remove_file(&out).unwrap();
+    assert!(once("no file at --out") == first);
+
+    // The stamp: each of its four digests another, half of it, none, and one that cannot be read.
+    let stamp = match &stamps(&dir)[..] {
+        [one] => one.clone(),
+        all => panic!("one build leaves one stamp, and nothing beside it: {all:?}"),
+    };
+    let said = std::fs::read_to_string(&stamp).unwrap();
+    let names: Vec<_> = said.lines().map(|l| l.split(' ').next().unwrap()).collect();
+    assert_eq!(names, ["module", "wasm-opt", "flags", "out"]);
+    for line in said.lines() {
+        let (name, digest) = line.split_once(' ').unwrap();
+        std::fs::write(&stamp, said.replace(digest, &sha256(b"another"))).unwrap();
+        assert!(once(&format!("another {name} in the stamp")) == first);
+    }
+    std::fs::write(&stamp, &said[..said.len() / 2]).unwrap();
+    assert!(once("half a stamp") == first);
+    std::fs::write(&stamp, [0xff, 0xfe]).unwrap();
+    assert!(once("a stamp that is no text") == first);
+    std::fs::remove_file(&stamp).unwrap();
+    assert!(once("no stamp") == first);
+
+    // wasm-opt itself, at the same path.
+    let mut script = std::fs::read_to_string(&tool).unwrap();
+    script.push_str("# another version\n");
+    std::fs::write(&tool, script).unwrap();
+    assert!(once("another wasm-opt") == first);
+
+    // The module.
+    let source = dir.join("ws/engine/src/lib.rs");
+    let mut code = std::fs::read_to_string(&source).unwrap();
+    code.push_str("\n#[no_mangle]\npub extern \"C\" fn another() -> u32 {\n    845\n}\n");
+    std::fs::write(&source, code).unwrap();
+    assert!(once("another module") != first);
+
+    // Another --out has a stamp of its own, and the flags of shared memory are others, by their digest.
+    assert_eq!(build("fixture-shared", "../out/shared.wasm").0, 1);
+    assert_eq!(engine().0, 0, "the build of another --out took its stamp");
+    let flags: Vec<_> = stamps(&dir)
+        .iter()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .map(|s| s.lines().nth(2).unwrap().to_string())
+        .collect();
+    assert_eq!(flags.len(), 2, "two files at --out have a stamp each");
+    assert_ne!(flags[0], flags[1], "--enable-threads is not in the digest");
+    assert_eq!(
+        left(&dir.join("out"), &["engine.wasm", "shared.wasm"]),
+        Vec::<String>::new()
+    );
+}
+
+/// Two builds at once, each of its own module, into one file and one target directory: each writes its file and its
+/// stamp whole, so a stamp never says that one's file is what the other's module makes.
+#[test]
+fn a_stamp_holds_for_the_file_it_was_written_for() {
+    let dir = fixture("two-at-once");
+    let tool = stand_in(&dir, false);
+    let build = |features: &[&str]| {
+        let mut c = wasm(
+            &dir,
+            &["fixture-engine", "--out", "../out/engine.wasm", "--opt"],
+        );
+        c.args(["--json"]).args(features).env("WASM_OPT", &tool);
+        c
+    };
+    let loud = &["--features", "loud"][..];
+    let (quiet_bytes, loud_bytes) = (built(&ok(build(&[]))), built(&ok(build(loud))));
+    assert_ne!(quiet_bytes, loud_bytes);
+    // The file of the one with the stamp of the other, as two builds that end together can leave them.
+    std::fs::write(dir.join("out/engine.wasm"), &quiet_bytes).unwrap();
+    assert!(built(&ok(build(loud))) == loud_bytes);
+    assert!(built(&ok(build(&[]))) == quiet_bytes);
+
+    let both: Vec<_> = [&[][..], loud]
+        .iter()
+        .map(|f| {
+            let mut c = build(f);
+            c.stdout(std::process::Stdio::null()).spawn().unwrap()
+        })
+        .collect();
+    for mut one in both {
+        assert!(one.wait().unwrap().success());
+    }
+    assert!(built(&ok(build(&[]))) == quiet_bytes);
+    assert!(built(&ok(build(loud))) == loud_bytes);
+    assert_eq!(stamps(&dir).len(), 1);
 }
 
 #[test]

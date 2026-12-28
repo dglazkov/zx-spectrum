@@ -12,6 +12,8 @@ Turns a Rust crate of yours into WebAssembly that a page runs: one command, and 
 - **The build:** `cargo run -p wasm -- build CRATE --out FILE`. The same source makes the same file here and in the
   image, so your tests run the engine that ships. It strips symbols, optimizes with `--opt`, and builds a module that
   threads share where the crate asks. It replaces a `build-wasm.sh`, `wasm-pack`, and a list of compiler flags.
+- **No optimizer run for nothing:** With `--opt`, a build of what hasn't changed skips the optimizer, which takes most
+  of the time, and says so. Run it before each test. It replaces a check of your own for whether to build again.
 - **`Dockerfile.wasm`:** An image that builds the engine, then the pages, then the Rust server, with no Node in what
   runs. It replaces a Dockerfile that you worked out by hand.
 
