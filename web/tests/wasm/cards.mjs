@@ -14,24 +14,25 @@
 //
 //   nerd test cards
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
+import { claimable, coarse, covered, covers, repository, was } from '../parts.mjs';
 
-const repository = fileURLToPath(new URL('../../..', import.meta.url));
 const GAMES = 'web/tests/wasm/games';
 const HELPERS = `${GAMES}/helpers.ts`;
 const FIXTURES = 'fixtures.txt';
 
 /** What every spec stands on, besides helpers.ts and all it imports: the machine (the CPU, the ULA, the tape deck every
  * game loads from), its C interface, the module's build (crux's tool), Vitest's config and nerd's reporter, the script
- * that fetches the tapes, and this test itself. */
+ * that fetches the tapes, and this test itself, with what it chooses by (parts.mjs). */
 const STANDS_ON = [
   'crates/spectrum/src', 'crates/z80/src', 'crates/tape/src', 'crates/wasm/src',
   'scripts/build-wasm.sh', 'crux/wasm/Cargo.toml', 'crux/wasm/src', 'scripts/fixture',
   'web/vitest.cards.config.ts', 'web/tests/nerd-reporter.mjs', 'web/tests/wasm/cards-collect.mjs', 'web/tests/wasm/cards.mjs',
+  'web/tests/parts.mjs',
 ];
 /** The files read for what changed in them, rather than claimed whole. */
 export const READ = [FIXTURES];
@@ -39,33 +40,6 @@ export const READ = [FIXTURES];
  * and the most a game has are Target: Renegade's, 16 of 62; a quarter, crux's harness's when a suite says none, would
  * hold a game to fewer checks than it has. */
 export const MOST = 1 / 3;
-
-/** A pattern as nerd matches it: * is any part of one name, ** any part of the path, {a,b} either, a directory covers
- * what is in it, and ! takes back what came before it. (tests/build.mjs's.) */
-function glob(given) {
-  const back = given.startsWith('!');
-  const p = back ? given.slice(1) : given;
-  let re = '';
-  for (let i = 0; i < p.length; i++) {
-    if (p.startsWith('**/', i)) (re += '(?:.*/)?'), (i += 2);
-    else if (p.startsWith('**', i)) (re += '.*'), i++;
-    else if (p[i] === '*') re += '[^/]*';
-    else if (p[i] === '{') re += '(?:';
-    else if (p[i] === '}') re += ')';
-    else if (p[i] === ',') re += '|';
-    else re += p[i].replace(/[.+?^$()|[\]\\]/g, '\\$&');
-  }
-  return { re: new RegExp(`^${re}(?:/.*)?$`), back };
-}
-/** Whether `patterns` cover `path`: the last of them that matches it says. */
-export function covered(patterns, path) {
-  let yes = false;
-  for (const given of patterns) {
-    const { re, back } = glob(given);
-    if (re.test(path)) yes = !back;
-  }
-  return yes;
-}
 
 // --- What each spec claims -----------------------------------------------------------------------------------------------
 
@@ -169,47 +143,16 @@ export function choose(changed, { shared, specs: all }, read) {
   return { chosen, because: `${chosen.length} of ${all.length} specs, for ${why.join(', ')}` };
 }
 
-/** What keeps the test from running only what a change touches, a line each: of `files`, one neither shared, read nor
- * claimed, and one not shared that more than MOST of the parts claim. `parts` is how many parts each spec has. */
-export function coarse(files, { shared, specs: all }, parts) {
-  const total = all.reduce((n, s) => n + (parts.get(s.spec) ?? 0), 0);
-  return [...new Set(files)].flatMap((file) => {
-    if (covered(shared, file) || READ.includes(file)) return [];
-    const claiming = all.filter((s) => s.claims.includes(file));
-    if (!claiming.length) return [`${file} is claimed by no spec: import it from the specs that test it, or leave it out of cards' covers`];
-    const claims = claiming.reduce((n, s) => n + (parts.get(s.spec) ?? 0), 0);
-    if (claims > total * MOST) return [`${file} runs ${claims} of the ${total} parts: split what holds them, or say it is shared`];
-    return [];
-  });
-}
-
-/** cards' covers, as nerd.toml has them. */
-function covers() {
-  const toml = readFileSync(join(repository, 'nerd.toml'), 'utf8');
-  const table = toml.split(/^\[\[test\]\]$/m).find((t) => /^name = "cards"$/m.test(t));
-  const line = table && /^covers = (\[.*\])$/m.exec(table)?.[1];
-  if (!line) throw new Error('nerd.toml has no covers for cards');
-  return JSON.parse(line);
-}
-
-/** The files under the repository that `patterns` take, what is built or installed left out. */
-function claimable(patterns) {
-  const walk = (from) =>
-    readdirSync(join(repository, from), { withFileTypes: true }).flatMap((entry) => {
-      const path = from ? `${from}/${entry.name}` : entry.name;
-      if (!entry.isDirectory()) return [path];
-      return ['node_modules', 'target', '.git', 'dist', 'out'].includes(entry.name) ? [] : walk(path);
-    });
-  return walk('').filter((path) => covered(patterns, path) && !path.endsWith('.wasm'));
-}
-
-/** A file as it was at `base`, or null where it was not, or cannot be read. */
-function was(base, file) {
-  try {
-    return execFileSync('git', ['show', `${base}:./${file}`], { cwd: repository, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 });
-  } catch {
-    return null;
-  }
+/** The specs as parts.mjs's coarse counts them: a part for each test, claiming what its spec does. `parts` is how many
+ * tests each spec has. */
+export function asParts({ shared, specs: all }, parts) {
+  return {
+    shared,
+    read: READ,
+    parts: all.flatMap((s) => Array(parts.get(s.spec) ?? 0).fill(s)),
+    most: MOST,
+    unclaimed: "is claimed by no spec: import it from the specs that test it, or leave it out of cards' covers",
+  };
 }
 
 // --- The run -------------------------------------------------------------------------------------------------------------
@@ -272,7 +215,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 
   // Whether what a change touches is all it runs: asked before anything is built, as it says what is wrong with the
   // test. A file a change removed is claimed by nothing and is no fault: it runs all, as choose says.
-  const wrong = coarse([...claimable(covers()), ...told.filter((f) => existsSync(join(repository, f)))], held, parts);
+  const tested = claimable(covers('cards')).filter((f) => !f.endsWith('.wasm'));
+  const wrong = coarse([...tested, ...told.filter((f) => existsSync(join(repository, f)))], asParts(held, parts));
   if (wrong.length) fail(`cards runs more than a change touches:\n${wrong.map((l) => `  ${l}`).join('\n')}`);
 
   const base = process.env.NERD_BASE;

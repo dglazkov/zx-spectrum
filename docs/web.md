@@ -80,6 +80,7 @@ web/
                                language, telemetry (the feedback card); a change to one file runs its groups alone
   tests/usage/                 what the page counts, each thing done and heard, in a reader's Chrome
   tests/build.mjs              the production build, served by the server, with the smoke test's checks
+  tests/parts.mjs              what build.mjs, wasm/run.mjs and wasm/cards.mjs choose their parts by: covers and patterns
   tests/wasm/wasm.spec.ts      the module in Node, held to the native build;  nerd-reporter.mjs its parts to nerd
   tests/wasm/games/            each card held to its game on the module (helpers.ts; saboteur.spec.ts, ...): its route
                                to play, by the keys and by the joystick, and every control it names moving the player

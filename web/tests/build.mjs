@@ -18,9 +18,9 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { claimable, coarse, covered, covers, repository } from './parts.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const repository = fileURLToPath(new URL('../..', import.meta.url));
 
 // --- What each part tests ---------------------------------------------------------------------------------------------
 
@@ -46,38 +46,11 @@ export const PARTS = [
   },
 ];
 /** What every part stands on: how the page is built (vite and its config), the workspace's manifests (the module's and
- * the server's), crux/chrome's locked runner, and this test itself. */
-export const SHARED = ['web/vite.config.ts', 'web/package.json', 'web/package-lock.json', 'web/tsconfig.json', 'Cargo.toml', 'Cargo.lock', 'web/tests/build.mjs', 'crux/chrome/package.json', 'crux/chrome/package-lock.json', 'crux/chrome/ready.sh'];
+ * the server's), crux/chrome's locked runner, and this test itself, with what it chooses by (parts.mjs). */
+export const SHARED = ['web/vite.config.ts', 'web/package.json', 'web/package-lock.json', 'web/tsconfig.json', 'Cargo.toml', 'Cargo.lock', 'web/tests/build.mjs', 'web/tests/parts.mjs', 'crux/chrome/package.json', 'crux/chrome/package-lock.json', 'crux/chrome/ready.sh'];
 /** The most of the parts a file not shared may claim: the server's four checks, of seven. A quarter would let a file
  * claim one part alone, and the build stands under every check of what it built. */
 export const MOST = 4 / 7;
-
-/** A pattern as nerd matches it: * is any part of one name, ** any part of the path, {a,b} either, a directory covers
- * what is in it, and ! takes back what came before it. */
-function glob(given) {
-  const back = given.startsWith('!');
-  const p = back ? given.slice(1) : given;
-  let re = '';
-  for (let i = 0; i < p.length; i++) {
-    if (p.startsWith('**/', i)) (re += '(?:.*/)?'), (i += 2);
-    else if (p.startsWith('**', i)) (re += '.*'), i++;
-    else if (p[i] === '*') re += '[^/]*';
-    else if (p[i] === '{') re += '(?:';
-    else if (p[i] === '}') re += ')';
-    else if (p[i] === ',') re += '|';
-    else re += p[i].replace(/[.+?^$()|[\]\\]/g, '\\$&');
-  }
-  return { re: new RegExp(`^${re}(?:/.*)?$`), back };
-}
-/** Whether `patterns` cover `path`: the last of them that matches it says. */
-export function covered(patterns, path) {
-  let yes = false;
-  for (const given of patterns) {
-    const { re, back } = glob(given);
-    if (re.test(path)) yes = !back;
-  }
-  return yes;
-}
 
 /** The parts `changed` runs, and why: every one for nothing changed (the test run whole), for a file they all share,
  * and for one no part claims. */
@@ -89,38 +62,6 @@ export function choose(changed) {
   if (nobody.length) return { chosen: PARTS, because: `every part, for ${nobody.join(', ')}, which no part claims` };
   const chosen = PARTS.filter((p) => changed.some((f) => covered(p.claims, f)));
   return { chosen, because: `${chosen.length} of ${PARTS.length} parts, for ${changed.join(', ')}` };
-}
-
-/** What keeps the test from running only what a change touches, a line each: of `files`, one neither shared nor
- * claimed, and one not shared that more than MOST of the parts claim. */
-export function coarse(files) {
-  return [...new Set(files)].flatMap((file) => {
-    if (covered(SHARED, file)) return [];
-    const claims = PARTS.filter((p) => covered(p.claims, file)).length;
-    if (!claims) return [`${file} is claimed by no part: name it in the claims of the parts that test it`];
-    if (claims > PARTS.length * MOST) return [`${file} runs ${claims} of the ${PARTS.length} parts: split what holds them, or say it is shared`];
-    return [];
-  });
-}
-
-/** web-build's covers, as nerd.toml has them. */
-function covers() {
-  const toml = readFileSync(join(repository, 'nerd.toml'), 'utf8');
-  const table = toml.split(/^\[\[test\]\]$/m).find((t) => /^name = "web-build"$/m.test(t));
-  const line = table && /^covers = (\[.*\])$/m.exec(table)?.[1];
-  if (!line) throw new Error('nerd.toml has no covers for web-build');
-  return JSON.parse(line);
-}
-
-/** The files under the repository that `patterns` take, what is built or installed left out. */
-function claimable(patterns) {
-  const walk = (from) =>
-    readdirSync(join(repository, from), { withFileTypes: true }).flatMap((entry) => {
-      const path = from ? `${from}/${entry.name}` : entry.name;
-      if (!entry.isDirectory()) return [path];
-      return ['node_modules', 'target', '.git', 'dist', 'out'].includes(entry.name) ? [] : walk(path);
-    });
-  return walk('').filter((path) => covered(patterns, path));
 }
 
 // --- The build, kept under a hash of what it reads -------------------------------------------------------------------
@@ -156,7 +97,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 
   // Whether what a change touches is all it runs: asked before anything starts, as it says what is wrong with the test.
   // A file a change removed is claimed by nothing and is no fault: it runs all, as choose says.
-  const wrong = coarse([...claimable(covers()), ...told.filter((f) => existsSync(join(repository, f)))]);
+  const wrong = coarse([...claimable(covers('web-build')), ...told.filter((f) => existsSync(join(repository, f)))], { shared: SHARED, parts: PARTS, most: MOST });
   if (wrong.length) {
     console.error(`web-build runs more than a change touches:\n${wrong.map((l) => `  ${l}`).join('\n')}`);
     report({ part: 'granular', seconds: 0, outcome: 'failed', said: wrong.join('; ') });

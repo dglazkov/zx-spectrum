@@ -89,7 +89,7 @@ limit = "1m"
 [[test]]
 name = "wasm"
 run = "node web/tests/wasm/run.mjs"
-covers = ["crates/wasm/**", "crates/spectrum/src/**", "crates/z80/src/**", "crates/audio/src/**", "crates/ay/src/**", "crates/tape/src/**", "crates/snapshot/src/**", "crates/unzip/src/**", "roms/*.rom", "Cargo.toml", "Cargo.lock", "scripts/build-wasm.sh", "scripts/fixture", "crux/wasm/Cargo.toml", "crux/wasm/src/**", "web/src/emulator/wasm.ts", "web/src/emulator/emulator.ts", "web/src/i18n/i18n.ts", "web/tests/wasm/run.mjs", "web/tests/wasm/wasm.spec.ts", "web/tests/nerd-reporter.mjs", "web/vitest.wasm.config.ts", "fixtures.txt"]
+covers = ["crates/wasm/**", "crates/spectrum/src/**", "crates/z80/src/**", "crates/audio/src/**", "crates/ay/src/**", "crates/tape/src/**", "crates/snapshot/src/**", "crates/unzip/src/**", "roms/*.rom", "Cargo.toml", "Cargo.lock", "scripts/build-wasm.sh", "scripts/fixture", "crux/wasm/Cargo.toml", "crux/wasm/src/**", "web/src/emulator/wasm.ts", "web/src/emulator/emulator.ts", "web/src/i18n/i18n.ts", "web/tests/wasm/run.mjs", "web/tests/parts.mjs", "web/tests/wasm/wasm.spec.ts", "web/tests/nerd-reporter.mjs", "web/vitest.wasm.config.ts", "fixtures.txt"]
 inputs = ["web/node_modules/.package-lock.sha256"]
 limit = "3m"
 
@@ -103,7 +103,7 @@ limit = "3m"
 [[test]]
 name = "cards"
 run = "node web/tests/wasm/cards.mjs"
-covers = ["web/src/library/card.ts", "web/src/library/start.ts", "web/src/library/choose.ts", "web/src/library/zxinfo.ts", "web/src/library/featured.json", "web/src/library/games/*.ts", "!web/src/library/games/index.ts", "web/src/emulator/wasm.ts", "web/src/emulator/emulator.ts", "web/src/emulator/keys.ts", "web/src/i18n/i18n.ts", "web/tests/wasm/games/**", "web/tests/wasm/cards.mjs", "web/tests/wasm/cards-collect.mjs", "web/tests/nerd-reporter.mjs", "web/vitest.cards.config.ts", "crates/spectrum/src/**", "crates/z80/src/**", "crates/tape/src/**", "crates/wasm/src/**", "scripts/build-wasm.sh", "scripts/fixture", "crux/wasm/src/**", "crux/wasm/Cargo.toml", "fixtures.txt"]
+covers = ["web/src/library/card.ts", "web/src/library/start.ts", "web/src/library/choose.ts", "web/src/library/zxinfo.ts", "web/src/library/featured.json", "web/src/library/games/*.ts", "!web/src/library/games/index.ts", "web/src/emulator/wasm.ts", "web/src/emulator/emulator.ts", "web/src/emulator/keys.ts", "web/src/i18n/i18n.ts", "web/tests/wasm/games/**", "web/tests/wasm/cards.mjs", "web/tests/parts.mjs", "web/tests/wasm/cards-collect.mjs", "web/tests/nerd-reporter.mjs", "web/vitest.cards.config.ts", "crates/spectrum/src/**", "crates/z80/src/**", "crates/tape/src/**", "crates/wasm/src/**", "scripts/build-wasm.sh", "scripts/fixture", "crux/wasm/src/**", "crux/wasm/Cargo.toml", "fixtures.txt"]
 inputs = ["web/node_modules/.package-lock.sha256"]
 limit = "4m"
 
@@ -159,7 +159,7 @@ limit = "1m"
 # cannot touch are skipped (each part covers its file and what it says, and what they all share, web/tests/harness.mjs
 # among it, runs them all), and the suite is held `granular` to that: every file below shared or claimed, and none but
 # what is shared running over a quarter of the parts; a new file a change brings claimed or the run fails, before Chrome
-# starts (suite.mjs's `files` is this list). About 25 s; Chrome is launched from nerd's CHROME and CHROME_ARGS, so
+# starts (suite.mjs reads this list from here). About 25 s; Chrome is launched from nerd's CHROME and CHROME_ARGS, so
 # WebGL is drawn on the GPU, and Saboteur's 9,200 frames are the longest part.
 # Not covered: what the page never loads (how.html's sheet and its Plex Mono, the fonts' licences) and the
 # crates' unit tests, which are not in the WebAssembly module, nor crux's own tests, examples and test tools, which the
@@ -169,7 +169,8 @@ limit = "1m"
 # held granular (#27), every other change narrows: crux/server/src/lib.rs runs 1 part of 42, crux/widget 2. Of crux/chrome
 # now, its harness runs one part of each group (crux's sampling), 11 of 43. Cargo.lock runs all only where what changed in
 # it reaches the machine's module or the tool that builds it; else the parts of the server's members it reaches, by their
-# Cargo.toml (3 for a take of crux's widget), or none (suite.mjs's narrow, #42). crux's Dockerfiles are not the page's.
+# Cargo.toml (3 for a take of crux's widget), or none (suite.mjs's narrow, #42). crux's Dockerfiles are not the page's,
+# and its guides (*.md) are prose, which nothing here reads (#51).
 [[test]]
 name = "web-page"
 run = "cd web && sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/run.mjs page"
@@ -202,7 +203,7 @@ limit = "2m"
 [[test]]
 name = "web-build"
 run = "cd web && sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/build.mjs"
-covers = ["web/src/**", "!web/src/**/*.test.ts", "web/index.html", "web/how.html", "web/public/**", "web/vite.config.ts", "web/tsconfig.json", "web/app.mjs", "crates/app/**", "!crates/app/tests/**", "crux/server/**", "crux/telemetry/**", "crux/widget/**", "crux/load/**", "!crux/load/load.ts", "crux/usage/Cargo.toml", "crux/usage/src/**", "crux/usage/nerd-usage.js", "usage.json", "crux/wasm/**", "!crux/**/tests/**", "!crux/**/tests.rs", "!crux/**/examples/**", "!crux/**/*.test.mts", "!crux/**/Dockerfile.*", "!crux/**/*.md", "web/package.json", "web/package-lock.json", "web/tests/build.mjs", "web/tests/smoke.mjs", "crux/chrome/launch.ts", "crux/chrome/package.json", "crux/chrome/package-lock.json", "crux/chrome/ready.sh", "roms/**", "scripts/build-wasm.sh", "Cargo.toml", "Cargo.lock"]
+covers = ["web/src/**", "!web/src/**/*.test.ts", "web/index.html", "web/how.html", "web/public/**", "web/vite.config.ts", "web/tsconfig.json", "web/app.mjs", "crates/app/**", "!crates/app/tests/**", "crux/server/**", "crux/telemetry/**", "crux/widget/**", "crux/load/**", "!crux/load/load.ts", "crux/usage/Cargo.toml", "crux/usage/src/**", "crux/usage/nerd-usage.js", "usage.json", "crux/wasm/**", "!crux/**/tests/**", "!crux/**/tests.rs", "!crux/**/examples/**", "!crux/**/*.test.mts", "!crux/**/Dockerfile.*", "!crux/**/*.md", "web/package.json", "web/package-lock.json", "web/tests/build.mjs", "web/tests/parts.mjs", "web/tests/smoke.mjs", "crux/chrome/launch.ts", "crux/chrome/package.json", "crux/chrome/package-lock.json", "crux/chrome/ready.sh", "roms/**", "scripts/build-wasm.sh", "Cargo.toml", "Cargo.lock"]
 inputs = ["web/node_modules/.package-lock.sha256", "web/src/emulator/zx.wasm"]
 limit = "2m"
 

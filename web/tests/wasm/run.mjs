@@ -14,13 +14,13 @@
 //
 //   nerd test wasm
 
-import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
+import { claimable, coarse, covered, covers, repository, was } from '../parts.mjs';
 
-const repository = fileURLToPath(new URL('../../..', import.meta.url));
 const SPEC = 'web/tests/wasm/wasm.spec.ts';
 const DESCRIBE = 'the machine in WebAssembly';
 
@@ -60,46 +60,20 @@ export const PARTS = [
 ];
 /** What every part stands on: the machine (the CPU, the ULA, its sound, chips and the 48K's ROM), its C interface and
  * its manifest, the page's wrapper over it (with the words it says errors in), the module's build (crux's tool and the
- * workspace's manifest), Vitest's config and nerd's reporter, and this test itself. */
+ * workspace's manifest), Vitest's config and nerd's reporter, and this test itself, with what it chooses
+ * by (parts.mjs). */
 export const SHARED = [
   'crates/spectrum/src', 'crates/z80/src', 'crates/audio/src', 'crates/ay/src', 'roms/48.rom',
   'crates/wasm/src/lib.rs', 'crates/wasm/Cargo.toml', 'Cargo.toml',
   'web/src/emulator/wasm.ts', 'web/src/emulator/emulator.ts', 'web/src/i18n/i18n.ts',
   'scripts/build-wasm.sh', 'crux/wasm/Cargo.toml', 'crux/wasm/src',
-  'web/vitest.wasm.config.ts', 'web/tests/nerd-reporter.mjs', 'web/tests/wasm/run.mjs',
+  'web/vitest.wasm.config.ts', 'web/tests/nerd-reporter.mjs', 'web/tests/wasm/run.mjs', 'web/tests/parts.mjs',
 ];
 /** The files read for what changed in them, rather than claimed whole. */
 export const READ = ['Cargo.lock', SPEC];
 /** The most of the parts a file not shared may claim: the tape's, of twelve. Loading a file is most of what the
  * module is for, and seven parts load one; what stands under all of them is shared, not claimed. */
 export const MOST = 7 / 12;
-
-/** A pattern as nerd matches it: * is any part of one name, ** any part of the path, {a,b} either, a directory covers
- * what is in it, and ! takes back what came before it. (tests/build.mjs's.) */
-function glob(given) {
-  const back = given.startsWith('!');
-  const p = back ? given.slice(1) : given;
-  let re = '';
-  for (let i = 0; i < p.length; i++) {
-    if (p.startsWith('**/', i)) (re += '(?:.*/)?'), (i += 2);
-    else if (p.startsWith('**', i)) (re += '.*'), i++;
-    else if (p[i] === '*') re += '[^/]*';
-    else if (p[i] === '{') re += '(?:';
-    else if (p[i] === '}') re += ')';
-    else if (p[i] === ',') re += '|';
-    else re += p[i].replace(/[.+?^$()|[\]\\]/g, '\\$&');
-  }
-  return { re: new RegExp(`^${re}(?:/.*)?$`), back };
-}
-/** Whether `patterns` cover `path`: the last of them that matches it says. */
-export function covered(patterns, path) {
-  let yes = false;
-  for (const given of patterns) {
-    const { re, back } = glob(given);
-    if (re.test(path)) yes = !back;
-  }
-  return yes;
-}
 
 // --- The two files read for what changed in them -----------------------------------------------------------------------
 
@@ -169,15 +143,6 @@ export function specReaches(before, after) {
   return [...b.found].filter(([title, text]) => a.found.get(title) !== text).map(([title]) => spec(title));
 }
 
-/** A file as it was at `base`, or null where it was not, or cannot be read. */
-function was(base, file) {
-  try {
-    return execFileSync('git', ['show', `${base}:./${file}`], { cwd: repository, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 });
-  } catch {
-    return null;
-  }
-}
-
 // --- Choosing ------------------------------------------------------------------------------------------------------------
 
 /** The parts `changed` runs, and why: every one for nothing changed (the test run whole), for a file they all share,
@@ -214,18 +179,6 @@ export function choose(changed, read) {
   return { chosen, because: `${chosen.length} of ${PARTS.length} parts, for ${why.join(', ')}` };
 }
 
-/** What keeps the test from running only what a change touches, a line each: of `files`, one neither shared, read nor
- * claimed, and one not shared that more than MOST of the parts claim. */
-export function coarse(files) {
-  return [...new Set(files)].flatMap((file) => {
-    if (covered(SHARED, file) || READ.includes(file)) return [];
-    const claims = PARTS.filter((p) => covered(p.claims, file)).length;
-    if (!claims) return [`${file} is claimed by no part: name it in the claims of the parts that test it`];
-    if (claims > PARTS.length * MOST) return [`${file} runs ${claims} of the ${PARTS.length} parts: split what holds them, or say it is shared`];
-    return [];
-  });
-}
-
 /** What the parts and the spec's tests disagree on, a line each: a test no part names, and a part no test is. */
 export function unmatched(source) {
   const have = new Set(titles(source).map(spec));
@@ -234,26 +187,6 @@ export function unmatched(source) {
     ...[...have].filter((t) => !want.has(t)).map((t) => `${t} is a test of ${SPEC} that no part of run.mjs names`),
     ...[...want].filter((t) => !have.has(t)).map((t) => `${t} is a part of run.mjs that ${SPEC} has no test for`),
   ];
-}
-
-/** wasm's covers, as nerd.toml has them. */
-function covers() {
-  const toml = readFileSync(join(repository, 'nerd.toml'), 'utf8');
-  const table = toml.split(/^\[\[test\]\]$/m).find((t) => /^name = "wasm"$/m.test(t));
-  const line = table && /^covers = (\[.*\])$/m.exec(table)?.[1];
-  if (!line) throw new Error('nerd.toml has no covers for wasm');
-  return JSON.parse(line);
-}
-
-/** The files under the repository that `patterns` take, what is built or installed left out. */
-function claimable(patterns) {
-  const walk = (from) =>
-    readdirSync(join(repository, from), { withFileTypes: true }).flatMap((entry) => {
-      const path = from ? `${from}/${entry.name}` : entry.name;
-      if (!entry.isDirectory()) return [path];
-      return ['node_modules', 'target', '.git', 'dist', 'out'].includes(entry.name) ? [] : walk(path);
-    });
-  return walk('').filter((path) => covered(patterns, path));
 }
 
 // --- The run -------------------------------------------------------------------------------------------------------------
@@ -274,7 +207,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 
   // Whether what a change touches is all it runs: asked before anything starts, as it says what is wrong with the test.
   // A file a change removed is claimed by nothing and is no fault: it runs all, as choose says.
-  const wrong = [...unmatched(source), ...coarse([...claimable(covers()), ...told.filter((f) => existsSync(join(repository, f)))])];
+  const wrong = [...unmatched(source), ...coarse([...claimable(covers('wasm')), ...told.filter((f) => existsSync(join(repository, f)))], { shared: SHARED, read: READ, parts: PARTS, most: MOST })];
   if (wrong.length) {
     console.error(`wasm runs more than a change touches:\n${wrong.map((l) => `  ${l}`).join('\n')}`);
     report({ part: 'granular', seconds: 0, outcome: 'failed', said: wrong.join('; ') });

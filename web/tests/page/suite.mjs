@@ -13,10 +13,15 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'vite';
+import { coversIn } from '../../../crux/chrome/choose.ts';
 import { vite } from '../../../crux/chrome/harness.ts';
 import { recordings, root, startStandIns } from '../harness.mjs';
 
 const serve = vite(createServer, { root });
+
+// web-page's covers, as nerd.toml has them (#53).
+const covers = coversIn(readFileSync(join(root, '..', 'nerd.toml'), 'utf8'), 'web-page');
+if (!covers) throw new Error('nerd.toml has no covers for web-page');
 
 // Cargo.lock, as what it changes: the packages whose entries differ at NERD_BASE and now, each standing for every member of
 // the workspace that builds on it (its own entry, or one of its dependencies', at either end). A change that reaches the
@@ -87,17 +92,9 @@ export default {
   // the recordings but in the one part that lets a request through to it, the picture is judged by those that read it,
   // and style.css by those that measure the page.
   shared: ['web/src/app.ts', 'web/src/main.ts', 'web/index.html', 'web/vite.config.ts', 'web/app.mjs', 'web/tests/harness.mjs', 'web/src/emulator', '!web/src/emulator/stub.ts', '!web/src/emulator/stub', 'web/src/ui/dom.ts', 'web/src/ui/controls.ts', 'web/src/clock', 'web/package-lock.json', 'roms', 'crates', '!crates/app', 'crux/wasm', 'scripts/build-wasm.sh', 'Cargo.toml', 'Cargo.lock'],
-  // What the suite tests: nerd.toml's covers of web-page, every file of it shared or claimed, none but what is shared
-  // running more than a quarter of the parts (crux#168).
-  granular: {
-    files: ['web/src/**', '!web/src/**/*.test.ts', '!web/src/how/**', '!web/src/fonts/plex-mono-*', '!web/src/fonts/*.txt', 'web/index.html', 'web/public/**', 'web/tests/run.mjs', 'web/tests/harness.mjs', 'web/tests/page/**', 'web/tests/fixtures/**', 'web/vite.config.ts', 'web/app.mjs', 'web/zxdb.mjs', 'web/tools/zxdb-index.mjs', 'web/package-lock.json', 'crates/app/**', 'crux/chrome/**', '!crux/chrome/standin/**', '!crux/chrome/*.test.mts', 'crux/server/**', 'crux/telemetry/**', 'crux/widget/**', 'crux/load/**', 'crux/usage/Cargo.toml', 'crux/usage/src/**', 'crux/usage/nerd-usage.js', 'usage.json', 'crux/wasm/**', 'roms/**', 'crates/wasm/src/**', 'crates/wasm/Cargo.toml', 'crates/spectrum/src/**', 'crates/z80/src/**', 'crates/audio/src/**', 'crates/ay/src/**', 'crates/tape/src/**', 'crates/snapshot/src/**', 'crates/unzip/src/**', '!crates/**/tests.rs', 'Cargo.toml', 'Cargo.lock', 'scripts/build-wasm.sh', 'fixtures.txt',
-      // crux's own tests, examples and test tools: the page never runs them.
-      '!crux/**/tests/**', '!crux/**/tests.rs', '!crux/**/examples/**', '!crux/**/*.test.mts', '!crux/chrome/dies.mts', '!crux/chrome/report.mjs',
-      // crux's Dockerfile for a product's build: the page is served by the dev server, never from an image.
-      '!crux/**/Dockerfile.*',
-      // crux's guides: prose, which nothing here reads, builds or includes (#51).
-      '!crux/**/*.md'],
-  },
+  // What the suite tests, web-page's covers: every file of them shared or claimed, none but what is shared running more
+  // than a quarter of the parts (crux#168).
+  granular: { files: covers },
   serve: async () => {
     // The machine, built if it is missing or stale (cargo is incremental: a moment when nothing changed): the module the
     // deploy serves, byte for byte (scripts/build-wasm.sh).
