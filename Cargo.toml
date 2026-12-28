@@ -71,3 +71,24 @@ opt-level = 2
 
 [profile.test]
 opt-level = 2
+
+# But not the server's crates (crates/app and crux's parts under it): their tests run for half a second, and each new
+# directory, as each take of crux's is, builds them afresh: 18 CPU-seconds as they are here, 127 optimised (#58). What
+# comes from crates.io stays optimised, and so does the server `cargo build` makes (web/app.mjs), by profile.dev.
+[profile.test.package.app]
+opt-level = 0
+
+[profile.test.package.server]
+opt-level = 0
+
+[profile.test.package.telemetry]
+opt-level = 0
+
+[profile.test.package.usage]
+opt-level = 0
+
+[profile.test.package.widget]
+opt-level = 0
+
+[profile.test.package.load]
+opt-level = 0
