@@ -13,7 +13,7 @@ use std::time::Duration;
 use app::pass::{self, Clock, Limiter, Pass, Route, Said, Say, Timer};
 use app::zxdb::Zxdb;
 use axum::body::{Body, Bytes};
-use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::Response;
 use axum::Router;
 use regex::Regex;
@@ -452,7 +452,7 @@ fn is_refused_past_its_burst_and_let_back_in_as_the_minute_goes_on() {
     let limit = Limiter::new(60.0, 10.0, Arc::new(move || clock.load(Ordering::SeqCst)));
     let client = |ip: &str| {
         let mut headers = HeaderMap::new();
-        headers.insert("x-forwarded-for", format!("{ip}, 10.0.0.1").parse().unwrap());
+        headers.insert("x-forwarded-for", ip.parse().unwrap());
         pass::client(&headers, None)
     };
     let granted = (0..15).filter(|_| limit.allow(&client("1.2.3.4"))).count();
@@ -467,23 +467,83 @@ fn is_refused_past_its_burst_and_let_back_in_as_the_minute_goes_on() {
     assert_eq!((0..8).filter(|_| limit.allow(&client("1.2.3.4"))).count(), 5);
 }
 
-#[tokio::test]
-async fn refuses_past_a_clients_share_by_the_first_address_it_was_forwarded_for_with_retry_after() {
-    let state = Arc::new(Origin::default());
-    let at = origin(state).await.to_string();
+/// The client of a request whose X-Forwarded-For came as these header lines, on no connection known.
+fn forwarded(lines: &[&[u8]]) -> String {
+    let mut headers = HeaderMap::new();
+    for line in lines {
+        headers.append("x-forwarded-for", HeaderValue::from_bytes(line).unwrap());
+    }
+    pass::client(&headers, None)
+}
+
+#[test]
+fn a_client_is_the_last_address_it_was_forwarded_for_and_never_what_it_wrote_itself() {
+    // The load balancer adds the address it saw after whatever the caller wrote, on the caller's line or its own.
+    assert_eq!(forwarded(&[b"203.0.113.9"]), "203.0.113.9");
+    assert_eq!(forwarded(&[b"192.0.2.1, 10.0.0.1, 203.0.113.9"]), "203.0.113.9");
+    assert_eq!(forwarded(&[b"192.0.2.1", b"203.0.113.9"]), "203.0.113.9");
+    assert_eq!(forwarded(&[b"\xff\xfe, 203.0.113.9 , "]), "203.0.113.9");
+    // An IPv6 client is its /64, however it is spelled; an IPv4 address written as IPv6 is the IPv4 one.
+    assert_eq!(forwarded(&[b"192.0.2.1, 2001:db8:1:2:3:4:5:6"]), "2001:db8:1:2::/64");
+    assert_eq!(forwarded(&[b"2001:0db8:0001:0002::1"]), "2001:db8:1:2::/64");
+    assert_eq!(forwarded(&[b"::ffff:203.0.113.9"]), "203.0.113.9");
+    // An entry that is no address, 8 KB of it or a byte, is never the key, nor skipped for the one before it.
+    let long = "x".repeat(8192);
+    assert_eq!(forwarded(&[format!("{long}, 203.0.113.9").as_bytes()]), "203.0.113.9");
+    for last in [long.as_bytes(), b"unknown", b"203.0.113.9:80", b"\xff"] {
+        assert_eq!(forwarded(&[b"192.0.2.1", last]), "?");
+        assert_eq!(forwarded(&[last]), "?");
+    }
+    assert_eq!(forwarded(&[]), "?");
+    assert_eq!(forwarded(&[b" , "]), "?");
+}
+
+/// A pass-through of one file, its clock still, so that a client has `burst` requests and no more.
+async fn limited(burst: f64) -> impl Fn(String) -> reqwest::RequestBuilder {
+    let at = origin(Arc::new(Origin::default())).await.to_string();
     let routes = vec![route("/archive", &at, r"^/pub/sinclair/[^?#]+$", 4000, Duration::from_secs(5), "no-store")];
-    let base = front(routes, Some(Limiter::new(60.0, 2.0, still())), still(), Timers::default().timer(), Heard::default().say()).await;
-    let ask = |ip: &'static str| client().get(format!("{base}/archive/pub/sinclair/ok.tap")).header("x-forwarded-for", format!("{ip}, 10.0.0.1")).send();
-    assert_eq!(ask("1.2.3.4").await.unwrap().status(), 200);
-    assert_eq!(ask("1.2.3.4").await.unwrap().status(), 200);
-    let refused = ask("1.2.3.4").await.unwrap();
-    assert_eq!(refused.status(), 429);
-    assert_eq!(refused.headers()["retry-after"], "30");
-    assert_eq!(ask("5.6.7.8").await.unwrap().status(), 200);
-    // And what is not a GET or a HEAD is refused before it counts.
-    let posted = client().post(format!("{base}/archive/pub/sinclair/ok.tap")).send().await.unwrap();
-    assert_eq!(posted.status(), 405);
-    assert_eq!(posted.headers()["allow"], "GET, HEAD");
+    let base = front(routes, Some(Limiter::new(60.0, burst, still())), still(), Timers::default().timer(), Heard::default().say()).await;
+    move |forwarded| client().get(format!("{base}/archive/pub/sinclair/ok.tap")).header("x-forwarded-for", forwarded)
+}
+
+#[tokio::test]
+async fn refuses_past_a_clients_share_with_retry_after_however_many_addresses_it_makes_up() {
+    let ask = limited(3.0).await;
+    // A new made-up address each time, before the one the load balancer adds.
+    for i in 1..=3 {
+        assert_eq!(ask(format!("192.0.2.{i}, 203.0.113.9")).send().await.unwrap().status(), 200);
+    }
+    for i in 4..=9 {
+        let refused = ask(format!("192.0.2.{i}, 203.0.113.9")).send().await.unwrap();
+        assert_eq!(refused.status(), 429, "made-up address {i}");
+        assert_eq!(refused.headers()["retry-after"], "30");
+    }
+    // Another client is its own, whatever it says it is.
+    assert_eq!(ask("203.0.113.9, 198.51.100.2".into()).send().await.unwrap().status(), 200);
+}
+
+#[tokio::test]
+async fn a_client_forwarded_for_no_address_is_its_connections() {
+    let ask = limited(3.0).await;
+    // Each made-up entry is another, of 8 KB: all draw on the share of the connection they came by.
+    for i in 1..=3 {
+        assert_eq!(ask(format!("{i}{}", "x".repeat(8192))).send().await.unwrap().status(), 200);
+    }
+    assert_eq!(ask(format!("4{}", "x".repeat(8192))).send().await.unwrap().status(), 429);
+    assert_eq!(ask(String::new()).send().await.unwrap().status(), 429);
+    assert_eq!(ask("127.0.0.1".into()).send().await.unwrap().status(), 429);
+}
+
+#[tokio::test]
+async fn refuses_what_is_not_a_get_or_a_head_before_it_counts() {
+    let ask = limited(1.0).await;
+    let url = ask(String::new()).build().unwrap().url().clone();
+    for _ in 0..3 {
+        let posted = client().post(url.clone()).send().await.unwrap();
+        assert_eq!(posted.status(), 405);
+        assert_eq!(posted.headers()["allow"], "GET, HEAD");
+    }
+    assert_eq!(client().get(url).send().await.unwrap().status(), 200);
 }
 
 // --- With ZXInfo down: the ZXDB's own index ------------------------------------------------------------------------------

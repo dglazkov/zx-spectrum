@@ -19,6 +19,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::io;
+use std::net::{IpAddr, Ipv6Addr};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -264,13 +265,26 @@ impl Limiter {
     }
 }
 
-/// The client a request came from: the first address of X-Forwarded-For (the platform's load balancer puts it
-/// there), or the connection's.
+/// The client a request came from: the last entry of X-Forwarded-For, over all its lines, which the platform's load
+/// balancer adds, the one proxy in front (as crux's telemetry has it: its `TRUSTED_HOPS` is 1); whatever stands before
+/// it the caller wrote. A last entry that is no address is neither the client nor skipped for the one before it: the
+/// client is then the connection's address, as where nothing was forwarded; "?" where that is not known either.
 pub fn client(headers: &HeaderMap, peer: Option<&Peer>) -> String {
-    let forwarded = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).unwrap_or("");
-    match forwarded.split(',').next().map(str::trim).filter(|ip| !ip.is_empty()) {
-        Some(ip) => ip.to_string(),
-        None => peer.map_or("?".into(), |p| p.addr.ip().to_string()),
+    let lines = headers.get_all("x-forwarded-for").iter();
+    let last = lines.flat_map(|v| v.as_bytes().split(|&b| b == b',')).map(<[u8]>::trim_ascii).rfind(|entry| !entry.is_empty());
+    let forwarded = last.and_then(|entry| std::str::from_utf8(entry).ok()?.parse::<IpAddr>().ok());
+    forwarded.or(peer.map(|p| p.addr.ip())).map_or("?".into(), keyed)
+}
+
+/// The client an address is to the limit: an IPv4 address itself, also where it is written as IPv6; any other IPv6
+/// address its /64, as one subscriber is usually given a /64 and may send from any address of it.
+fn keyed(ip: IpAddr) -> String {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            format!("{}/64", Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        }
     }
 }
 

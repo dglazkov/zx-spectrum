@@ -704,8 +704,9 @@ compressed one would be wrong (the client then saw the connection cut: tested wi
 through carries `Content-Security-Policy: default-src 'none'; sandbox` and `nosniff`, so an HTML answer (the
 archive's 404 pages are HTML) opened on this origin runs nothing, and `Cross-Origin-Resource-Policy: same-origin`, so
 no other site's page takes it. The body streams as the client takes it, under the route's timeout for the whole exchange: a client that stops
-reading is let go of when the time is up, its connection closed (crux's `server::Peer`, at once rather than after crux's 30 s `STALL`), and the archive's connection with it. A client is allowed 120 requests a minute through (a burst of 60; by the first address of
-X-Forwarded-For), then 429. Other paths under those prefixes are 403; methods other than GET and HEAD 405; upstream
+reading is let go of when the time is up, its connection closed (crux's `server::Peer`, at once rather than after crux's 30 s `STALL`), and the archive's connection with it. A client is allowed 120 requests a minute through (a burst of 60), then 429; a client is
+the last address of X-Forwarded-For, which Cloud Run's load balancer adds (what stands before it the caller wrote, and may
+make up), an IPv6 one its /64, or the connection's address where the last entry is none. Other paths under those prefixes are 403; methods other than GET and HEAD 405; upstream
 failures 502, timeouts 504. No cross-origin isolation headers.
 
 **Where ZXInfo cannot answer, the ZXDB's own index does** (`src/zxdb.rs`; issue #7). On Oct 18 2026 api.zxinfo.dk
