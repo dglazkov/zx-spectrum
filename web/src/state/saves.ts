@@ -51,6 +51,17 @@ function done<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
+/**
+ * A write's transaction, through to storage. A request's success is not that: a full disk aborts the transaction as
+ * it commits, after its requests have succeeded. A request that fails aborts it too.
+ */
+function committed(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error('aborted'));
+  });
+}
+
 export class Saves {
   private db: Promise<IDBDatabase | null>;
   /** Where IndexedDB is not to be had, or refused a slot: the slots of this page only. */
@@ -128,24 +139,28 @@ export class Saves {
     return kept && (!stored || kept.savedAt > stored.savedAt) ? kept : stored;
   }
 
-  /** Keeps `slot` (and the game's tape, when there is one): true if it went to storage, false if only to memory. */
-  async put(slot: Slot, tape: SavedTape | null): Promise<boolean> {
+  /** One write, true once it is in storage: false where there is none, or it refused. */
+  private async write(name: 'slots' | 'tapes', value: Slot | SavedTape): Promise<boolean> {
     try {
-      const slots = await this.store('slots', 'readwrite');
-      if (slots) {
-        await done(slots.put(slot));
-        if (tape) {
-          const tapes = await this.store('tapes', 'readwrite');
-          if (tapes) await done(tapes.put(tape));
-        }
-        this.memory.delete(slot.id);
-        return true;
-      }
+      const store = await this.store(name, 'readwrite');
+      if (!store) return false;
+      store.put(value);
+      await committed(store.transaction);
+      return true;
     } catch {
-      // Kept in memory instead.
+      return false;
     }
-    this.memory.set(slot.id, slot);
-    if (tape) this.tapes.set(tape.game, tape);
+  }
+
+  /** Keeps `slot` (and the game's tape, when there is one): true if it went to storage, false if any only to memory. */
+  async put(slot: Slot, tape: SavedTape | null): Promise<boolean> {
+    // Memory follows the slot's own write at once, before the tape's: a later save of the slot may end meanwhile.
+    const kept = await this.write('slots', slot);
+    if (kept) this.memory.delete(slot.id);
+    else this.memory.set(slot.id, slot);
+    if (!tape) return kept;
+    if (kept && (await this.write('tapes', tape))) return true;
+    this.tapes.set(tape.game, tape);
     return false;
   }
 
@@ -162,14 +177,19 @@ export class Saves {
     return this.tapes.get(game) ?? null;
   }
 
-  async remove(game: string, slot: number): Promise<void> {
+  /** Empties a slot: true once it is gone, false if storage refused, and the slot is then as it was. */
+  async remove(game: string, slot: number): Promise<boolean> {
     const id = `${game}:${slot}`;
-    this.memory.delete(id);
     try {
       const store = await this.store('slots', 'readwrite');
-      if (store) await done(store.delete(id));
+      if (store) {
+        store.delete(id);
+        await committed(store.transaction);
+      }
     } catch {
-      // Gone from memory, at least.
+      return false;
     }
+    this.memory.delete(id);
+    return true;
   }
 }
