@@ -504,7 +504,7 @@ tape player even between edges (now cached).
 
 - **`tape`: bounds, and a shared tape.** `MAX_BLOCKS`, `MAX_PULSES`, a smaller `INFLATE_LIMIT` and TAP's empty blocks
   left out (docs/tape.md, Limits); `Player::new` takes an `Arc<Tape>` (a `Tape` still does), so that a recording is
-  held once. **`unzip`**: what `spectrum_files` extracts is 64 MB in all.
+  held once. **`unzip`**: what `spectrum_files` reads or extracts, the larger for each entry, is 64 MB in all.
 
 ## Decisions
 

@@ -42,12 +42,13 @@ const EXTRA_UNICODE_PATH: u16 = 0x7075;
 const FLAG_ENCRYPTED: u16 = 1 << 0;
 const FLAG_UTF8: u16 = 1 << 11;
 
-/// Entries larger than this are not extracted to be looked at by `spectrum_files` (a Spectrum file is far
-/// smaller; this is a manual's scan or a video someone zipped alongside).
+/// Entries larger than this, packed or extracted, are not extracted to be looked at by `spectrum_files` (a Spectrum
+/// file is far smaller; this is a manual's scan or a video someone zipped alongside).
 const LARGEST_TO_SNIFF: u64 = 64 << 20;
 
-/// And no more than this in all is extracted by `spectrum_files`: a few kilobytes of deflate can claim gigabytes
-/// across many entries, each under the limit above.
+/// And no more than this in all is read or extracted by `spectrum_files`, whichever of the two is more for each
+/// entry: a few kilobytes of deflate can claim gigabytes across many entries, each under the limit above, and
+/// thousands of entries can share a megabyte of deflate that comes out as nothing.
 const MOST_TO_SNIFF: u64 = 64 << 20;
 
 /// Whether `data` begins as a ZIP archive does: with a local file header, or the end record of an empty archive.
@@ -358,18 +359,22 @@ impl<'a> Archive<'a> {
     /// file whose name lies, or that has no extension, is still found; and from its name where the content
     /// cannot tell (`classify`). Directories, a Mac's resource forks, and files of no Spectrum kind (the
     /// inlay's scan, the instructions) are left out. An entry whose name says it is a Spectrum file but which
-    /// is damaged or encrypted is an error, rather than quietly missing.
+    /// is damaged or encrypted is an error, rather than quietly missing. It stops at 64 MB of work in all: an entry
+    /// that would take what is read and extracted past that, and those after it, are left out.
     pub fn spectrum_files(&self) -> Result<Vec<SpectrumFile>, Error> {
         let mut files = Vec::new();
-        let mut extracted = 0u64;
+        let mut worked = 0u64;
         for (index, entry) in self.entries.iter().enumerate() {
-            if entry.is_dir() || entry.is_junk() || entry.size > LARGEST_TO_SNIFF {
+            // What the entry takes to look at: the bytes read or the bytes that come out, whichever is more. A Zip64
+            // entry can claim any compressed size, but no more than the archive is there to be read.
+            let work = entry.size.max(entry.compressed_size.min(self.data.len() as u64));
+            if entry.is_dir() || entry.is_junk() || work > LARGEST_TO_SNIFF {
                 continue;
             }
-            if extracted + entry.size > MOST_TO_SNIFF {
+            if worked + work > MOST_TO_SNIFF {
                 break;
             }
-            extracted += entry.size;
+            worked += work;
             let named = Kind::from_name(&entry.name).is_some();
             match self.extract(entry) {
                 Ok(data) => {
