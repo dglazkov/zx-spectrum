@@ -1,8 +1,10 @@
 // Rick Dangerous (Firebird, 1989; Core Design): its play card. The words are ours, from the instructions (Spectrum
 // Computing keeps them as text) and the game on this machine, from the original tape on a 128K. The menu is 1 KEYBOARD,
-// 2 KEMPSTON, 3 CURSOR, 4 SINCLAIR and PRESS FIRE TO START. On this machine ENTER starts it (the Kempston's fire did
-// not), and the game then stops at its first story screen (SOUTH AMERICA) without going on to play, whatever is
-// pressed: web/tests/wasm/games/rick-dangerous.spec.ts keeps its check skipped until that is understood.
+// 2 KEMPSTON, 3 CURSOR, 4 SINCLAIR and PRESS FIRE TO START, but 2 can never work: this tape's joystick routine (at
+// $A19F) lacks its IN A,($1F), so it never reads the Kempston's port (the later Erbe, IBSA and MCM tapes do). So the
+// card has the player choose 1 and puts the page's arrows and fire on the game's own keys: Z and X walk, O jumps, K
+// ducks, and ENTER is fire, which also starts the game and goes on from the story of the level
+// (web/tests/wasm/games/rick-dangerous.spec.ts).
 
 import { byHand } from '../card';
 import type { CardWords, GameCard } from '../card';
@@ -31,12 +33,13 @@ export const card: GameCard = {
     { key: 'P', does: 'Pause on and off' },
     { key: 'Q', does: 'Give up: back to the start' },
   ],
-  joystick: true,
+  joystick: false,
+  keymap: { LEFT: 'Z', RIGHT: 'X', UP: 'O', DOWN: 'K', FIRE: 'ENTER' },
   model: '128k',
   start: byHand([
     {
-      text: 'At the menu press 2 for the Kempston joystick (the arrow keys and Left Alt, a gamepad, or the touch pad), or 1 for the keyboard.',
-      keys: ['2', '1'],
+      text: 'At the menu press 1 for the keyboard. The arrow keys and Left Alt (or a gamepad, or the touch pad) press the game’s own keys for you.',
+      keys: ['1'],
     },
     { text: 'Press ENTER to start (the screen says fire), and again to go on from the story of the level.', keys: ['ENTER'] },
   ]),
@@ -67,8 +70,8 @@ export const ru: CardWords = {
   'Light and drop dynamite': 'Поджечь и положить динамит',
   'Pause on and off': 'Поставить или снять паузу',
   'Give up: back to the start': 'Прервать игру: обратно в начало',
-  'At the menu press 2 for the Kempston joystick (the arrow keys and Left Alt, a gamepad, or the touch pad), or 1 for the keyboard.':
-    'В меню нажмите 2, чтобы играть джойстиком Kempston (стрелки и левый Alt, геймпад или экранная крестовина), или 1 — чтобы играть на клавиатуре.',
+  'At the menu press 1 for the keyboard. The arrow keys and Left Alt (or a gamepad, or the touch pad) press the game’s own keys for you.':
+    'В меню нажмите 1, чтобы играть на клавиатуре. Стрелки и левый Alt (или геймпад, или экранная крестовина) нажимают за вас клавиши самой игры.',
   'Press ENTER to start (the screen says fire), and again to go on from the story of the level.':
     'Нажмите ENTER, чтобы начать (хотя на экране просят нажать «огонь»), и ещё раз, чтобы от рассказа об уровне перейти к игре.',
   'The instructions, as text (Spectrum Computing)': 'Инструкция, текстом (Spectrum Computing)',

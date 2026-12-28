@@ -1,9 +1,10 @@
 // Rick Dangerous's play card (src/library/games/rick-dangerous.ts), held to the game on the WebAssembly machine: its tape loaded as
-// the page loads it, played to its end, and the card's steps followed by hand; then the joystick moves the player.
-// Frames are counted; nothing reads a clock.
+// the page loads it, played to its end, and the card's steps followed by hand; then every key the card puts the page's
+// arrows and fire on moves Rick. Frames are counted; nothing reads a clock.
 
 import { describe, expect, it } from 'vitest';
 import type { WasmEmulator } from '../../../src/emulator/wasm';
+import type { Pad } from '../../../src/library/card';
 import { card } from '../../../src/library/games/rick-dangerous';
 import { chord, fixture, loadGame, responds, run, runUntil } from './helpers';
 
@@ -22,11 +23,16 @@ async function loaded(): Promise<WasmEmulator> {
 }
 
 describe.skipIf(!tape)('Rick Dangerous’s card', () => {
-  it.skip('2 for the Kempston, ENTER to start and to go on from the story: the joystick moves Rick (skipped: on this machine the game stops at its first story screen (SOUTH AMERICA) and never reaches play, whatever is pressed)', async () => {
+  it('1 for the keyboard, ENTER to start and to go on from the story: left, right, up, down, and fire with up each move Rick by the card’s key map', async () => {
     const e = await loaded();
-    chord(e, ['2'], 6, 40);
-    chord(e, ['ENTER'], 6, 300);
-    chord(e, ['ENTER'], 6, 600);
-    expect(responds(e, { pad: ['RIGHT'] })).toBeGreaterThan(10);
+    const [menu, go] = card.start.steps.map((s) => s.keys);
+    chord(e, menu, 6, 40);
+    chord(e, go, 6, 300);
+    chord(e, go, 6, 600);
+    const moves = (...pad: Pad[]) => responds(e, { keys: pad.map((p) => card.keymap![p]!) });
+    for (const pad of ['LEFT', 'RIGHT', 'UP', 'DOWN'] as const) expect(moves(pad), pad).toBeGreaterThan(10);
+    expect(moves('FIRE', 'UP'), 'FIRE and UP').toBeGreaterThan(10);
+    // Fire with up shoots, where up alone jumps: the fire key is read too.
+    expect(moves('FIRE', 'UP'), 'FIRE and UP, against UP alone').not.toBe(moves('UP'));
   });
 });
