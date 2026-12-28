@@ -88,7 +88,7 @@ web/
   tests/zxdb-dump.spec.mjs     the index of the real dump (vitest.zxdb.config.ts)
 ```
 
-Commands (in `web/`, after `npm install`, and in `crux/chrome/`, for what starts Chrome): `npm run dev` (builds the module if it is missing or stale, then Vite at
+Commands (in `web/`, after `sh ready.sh`, which installs its packages where they are missing or package-lock.json changed, and in `crux/chrome/`, for what starts Chrome): `npm run dev` (builds the module if it is missing or stale, then Vite at
 :5173), `npm run build` (the same, into `dist/`), `npm start` (the server on `dist/`, PORT or 8080), `npm run test:unit`,
 `npm run test:wasm`, `nerd test web-page [words]`, `npx tsx tests/shot.mjs [--phone] [--dpr 2] [--file tape.tzx]
 [--frames N] [--eval js] [--settings json] [--full]` (a picture into `out/`), `npx tsx tools/pictures.mjs [desktop]

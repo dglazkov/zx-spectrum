@@ -65,6 +65,18 @@ run = "CARGO_TARGET_DIR=target/app cargo test -q --locked -p app"
 covers = ["crates/app/**", "crux/server/**", "crux/telemetry/**", "crux/widget/**", "crux/load/**", "crux/usage/Cargo.toml", "crux/usage/src/**", "crux/usage/nerd-usage.js", "!crux/**/*.md", "usage.json", "web/tests/fixtures/zxinfo/search-saboteur.json", "Cargo.toml", "Cargo.lock"]
 limit = "3m"
 
+# The page's packages (web/node_modules), which every test below that runs in web/ needs: installed once, ahead of them,
+# in a clone that has none, and again only where the lock changed (web/ready.sh: npm ci under a lock). It is above wasm,
+# the first of them, as a test waits only for what is before it here.
+# Each of them names what it leaves, node_modules/.package-lock.sha256, in its `inputs`: so nerd keeps web-part's pass to
+# the clone it installed in, where a pass from another clone would skip it and leave this one with no packages.
+[[test]]
+name = "web-part"
+run = "sh web/ready.sh"
+covers = ["web/ready.sh", "web/package.json", "web/package-lock.json"]
+before = true
+limit = "1m"
+
 # The machine as the browser runs it (crates/wasm, docs/web.md): its C interface natively (every call, its errors and
 # its JSON), then the WebAssembly build itself in Node through the page's wrapper (web/tests/wasm/): the same frames
 # as the native build (examples/digest.rs, Saboteur's tape among them), the contention tables a release build once got
@@ -78,6 +90,7 @@ limit = "3m"
 name = "wasm"
 run = "node web/tests/wasm/run.mjs"
 covers = ["crates/wasm/**", "crates/spectrum/src/**", "crates/z80/src/**", "crates/audio/src/**", "crates/ay/src/**", "crates/tape/src/**", "crates/snapshot/src/**", "crates/unzip/src/**", "roms/*.rom", "Cargo.toml", "Cargo.lock", "scripts/build-wasm.sh", "scripts/fixture", "crux/wasm/Cargo.toml", "crux/wasm/src/**", "web/src/emulator/wasm.ts", "web/src/emulator/emulator.ts", "web/src/i18n/i18n.ts", "web/tests/wasm/run.mjs", "web/tests/wasm/wasm.spec.ts", "web/tests/nerd-reporter.mjs", "web/vitest.wasm.config.ts", "fixtures.txt"]
+inputs = ["web/node_modules/.package-lock.sha256"]
 limit = "3m"
 
 # The page (web/, docs/web.md): its TypeScript checked whole, in a second or two.
@@ -91,12 +104,14 @@ limit = "3m"
 name = "cards"
 run = "node web/tests/wasm/cards.mjs"
 covers = ["web/src/library/card.ts", "web/src/library/start.ts", "web/src/library/choose.ts", "web/src/library/zxinfo.ts", "web/src/library/featured.json", "web/src/library/games/*.ts", "!web/src/library/games/index.ts", "web/src/emulator/wasm.ts", "web/src/emulator/emulator.ts", "web/src/emulator/keys.ts", "web/src/i18n/i18n.ts", "web/tests/wasm/games/**", "web/tests/wasm/cards.mjs", "web/tests/wasm/cards-collect.mjs", "web/tests/nerd-reporter.mjs", "web/vitest.cards.config.ts", "crates/spectrum/src/**", "crates/z80/src/**", "crates/tape/src/**", "crates/wasm/src/**", "scripts/build-wasm.sh", "scripts/fixture", "crux/wasm/src/**", "crux/wasm/Cargo.toml", "fixtures.txt"]
+inputs = ["web/node_modules/.package-lock.sha256"]
 limit = "4m"
 
 [[test]]
 name = "web-types"
 run = "cd web && npm run --silent typecheck"
 covers = ["web/src/**", "web/tsconfig.json", "web/vite.config.ts", "web/app.d.mts", "web/package.json", "web/package-lock.json"]
+inputs = ["web/node_modules/.package-lock.sha256"]
 limit = "1m"
 
 # The page's parts without a browser (Vitest): the key mappings and the ROM-paced typing (against a model of the
@@ -108,6 +123,7 @@ limit = "1m"
 name = "web-unit"
 run = "cd web && npm run --silent test:unit"
 covers = ["web/src/**", "web/tests/*.test.mjs", "web/tests/fixtures/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "crates/app/tests/zxdb-index.txt", "web/vite.config.ts", "web/package-lock.json", "roms/48.rom"]
+inputs = ["web/node_modules/.package-lock.sha256"]
 limit = "1m"
 
 # The ZXDB's own index, which the server answers from where ZXInfo cannot, built from the real dump the image is built
@@ -117,6 +133,7 @@ limit = "1m"
 name = "zxdb-dump"
 run = "cd web && node_modules/.bin/vitest run -c vitest.zxdb.config.ts"
 covers = ["web/tools/zxdb-index.mjs", "web/zxdb.mjs", "crates/app/src/zxdb.rs", "crates/app/src/main.rs", "web/app.mjs", "web/tests/zxdb-dump.spec.mjs", "web/vitest.zxdb.config.ts", "web/src/library/choose.ts", "web/src/library/zxinfo.ts", "web/src/library/featured.json", "fixtures.txt"]
+inputs = ["web/node_modules/.package-lock.sha256"]
 limit = "2m"
 
 # crux's part chrome has a node_modules of its own, for what follows: readied once, ahead of them, as ready.sh runs
@@ -157,7 +174,7 @@ limit = "1m"
 name = "web-page"
 run = "cd web && sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/run.mjs page"
 covers = ["web/src/**", "!web/src/**/*.test.ts", "web/index.html", "web/public/**", "web/tests/run.mjs", "web/tests/harness.mjs", "web/tests/page/**", "crux/chrome/**", "!crux/chrome/standin/**", "!crux/chrome/*.test.mts", "web/tests/fixtures/**", "web/vite.config.ts", "web/app.mjs", "crates/app/**", "crux/server/**", "crux/telemetry/**", "crux/widget/**", "crux/load/**", "crux/usage/Cargo.toml", "crux/usage/src/**", "crux/usage/nerd-usage.js", "usage.json", "crux/wasm/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "web/package-lock.json", "roms/**", "crates/wasm/src/**", "crates/wasm/Cargo.toml", "crates/spectrum/src/**", "crates/z80/src/**", "crates/audio/src/**", "crates/ay/src/**", "crates/tape/src/**", "crates/snapshot/src/**", "crates/unzip/src/**", "Cargo.toml", "Cargo.lock", "scripts/build-wasm.sh", "fixtures.txt", "!web/src/how/**", "!web/src/fonts/plex-mono-*", "!web/src/fonts/*.txt", "!crates/**/tests.rs", "!crux/**/tests/**", "!crux/**/tests.rs", "!crux/**/examples/**", "!crux/**/*.test.mts", "!crux/chrome/dies.mts", "!crux/chrome/report.mjs", "!crux/**/Dockerfile.*", "!crux/**/*.md"]
-inputs = ["web/src/emulator/zx.wasm"]
+inputs = ["web/node_modules/.package-lock.sha256", "web/src/emulator/zx.wasm"]
 limit = "3m"
 
 # What the page counts of what people do on it (usage.json, on crux's part usage), in a reader's Chrome, as the script
@@ -186,7 +203,7 @@ limit = "2m"
 name = "web-build"
 run = "cd web && sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/build.mjs"
 covers = ["web/src/**", "!web/src/**/*.test.ts", "web/index.html", "web/how.html", "web/public/**", "web/vite.config.ts", "web/tsconfig.json", "web/app.mjs", "crates/app/**", "!crates/app/tests/**", "crux/server/**", "crux/telemetry/**", "crux/widget/**", "crux/load/**", "!crux/load/load.ts", "crux/usage/Cargo.toml", "crux/usage/src/**", "crux/usage/nerd-usage.js", "usage.json", "crux/wasm/**", "!crux/**/tests/**", "!crux/**/tests.rs", "!crux/**/examples/**", "!crux/**/*.test.mts", "!crux/**/Dockerfile.*", "!crux/**/*.md", "web/package.json", "web/package-lock.json", "web/tests/build.mjs", "web/tests/smoke.mjs", "crux/chrome/launch.ts", "crux/chrome/package.json", "crux/chrome/package-lock.json", "crux/chrome/ready.sh", "roms/**", "scripts/build-wasm.sh", "Cargo.toml", "Cargo.lock"]
-inputs = ["web/src/emulator/zx.wasm"]
+inputs = ["web/node_modules/.package-lock.sha256", "web/src/emulator/zx.wasm"]
 limit = "2m"
 
 # The machine (crates/spectrum) and zx (crates/cli), on programs the tests build and the ROMs alone: every model

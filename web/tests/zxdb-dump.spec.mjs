@@ -31,13 +31,19 @@ describe.skipIf(!dump)('the index of the real dump', () => {
   const dir = mkdtempSync(join(tmpdir(), 'zxdb-dump-'));
   let made;
   let index;
+  let app;
+  // The server compiled, which in a fresh clone is all of it, minutes on a busy machine: held to nerd's limit for the
+  // test, which allows for the wait for a CPU, and to none of vitest's (0), which is the wall clock's.
+  beforeAll(() => {
+    app = buildApp();
+  }, 0);
   beforeAll(async () => {
     made = await buildFile(dump, join(dir, 'index.txt.gz'), 'the fixture');
     index = readIndex(join(dir, 'index.txt.gz'));
   });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   const get = (id) => JSON.parse(entry(index, id)?.toString() ?? 'null');
-  const find = (q) => JSON.parse(execFileSync(buildApp(), ['zxdb', join(dir, 'index.txt.gz'), `/search?${q}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+  const find = (q) => JSON.parse(execFileSync(app, ['zxdb', join(dir, 'index.txt.gz'), `/search?${q}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
 
   it('has the Spectrum’s software, small enough to ship: 36,539 entries in 2.4 MB at commit 0a634a1', () => {
     console.log(`  ${JSON.stringify(made)}`);
