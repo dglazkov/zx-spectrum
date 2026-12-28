@@ -404,6 +404,17 @@ export function cannotTab(suite: Options, group: Pick<Options, "context" | "view
   return said ? "its group is on a tab, of a context Chrome made, which takes no context or viewport: say it to the page" : null;
 }
 
+/** Why a group whose parts share one page cannot have a part that says its own context or covers, where one does: the page
+ * has one context, and all its parts run together. Each such part is named, so that all are mended at once (crux#860). */
+export function cannotShare(suite: Pick<Options, "each">, group: Pick<Group, "name" | "each"> & { parts: Pick<Part, "title" | "context" | "covers">[] }): string | null {
+  if (group.each ?? suite.each) return null;
+  const refused = (["context", "covers"] as const).flatMap((what) => {
+    const parts = group.parts.filter((p) => p[what]);
+    return parts.length ? [`a part says its ${what}, and its group shares one page: say \`each\``, ...parts.map((p) => `    ${group.name} › ${p.title}`)] : [];
+  });
+  return refused.length ? refused.join("\n") : null;
+}
+
 /** How many times each file has been imported by `load`: a module is evaluated once, at its first import, so a file read
  * again is imported afresh, under a query, and makes its groups again as it is now (crux#599). */
 const imported = new Map<string, number>();
@@ -447,14 +458,12 @@ async function loadAlone(name: string, dir: string, root: string, defaults: Opti
     reading = null;
     registered.length = 0;
   }
+  const faults: string[] = [];
   for (const [i, g] of groups.entries()) {
     if (groups.findIndex((other) => other.name === g.name) !== i) throw new Error(`${g.file}: two groups called "${g.name}"`);
-    const shares = !(g.each ?? options.each);
-    if (shares && g.parts.some((p) => p.context)) throw new Error(`${g.file}: a part says its context, and its group shares one page: say \`each\``);
-    if (shares && g.parts.some((p) => p.covers)) throw new Error(`${g.file}: a part says its covers, and its group shares one page: say \`each\``);
-    const refused = (g.tab ?? options.tab) && cannotTab(options, g);
-    if (refused) throw new Error(`${g.file}: ${refused}`);
+    for (const refused of [cannotShare(options, g), (g.tab ?? options.tab) && cannotTab(options, g)]) if (refused) faults.push(`${g.file}: ${refused}`);
   }
+  if (faults.length) throw new Error(faults.join("\n"));
   const shared = [...(options.shared ?? []), fromRoot(join(dir, "suite.mjs")), ...runsOn.map((f) => fromRoot(join(import.meta.dirname, f))), fromRoot(runner)];
   const sampled = sampling().map((f) => fromRoot(join(import.meta.dirname, f)));
   return { ...options, name, dir, shared, sampled, part: fromRoot(import.meta.dirname), groups };

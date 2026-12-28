@@ -7,7 +7,7 @@
 //!   each with a button of its own, and an element whose shadow root holds another and a knob, in a shadow root of its
 //!   own.
 //!
-//! `cargo run -p usage --example page`, and it says where it listens.
+//! `cargo run -p usage --example usage_page`, and it says where it listens.
 
 use std::sync::Arc;
 

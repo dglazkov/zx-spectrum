@@ -21,7 +21,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import { granular as coarseCases, harnessRuns, partFiles, reader, type Shared, told } from "./touches.mts";
 import { keeping, seen, wall } from "./time.ts";
-import { cannotTab, chooseGroups, sampling, claimable, coarse, counted, covered, firstFrame, FURTHEST, held, Inconclusive, longestFirst, NEAR, ordered, ranOn, reach, RealTime, runsOn, Skip, type Span, STALLED, STRETCH, standsFor, TOGETHER, took, verdict, vite, within, worst, readSuite, type Suite, flags, runnerArgs } from "./harness.ts";
+import { cannotShare, cannotTab, chooseGroups, sampling, claimable, coarse, counted, covered, firstFrame, FURTHEST, held, Inconclusive, longestFirst, NEAR, ordered, ranOn, reach, RealTime, runsOn, Skip, type Span, STALLED, STRETCH, standsFor, TOGETHER, took, verdict, vite, within, worst, readSuite, type Suite, flags, runnerArgs } from "./harness.ts";
 
 // Held as the file is read, each with what it claims, and run side by side at its end: node:test goes one at a time but in
 // a suite that says otherwise. To run one case, give node its name outside nerd, where NERD_CHANGED narrows nothing:
@@ -1129,7 +1129,7 @@ test("a part's covers hold in a suite that goes each, and words and nothing chan
   assert.deepEqual((await stand(["apartall", "says none"], { NERD_CHANGED: "src/mine.ts\n" })).outcomes, { "suite's › says its own": "skipped", "suite's › says none": "passed" });
 });
 
-test("a part that says its covers in a group that shares a page is refused, not run with the rest", ["standin/tests/together", "standin/tests/together-each"], async () => {
+test("a part that says its covers in a group that shares a page is refused, not run with the rest", ["standin/tests/together", "standin/tests/together-each", "cannotShare"], async () => {
   for (const suite of ["together", "together-each"]) {
     const { code, out, parts } = await stand([suite], { NERD_CHANGED: "src/mine.ts\n" });
     assert.notEqual(code, 0, suite);
@@ -1614,7 +1614,7 @@ test("readSuite gives the groups and parts --list prints, starting nothing, and 
   assert.deepEqual(chooseGroups(apart, ["src/wide/a.ts"]).chosen.map(({ group, parts }) => [group.name, parts.map((p) => p.title)]), [["wide", ["says its own"]]]);
 });
 
-test("readSuite refuses what run refuses, leaves nothing for the next read, and reads a file as it is now (crux#599)", ["standin/tests/together", "standin/tests/together-each", "readSuite"], async () => {
+test("readSuite refuses what run refuses, leaves nothing for the next read, and reads a file as it is now (crux#599)", ["standin/tests/together", "standin/tests/together-each", "readSuite", "cannotShare", "cannotTab"], async () => {
   const [{ mkdirSync }, { pathToFileURL }] = await Promise.all([import("node:fs"), import("node:url")]);
   const at = { root: join(here, "standin"), tests: join(here, "standin/tests") };
   for (const name of ["together", "together-each"]) await assert.rejects(readSuite(at, name), /shares\.mjs: a part says its covers, and its group shares one page: say `each`/, name);
@@ -1635,6 +1635,11 @@ test("readSuite refuses what run refuses, leaves nothing for the next read, and 
   assert.deepEqual(await names(), [["one", ["src/one", "tests/changes/groups.mjs"], ["a"]]], "the half-read file's group is not this read's");
   groups('group("two", { why: "a stand-in\'s", covers: ["src/two"] })("b", () => {});');
   assert.deepEqual(await names(), [["two", ["src/two", "tests/changes/groups.mjs"], ["b"]]]);
+  // Every group that cannot be as it says is said in the one refusal, each part of it by name, and one that can be is not (crux#860).
+  groups('for (const name of ["one", "two"]) {\n  const test = group(name, { why: "a stand-in\'s" });\n  test("a", { covers: ["src/a"] }, () => {});\n  test("b", () => {});\n  test("c", { covers: ["src/c"] }, () => {});\n}\ngroup("tab", { why: "a stand-in\'s", tab: true })("d", () => {});\ngroup("fine", { why: "a stand-in\'s", each: true })("e", { covers: ["src/e"] }, () => {});');
+  const file = join(dir, "groups.mjs");
+  const shares = (name: string) => `${file}: a part says its covers, and its group shares one page: say \`each\`\n    ${name} › a\n    ${name} › c`;
+  await assert.rejects(readSuite({ root, tests: join(root, "tests") }, "changes"), { message: `${shares("one")}\n${shares("two")}\n${file}: its group is on a tab, which only a reader's Chrome has: say \`chrome: { reader: true }\`` });
   await assert.rejects(readSuite({ root, tests: join(root, "tests"), runner: join(root, "elsewhere.mjs") }, "changes"), /elsewhere\.mjs is not there/);
 });
 
@@ -1826,9 +1831,9 @@ test("chooseGroups: the harness's own code runs one part of each group, the same
   assert.equal(chooseGroups({ shared: suite.shared, groups: suite.groups }, ["crux/chrome/harness.ts"]).chosen.flatMap((c) => c.parts).length, 18, "a suite that says nothing sampled runs all");
 });
 
-// What harness.ts exported on Dec 17, 2026, before it was split (crux#615): a product imports each from it, so none goes.
+// What harness.ts exported on Dec 17, 2026, before it was split (crux#615), and since: a product imports each from it, so none goes.
 const EXPORTED = {
-  values: ["FURTHEST", "Inconclusive", "NEAR", "Overran", "RealTime", "STALLED", "STRETCH", "Skip", "TOGETHER", "cannotTab", "chooseGroups", "claimable", "coarse", "counted", "covered", "current", "delayed", "firstFrame", "flags", "group", "held", "inTime", "longestFirst", "ordered", "pause", "ranOn", "reach", "readSuite", "run", "runnerArgs", "runsOn", "sampling", "standsFor", "took", "verdict", "vite", "within", "worst"],
+  values: ["FURTHEST", "Inconclusive", "NEAR", "Overran", "RealTime", "STALLED", "STRETCH", "Skip", "TOGETHER", "cannotShare", "cannotTab", "chooseGroups", "claimable", "coarse", "counted", "covered", "current", "delayed", "firstFrame", "flags", "group", "held", "inTime", "longestFirst", "ordered", "pause", "ranOn", "reach", "readSuite", "run", "runnerArgs", "runsOn", "sampling", "standsFor", "took", "verdict", "vite", "within", "worst"],
   types: ["Chosen", "Group", "Here", "Late", "Options", "Part", "Recording", "RunnerArgs", "Span", "Suite"],
 };
 
@@ -1925,6 +1930,20 @@ test("cannotTab: what a tab cannot be", [], () => {
   ] satisfies Parameters<typeof cannotTab>[]) {
     assert.match(cannotTab(suite, of)!, /takes no context or viewport/);
   }
+});
+
+test("cannotShare: each part that says its own context or covers where its group shares one page, by name (crux#860)", [], () => {
+  const own = [{ title: "none" }, { title: "covers", covers: ["src/a.ts"] }, { title: "covers nothing", covers: [] }, { title: "context", context: {} }];
+  const says = (what: string) => `a part says its ${what}, and its group shares one page: say \`each\``;
+  const both = [says("context"), "    deck › context", says("covers"), "    deck › covers", "    deck › covers nothing"].join("\n");
+  for (const suite of [undefined, false, true])
+    for (const each of [undefined, false, true]) {
+      const said = (parts: typeof own) => cannotShare({ each: suite }, { name: "deck", each, parts });
+      const shares = !(each ?? suite);
+      assert.equal(said(own), shares ? both : null, `suite ${suite}, group ${each}`);
+      assert.equal(said(own.slice(0, 2)), shares ? `${says("covers")}\n    deck › covers` : null, `covers alone: suite ${suite}, group ${each}`);
+      assert.equal(said(own.slice(0, 1)), null, "a part that says neither");
+    }
 });
 
 test("covered: as nerd.toml's", ["glob", "made", "compiled"], () => {

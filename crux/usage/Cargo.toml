@@ -19,7 +19,7 @@ serde_json = "1"
 server = { workspace = true }
 
 [dev-dependencies]
-# The page usage.test.mts opens in Chrome (examples/page.rs): served by the part server, sending to the part telemetry.
+# The page usage.test.mts opens in Chrome (examples/usage_page.rs): served by the part server, sending to the part telemetry.
 axum = { version = "0.8", default-features = false }
 telemetry = { workspace = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

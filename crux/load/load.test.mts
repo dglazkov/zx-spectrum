@@ -1,5 +1,5 @@
 // The part load in Chrome, headless (crux#8): nerd-load.js is what load.ts builds to; and each load of the pages of
-// examples/page.rs, served by the part server and sending to the part telemetry, sends what it measured, once, as one
+// examples/load_page.rs, served by the part server and sending to the part telemetry, sends what it measured, once, as one
 // request as the page is first hidden, and arrives whole, a telemetry line each, though the tab is closed the moment
 // it is hidden, as `nerd look` closes it (blog's lost some of theirs so, one request each, on Oct 23). Each load, as a
 // desktop and as a phone (touch emulated): each name once, of its kind, its own field alone; ready no earlier than
@@ -14,7 +14,7 @@
 // Chrome's first context, where a tab is hidden as a reader's is, and automation's are that same Chrome, told so.
 //
 // sh ../chrome/ready.sh, then: CHROME=... ../chrome/node_modules/.bin/tsx load.test.mts   (from anywhere: it runs
-// `cargo run -p load --example page` in its directory, and installs the part's esbuild by ready.sh)
+// `cargo run -p load --example load_page` in its directory, and installs the part's esbuild by ready.sh)
 // Prints what it checked and exits 0 where all is so; else says what was not, and exits 1.
 
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
@@ -49,7 +49,7 @@ let deadline: NodeJS.Timeout | undefined;
 }
 
 // The pages' server, and the telemetry lines it prints, as they come.
-server = spawn("cargo", ["run", "--locked", "-q", "-p", "load", "--example", "page"], {
+server = spawn("cargo", ["run", "--locked", "-q", "-p", "load", "--example", "load_page"], {
   cwd: here,
   env: { ...process.env, PORT: "0" },
   stdio: ["ignore", "pipe", "inherit"],

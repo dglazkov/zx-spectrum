@@ -1,5 +1,5 @@
 // The part usage in Chrome as a reader (crux#761): nerd-usage.js is what usage.ts and reach.ts build to; and what the pages of
-// examples/page.rs count as people use them, judged by the lines the part telemetry prints for them, as nerd reads
+// examples/usage_page.rs count as people use them, judged by the lines the part telemetry prints for them, as nerd reads
 // them: each way a probe goes off, inside a shadow root too, and each way it counts; the visit and the browser on each
 // line, and which time zones ask for one; how the events gather, and that a page hidden loses none; and what is read to
 // its end, and what isn't (crux#770). And the helper a
@@ -11,7 +11,7 @@
 // claims are what it is there to test: files, by their paths from here, and declarations of the two.
 //
 // sh ../chrome/ready.sh, then: CHROME=... ../chrome/node_modules/.bin/tsx --test usage.test.mts   (from anywhere: it runs
-// `cargo run -p usage --example page` in its directory, and installs the part's esbuild by ready.sh)
+// `cargo run -p usage --example usage_page` in its directory, and installs the part's esbuild by ready.sh)
 
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
@@ -72,7 +72,7 @@ async function launch(options?: Parameters<typeof starting>[0]): Promise<Browser
 
 /** Starts what serves the pages, and Chrome. */
 async function starts() {
-  server = spawn("cargo", ["run", "--locked", "-q", "-p", "usage", "--example", "page"], {
+  server = spawn("cargo", ["run", "--locked", "-q", "-p", "usage", "--example", "usage_page"], {
     cwd: here,
     env: { ...process.env, PORT: "0" },
     stdio: ["ignore", "pipe", "pipe"],

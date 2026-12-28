@@ -18,7 +18,7 @@ ring = "0.17"
 server = { workspace = true }
 
 [dev-dependencies]
-# The page load.test.ts loads in Chrome (examples/page.rs): served by the part server, sending to the part
+# The page load.test.ts loads in Chrome (examples/load_page.rs): served by the part server, sending to the part
 # telemetry, where the product's workspace says it is.
 telemetry = { workspace = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

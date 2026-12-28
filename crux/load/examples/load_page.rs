@@ -6,7 +6,7 @@
 //! - `/app/`, built by script: it loads [`load::file`], and its own `/app.js` shows its view a few frames later, and
 //!   calls `nerdLoad.ready("app")`.
 //!
-//! `cargo run -p load --example page`, and it says where it listens.
+//! `cargo run -p load --example load_page`, and it says where it listens.
 
 use std::sync::Arc;
 
