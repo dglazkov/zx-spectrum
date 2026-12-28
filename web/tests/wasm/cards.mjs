@@ -6,7 +6,7 @@
 // only those (NERD_CHANGED, #41). What every spec stands on is shared and runs every one (SHARED, below: the machine and
 // its C interface, the page's wrapper, the build, helpers.ts and all it imports), and so does a file no spec claims.
 // fixtures.txt is read for what changed in it (NERD_BASE): the specs whose tapes' lines changed, and none for a line
-// no spec names. The module is built only where a spec runs. The rest are reported skipped.
+// no spec names. The module is built only where a spec that loads it runs (loadsModule, #51). The rest are reported skipped.
 //
 // The test holds itself to that before anything is built, as crux's harness holds a suite `granular` (crux#168) and
 // run.mjs holds wasm (#40): every file of its covers in nerd.toml shared, read for its change, or claimed, and none but
@@ -109,6 +109,12 @@ export function closure(file) {
 /** The fixtures a spec names, by fixture('NAME'). */
 export function fixturesOf(source) {
   return [...source.matchAll(/\bfixture\((['"])([^'"]+)\1\)/g)].map((m) => m[2]);
+}
+
+/** Whether a spec loads the module: it, or a file it imports, all the way down, names a .wasm file (helpers.ts reads it,
+ * and the page's wrapper imports it). One that only speaks of it is taken to load it, which builds where it need not. */
+export function loadsModule(spec) {
+  return closure(spec).some((f) => /\.wasm\b/.test(readFileSync(join(repository, f), 'utf8')));
 }
 
 /** The specs, each with what it claims and the fixtures it names; and what is shared. */
@@ -277,7 +283,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   for (const { part, file } of collected) if (!runs.has(file)) report({ part, seconds: 0, outcome: 'skipped' });
   if (!chosen.length) process.exit(0);
 
-  if (!step('bash', ['scripts/build-wasm.sh'])) {
+  if (!chosen.some((s) => loadsModule(s.spec))) {
+    console.log('cards: the module is not built, as no spec chosen loads it');
+  } else if (!step('bash', ['scripts/build-wasm.sh'])) {
     report({ part: 'build', seconds: 0, outcome: 'failed', said: 'scripts/build-wasm.sh failed: its output is above' });
     process.exit(1);
   }

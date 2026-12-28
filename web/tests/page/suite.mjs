@@ -94,7 +94,9 @@ export default {
       // crux's own tests, examples and test tools: the page never runs them.
       '!crux/**/tests/**', '!crux/**/tests.rs', '!crux/**/examples/**', '!crux/**/*.test.mts', '!crux/chrome/dies.mts', '!crux/chrome/report.mjs',
       // crux's Dockerfile for a product's build: the page is served by the dev server, never from an image.
-      '!crux/**/Dockerfile.*'],
+      '!crux/**/Dockerfile.*',
+      // crux's guides: prose, which nothing here reads, builds or includes (#51).
+      '!crux/**/*.md'],
   },
   serve: async () => {
     // The machine, built if it is missing or stale (cargo is incremental: a moment when nothing changed): the module the
