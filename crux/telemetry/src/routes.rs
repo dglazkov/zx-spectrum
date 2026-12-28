@@ -77,6 +77,9 @@ type Print = Arc<dyn Fn(&str) + Send + Sync>;
 /// What time it is: the machine's, but in the tests.
 type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
+/// Whether a post may go on, by where it was sent and what it says: the project's own, or one that passes all.
+type Check = Arc<dyn Fn(&Uri, &Value) -> bool + Send + Sync>;
+
 fn trusted_hops_from(value: Option<&str>) -> usize {
     match value.map(str::trim).filter(|s| !s.is_empty()) {
         Some(s) => s.parse().unwrap_or(TRUSTED_HOPS),
@@ -106,14 +109,43 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     routes_with_hops(hops)
 }
 
+/// As [`routes`], with a check of the project's own, for one that refuses what crux would take, as an event its pages
+/// never send (crux#851):
+///
+/// ```text
+/// app.merge(telemetry::routes_with_check(|uri, body| match uri.path() {
+///     "/nerd/feedback" => note(body),
+///     _ => uri.query().is_none() && events(body),
+/// }))
+/// ```
+///
+/// `check` is asked of each post to either path that is within the limits, `RATE`, `BURST` and `LIMIT`, and whose body is
+/// JSON. It has the address, its path and its query, and the body as it was read: any JSON value, as crux holds it to a
+/// post's shape only after. A post is one body, though it be a list of events, and is asked of once. Where it answers
+/// false, the post is answered 400, nothing of it printed and no cookie set. Where it answers true, the post goes on as
+/// with `routes`, its lines made from the same value.
+///
+/// A layer that a project puts on these routes, by `route_layer` or `layer`, runs before the limits instead: one that
+/// reads the body reads it for a client that the limit would refuse.
+pub fn routes_with_check<S: Clone + Send + Sync + 'static>(
+    check: impl Fn(&Uri, &Value) -> bool + Send + Sync + 'static,
+) -> Router<S> {
+    routes_checked(
+        Arc::new(stdout),
+        Arc::new(Instant::now),
+        trusted_hops_from(std::env::var("TRUSTED_PROXY_HOPS").ok().as_deref()),
+        Arc::new(check),
+    )
+}
+
 /// As [`routes`], trusting `trusted_hops` proxy hops at the end of `X-Forwarded-For` (`0` ignores
 /// `X-Forwarded-For` and keys on the socket address alone).
 pub fn routes_with_hops<S: Clone + Send + Sync + 'static>(trusted_hops: usize) -> Router<S> {
-    routes_to(
-        Arc::new(|line| crate::write(std::io::stdout().lock(), line)),
-        Arc::new(Instant::now),
-        trusted_hops,
-    )
+    routes_to(Arc::new(stdout), Arc::new(Instant::now), trusted_hops)
+}
+
+fn stdout(line: &str) {
+    crate::write(std::io::stdout().lock(), line)
 }
 
 fn routes_to<S: Clone + Send + Sync + 'static>(
@@ -121,7 +153,16 @@ fn routes_to<S: Clone + Send + Sync + 'static>(
     clock: Clock,
     trusted_hops: usize,
 ) -> Router<S> {
-    let to = print.clone();
+    routes_checked(print, clock, trusted_hops, Arc::new(|_, _| true))
+}
+
+fn routes_checked<S: Clone + Send + Sync + 'static>(
+    print: Print,
+    clock: Clock,
+    trusted_hops: usize,
+    check: Check,
+) -> Router<S> {
+    let (to, passes) = (print.clone(), check.clone());
     let limit = Arc::new(Limit::new(clock));
     let limited = from_fn(move |request: Request, next: Next| {
         let limit = limit.clone();
@@ -138,16 +179,17 @@ fn routes_to<S: Clone + Send + Sync + 'static>(
             "/nerd/event",
             post(
                 move |uri: Uri, headers: HeaderMap, body: Bytes| async move {
-                    event(uri.query().unwrap_or_default(), &headers, &body, &to)
+                    event(&uri, &headers, &body, &passes, &to)
                 },
             )
             .route_layer(limited.clone()),
         )
         .route(
             "/nerd/feedback",
-            post(move |body: Bytes| async move {
+            post(move |uri: Uri, body: Bytes| async move {
                 answer(
                     &body,
+                    |body| check(&uri, body),
                     |body| {
                         body.as_object()
                             .map(|body| feedback(body).into_iter().collect())
@@ -282,10 +324,16 @@ impl Limit {
     }
 }
 
-/// Prints the lines of a body, or answers 400 where `lines` finds it not of its shape.
-fn answer(body: &[u8], lines: impl Fn(&Value) -> Option<Vec<String>>, print: &Print) -> StatusCode {
+/// Prints the lines of a body, or answers 400 where `check` refuses it, or `lines` finds it not of its shape.
+fn answer(
+    body: &[u8],
+    check: impl Fn(&Value) -> bool,
+    lines: impl Fn(&Value) -> Option<Vec<String>>,
+    print: &Print,
+) -> StatusCode {
     let Some(lines) = serde_json::from_slice::<Value>(body)
         .ok()
+        .filter(check)
         .and_then(|body| lines(&body))
     else {
         return StatusCode::BAD_REQUEST;
@@ -298,7 +346,8 @@ fn answer(body: &[u8], lines: impl Fn(&Value) -> Option<Vec<String>>, print: &Pr
 
 /// Answers a post of events, each line of it with the visit and the browser its query asks for; the cookie of a
 /// browser's ID is set only where one was drawn, and the body is not refused.
-fn event(query: &str, headers: &HeaderMap, body: &[u8], print: &Print) -> Response {
+fn event(uri: &Uri, headers: &HeaderMap, body: &[u8], check: &Check, print: &Print) -> Response {
+    let query = uri.query().unwrap_or_default();
     let probe = driven(headers);
     let visit = asked(query, "visit").filter(|id| hex(id, VISIT_DIGITS));
     let browser = visit.is_some() && asked(query, "browser") == Some("1") && !probe;
@@ -312,7 +361,12 @@ fn event(query: &str, headers: &HeaderMap, body: &[u8], print: &Print) -> Respon
         visit,
         browser: kept.or(drawn.as_deref()),
     };
-    let status = answer(body, |body| events(body, probe, sender), print);
+    let status = answer(
+        body,
+        |body| check(uri, body),
+        |body| events(body, probe, sender),
+        print,
+    );
     let mut response = status.into_response();
     if let Some(id) = drawn.filter(|_| status == StatusCode::NO_CONTENT) {
         response
@@ -1232,6 +1286,9 @@ mod tests {
         );
     }
 
+    /// What a project's check was asked of: each post's address and body.
+    type Asked = Arc<Mutex<Vec<(String, Value)>>>;
+
     /// The routes on a clock of the test's, which moves only as it says, and the lines they printed.
     struct Clocked {
         app: Router,
@@ -1254,6 +1311,24 @@ mod tests {
                 trusted_hops,
             );
             Clocked { app, now, printed }
+        }
+
+        /// The routes with a project's own check, which answers `passes`, and what it was asked of.
+        fn with_check(passes: bool) -> (Self, Asked) {
+            let now = Arc::new(Mutex::new(Instant::now()));
+            let printed = Arc::new(Mutex::new(Vec::new()));
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let (to, at, of) = (printed.clone(), now.clone(), asked.clone());
+            let app = routes_checked(
+                Arc::new(move |line: &str| to.lock().unwrap().push(line.to_string())),
+                Arc::new(move || *at.lock().unwrap()),
+                TRUSTED_HOPS,
+                Arc::new(move |uri: &Uri, body: &Value| {
+                    of.lock().unwrap().push((uri.to_string(), body.clone()));
+                    passes
+                }),
+            );
+            (Clocked { app, now, printed }, asked)
         }
 
         fn wait(&self, seconds: u64) {
@@ -1325,6 +1400,148 @@ mod tests {
 
     const EVENT: &str = r#"{"name":"song.made"}"#;
     const LINE: &str = r#"{"nerd":"event","name":"song.made"}"#;
+
+    /// 40 posts at once from one client, all of which the project's check refuses (crux#851): it is asked of the 30
+    /// within the limit alone, so a client over it has none of its bodies read.
+    #[tokio::test]
+    async fn a_projects_check_is_asked_only_within_the_rate_limit() {
+        let (routes, asked) = Clocked::with_check(false);
+        let mut answers = Vec::new();
+        for i in 0..40 {
+            let path = ["/nerd/event", "/nerd/feedback"][i % 2];
+            let (status, printed) = routes.post("203.0.113.7", path).await;
+            assert_eq!(printed, [""; 0]);
+            answers.push(status);
+        }
+        assert_eq!(answers[..30], [StatusCode::BAD_REQUEST; 30]);
+        assert_eq!(answers[30..], [StatusCode::TOO_MANY_REQUESTS; 10]);
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 30);
+        for (i, (uri, body)) in asked.iter().enumerate() {
+            let (path, sent) = [
+                ("/nerd/event", serde_json::json!({"name": "song.made"})),
+                ("/nerd/feedback", serde_json::json!({"words": "Slow."})),
+            ][i % 2]
+                .clone();
+            assert_eq!((uri.as_str(), body), (path, &sent));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_projects_check_is_not_asked_of_a_body_too_long_or_not_json() {
+        let (routes, asked) = Clocked::with_check(true);
+        for path in ["/nerd/event", "/nerd/feedback"] {
+            for (body, status) in [
+                (sized(LIMIT + 1), StatusCode::PAYLOAD_TOO_LARGE),
+                ("not json".to_string(), StatusCode::BAD_REQUEST),
+                (String::new(), StatusCode::BAD_REQUEST),
+            ] {
+                assert_eq!(
+                    routes.send(None, None, Method::POST, path, body).await,
+                    (status, vec![]),
+                    "{path}"
+                );
+            }
+        }
+        assert_eq!(*asked.lock().unwrap(), []);
+    }
+
+    /// A check that passes all changes nothing: the answer, its headers and its lines are those of the routes without
+    /// one, what crux itself refuses among them. It is asked of each post once, with its whole address.
+    #[tokio::test]
+    async fn a_check_that_passes_all_leaves_each_answer_as_it_was() {
+        let cookie = format!("nerd_browser={KEPT}");
+        let ask = format!("/nerd/event?visit={VISIT}&browser=1");
+        let note = r#"{"words":" Slow. ","page":"/songs","events":["song.made","No"],"errors":["Error: x"],
+            "settings":"tempo 90","id":"2v6hq0t9wd1xk","product":"dusk","extra":1}"#;
+        let long = format!("[{}]", vec![EVENT; EVENTS + 1].join(","));
+        let phone: &[(&str, &str)] = &[("cookie", &cookie)];
+        let probe: &[(&str, &str)] = &[("user-agent", HEADLESS[0])];
+        for (path, headers, body) in [
+            ("/nerd/event", phone, EVENT),
+            ("/nerd/event", phone, LOAD),
+            ("/nerd/event", phone, r#"{"name":"Anna.opened"}"#),
+            ("/nerd/event", phone, "[]"),
+            ("/nerd/event", phone, "3"),
+            ("/nerd/event", phone, &long),
+            ("/nerd/event", probe, LOAD),
+            (&ask, phone, LOAD),
+            ("/nerd/feedback", phone, note),
+            ("/nerd/feedback", probe, note),
+            ("/nerd/feedback", phone, r#"{"words":" "}"#),
+            ("/nerd/feedback", phone, "[]"),
+        ] {
+            let (checked, asked) = Clocked::with_check(true);
+            assert_eq!(
+                whole_of(&checked.app, &checked.printed, path, headers, body).await,
+                whole(path, headers, body).await,
+                "{path} {body}"
+            );
+            assert_eq!(
+                *asked.lock().unwrap(),
+                [(path.to_string(), serde_json::from_str(body).unwrap())]
+            );
+        }
+        // A browser with no ID is given one, unless the check refuses its post.
+        for passes in [true, false] {
+            let (routes, _) = Clocked::with_check(passes);
+            let (status, headers, lines) =
+                whole_of(&routes.app, &routes.printed, &ask, &[], EVENT).await;
+            if passes {
+                let id = given(&headers, "");
+                assert_eq!(
+                    lines,
+                    [format!(
+                        r#"{{"nerd":"event","name":"song.made","visit":"{VISIT}","browser":"{id}"}}"#
+                    )]
+                );
+            } else {
+                assert_eq!(
+                    (status, headers, lines),
+                    (StatusCode::BAD_REQUEST, vec![EMPTY.to_string()], vec![])
+                );
+            }
+        }
+    }
+
+    /// `routes_with_check` itself hands the project's check on, and has the limits of `routes`.
+    #[tokio::test]
+    async fn routes_with_check_asks_the_projects_check() {
+        let app: Router = routes_with_check(|uri, body| {
+            uri.path() == "/nerd/feedback" && body["words"] == "Anna.opened"
+        });
+        for (path, body, status) in [
+            (
+                "/nerd/event",
+                r#"{"words":"Anna.opened"}"#,
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                "/nerd/feedback",
+                r#"{"words":"Slow."}"#,
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                "/nerd/feedback",
+                r#"{"words":"Anna.opened"}"#,
+                StatusCode::NO_CONTENT,
+            ),
+        ] {
+            let request = Request::post(path).body(Body::from(body)).unwrap();
+            let answer = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(answer.status(), status, "{path} {body}");
+        }
+        for i in 3..=BURST {
+            let request = Request::post("/nerd/event").body(Body::from("{}")).unwrap();
+            let answer = app.clone().oneshot(request).await.unwrap();
+            let status = if i < BURST {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::TOO_MANY_REQUESTS
+            };
+            assert_eq!(answer.status(), status, "{i}");
+        }
+    }
 
     #[tokio::test]
     async fn a_client_posting_too_often_is_refused_and_let_back_in_as_its_minute_goes_on() {

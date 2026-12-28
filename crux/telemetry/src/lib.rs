@@ -3,6 +3,9 @@
 //!
 //! - An event, printed where it happens: `Event::new("song.made").kind("drums").n(4).print()`.
 //! - The paths a product's pages send to, `/nerd/event` and `/nerd/feedback`: `app.merge(telemetry::routes())`.
+//! - What of theirs the project itself refuses, where it takes less than crux does (crux#851):
+//!   `app.merge(telemetry::routes_with_check(|uri, body| ...))`, which is asked after the rate and size limits. A layer
+//!   put on `routes()` runs before them, so never read a body in one.
 //! - Whose events they are, only where a page asks (crux#760), so that two events of one browser are told from two
 //!   browsers' own. A page posts to `/nerd/event?visit=ID`, `ID` being 16 lowercase hexadecimal digits it draws for
 //!   each opening, and each line then has `visit`. With `&browser=1` after it, each has `browser` too, 32 digits the
@@ -29,8 +32,8 @@ pub use error::{error, panics, Error};
 pub use event::{sanitize_kind, Event};
 #[cfg(feature = "routes")]
 pub use routes::{
-    product, routes, routes_with_hops, BURST, ERRORS, ERROR_UP_TO, EVENTS, FEEDBACK_EVENTS, LIMIT,
-    PAGE_UP_TO, RATE, SETTINGS_UP_TO, TRUSTED_HOPS, WORDS_UP_TO,
+    product, routes, routes_with_check, routes_with_hops, BURST, ERRORS, ERROR_UP_TO, EVENTS,
+    FEEDBACK_EVENTS, LIMIT, PAGE_UP_TO, RATE, SETTINGS_UP_TO, TRUSTED_HOPS, WORDS_UP_TO,
 };
 
 use std::cell::RefCell;

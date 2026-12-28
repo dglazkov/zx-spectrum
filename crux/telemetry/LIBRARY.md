@@ -15,8 +15,8 @@ new project from `nerd project new` has all of it already.
 Each part stands alone. Take the ones that you need, and delete what does the same job in your project:
 
 - **`telemetry`:** Your server's events, errors and panics, in the lines that nerd reads, and the addresses that pages
-  post to, with a limit on how often each visitor may. It replaces an events endpoint, a logging format and a panic hook
-  of your own.
+  post to, with a limit on how often each visitor may. Give `routes_with_check` your own check of a post, not a layer,
+  which runs before the limit. It replaces an events endpoint, a logging format and a panic hook of your own.
 - **`usage`:** Counts what `usage.json` lists: a page opened, a click, a change, something read to its end, time spent,
   or a call from your code. nerd draws the counts, who came back, and funnels. `heard.ts` tests the list. It replaces
   any code in a page that sends events. The code that knows when something happened stays yours, and calls `hit`.
