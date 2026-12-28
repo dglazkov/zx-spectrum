@@ -83,9 +83,10 @@ limit = "1m"
 # wrong, every model, tapes, states, snapshots, SAVE, damaged files and files too large. Builds the module first,
 # reproducibly, with crux's part wasm (cargo is incremental: seconds when nothing changed; a minute from nothing).
 # About 20 s whole. Each of its twelve parts claims what it tests, and a change runs those it touches (#40; run.mjs's
-# PARTS): what runs them all is the machine's core, its C interface, the page's wrapper and the build; Cargo.lock runs
-# them only where a package the module is made of changed, and the spec the tests whose lines changed. It fails, before
-# it builds, on a file below that no part claims, or that more than seven claim.
+# PARTS): what runs them all is the machine's core, its C interface and the page's wrapper; Cargo.lock runs them only
+# where a package the module is made of changed, Cargo.toml the parts its changed entries reach (none for the server's),
+# and the spec the tests whose lines changed; what builds the module runs three, and so does the runner itself (#59). It
+# fails, before it builds, on a file below that no part claims, or that more than seven claim.
 [[test]]
 name = "wasm"
 run = "node web/tests/wasm/run.mjs"
@@ -118,11 +119,12 @@ limit = "1m"
 # ROM's KEYBOARD routine), the frame scheduler on simulated clocks, the file chosen from ZXInfo's recorded answers,
 # a manual's keys, the keyboard's legends against roms/48.rom, the stand-in emulator, rewinding, settings, and the
 # ZXDB's own index the server falls back to (built from a real excerpt of the dump, its entries choosing the file
-# ZXInfo's own answers do, and the server's tests' copy of it the same). A few seconds.
+# ZXInfo's own answers do, and the server's tests' copy of it the same), and which parts of the test wasm a change runs
+# (web/tests/wasm-choose.test.mjs). A few seconds.
 [[test]]
 name = "web-unit"
 run = "cd web && npm run --silent test:unit"
-covers = ["web/src/**", "web/tests/*.test.mjs", "web/tests/fixtures/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "crates/app/tests/zxdb-index.txt", "web/vite.config.ts", "web/package-lock.json", "roms/48.rom"]
+covers = ["web/src/**", "web/tests/*.test.mjs", "web/tests/wasm/run.mjs", "web/tests/parts.mjs", "web/tests/fixtures/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "crates/app/tests/zxdb-index.txt", "web/vite.config.ts", "web/package-lock.json", "roms/48.rom"]
 inputs = ["web/node_modules/.package-lock.sha256"]
 limit = "1m"
 

@@ -85,6 +85,7 @@ web/
   tests/wasm/games/            each card held to its game on the module (helpers.ts; saboteur.spec.ts, ...): its route
                                to play, by the keys and by the joystick, and every control it names moving the player
   tests/fixtures/zxinfo/       recorded API answers
+  tests/wasm-choose.test.mjs   which of the test wasm's parts (wasm/run.mjs) a change runs
   tests/zxdb.test.mjs          the index the tool builds;  tests/fixtures/zxdb/ an excerpt of the dump
   tests/zxdb-dump.spec.mjs     the index of the real dump (vitest.zxdb.config.ts)
 ```
