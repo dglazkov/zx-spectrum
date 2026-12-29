@@ -122,13 +122,13 @@ limit = "1m"
 # ROM's KEYBOARD routine), the frame scheduler on simulated clocks, the file chosen from ZXInfo's recorded answers,
 # a manual's keys, the keyboard's legends against roms/48.rom, the stand-in emulator, rewinding, settings, and the
 # ZXDB's own index the server falls back to (built from a real excerpt of the dump, its entries choosing the file
-# ZXInfo's own answers do, and the server's tests' copy of it the same), and which parts of z80, wasm and corpus a
-# change runs (web/tests/z80-choose.test.mjs, web/tests/wasm-choose.test.mjs, web/tests/corpus-choose.test.mjs). A
-# few seconds.
+# ZXInfo's own answers do, and the server's tests' copy of it the same), and which parts of z80, wasm, corpus and
+# web-build a change runs (web/tests/z80-choose.test.mjs, web/tests/wasm-choose.test.mjs,
+# web/tests/corpus-choose.test.mjs, web/tests/build-choose.test.mjs). A few seconds.
 [[test]]
 name = "web-unit"
 run = "cd web && npm run --silent test:unit"
-covers = ["web/src/**", "web/tests/*.test.mjs", "web/tests/z80/run.mjs", "web/tests/wasm/run.mjs", "web/tests/corpus/run.mjs", "web/tests/parts.mjs", "web/tests/fixtures/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "crates/app/tests/zxdb-index.txt", "web/vite.config.ts", "web/package-lock.json", "roms/48.rom"]
+covers = ["web/src/**", "web/tests/*.test.mjs", "web/tests/z80/run.mjs", "web/tests/wasm/run.mjs", "web/tests/corpus/run.mjs", "web/tests/build.mjs", "web/tests/parts.mjs", "web/tests/fixtures/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "crates/app/tests/zxdb-index.txt", "web/vite.config.ts", "web/package-lock.json", "roms/48.rom"]
 inputs = ["web/node_modules/.package-lock.sha256"]
 limit = "1m"
 
@@ -203,9 +203,11 @@ limit = "2m"
 # only the production build gets wrong is found before a deploy, not after. About 10 s. Each of its seven parts claims
 # what it tests, and a change runs those it touches (#31): the build, kept under a hash of what it reads, only for what
 # goes into it, and the server's four checks for the server. What runs them all is what they all stand on: vite's
-# config and version, the workspace's Cargo files, and the test itself; and it fails, before it builds, on a file
-# below that no part claims, or that more than four claim (build.mjs's PARTS). Of crux, it runs on the server's parts as
-# they ship (nerd-load.js, not load.ts, which builds it), and of crux/chrome on launch.ts alone, not its harness.
+# config and version, what is shared, and the test itself; Cargo.toml and Cargo.lock are read for what changed in them
+# against NERD_BASE (Cargo.lock runs the module's two parts or the server's four checks by reach, and none otherwise;
+# Cargo.toml skips comments, profile.test, profile.server, and unrelated entries; #66). It fails, before it builds, on a
+# file below that no part claims, or that more than four claim (build.mjs's PARTS). Of crux, it runs on the server's
+# parts as they ship (nerd-load.js, not load.ts, which builds it), and of crux/chrome on launch.ts alone, not its harness.
 [[test]]
 name = "web-build"
 run = "cd web && sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/build.mjs"
