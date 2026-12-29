@@ -14,10 +14,13 @@ smoke = "cd web && sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bi
 # its bus cycles, against the FUSE test suite, the first 25 SingleStepTests of every opcode, z80test's full, CCF and
 # MEMPTR variants (CRCs measured on a real Zilog Z80), and its own tests of interrupts, HALT and the disassembler;
 # and how fast it runs (ZEXDOC's first 200M instructions, reported, never judged). Under ten seconds.
+# web/tests/z80/run.mjs chooses only the parts a change touches (#64): Cargo.toml (only z80's transitive Cargo.lock
+# deps and dev/test profiles; server/release/comment entries run 0 of 8) and fixtures.txt (only the fixture each part
+# reads) are narrowed against NERD_BASE, and the runner holds itself granular before invoking Cargo.
 [[test]]
 name = "z80"
-run = "CARGO_TARGET_DIR=target/test-z80 cargo test -q -p z80"
-covers = ["crates/z80/**", "Cargo.toml", "fixtures.txt"]
+run = "node web/tests/z80/run.mjs"
+covers = ["crates/z80/**", "Cargo.toml", "fixtures.txt", "web/tests/z80/run.mjs", "web/tests/parts.mjs"]
 limit = "2m"
 
 [[test]]
@@ -119,12 +122,13 @@ limit = "1m"
 # ROM's KEYBOARD routine), the frame scheduler on simulated clocks, the file chosen from ZXInfo's recorded answers,
 # a manual's keys, the keyboard's legends against roms/48.rom, the stand-in emulator, rewinding, settings, and the
 # ZXDB's own index the server falls back to (built from a real excerpt of the dump, its entries choosing the file
-# ZXInfo's own answers do, and the server's tests' copy of it the same), and which parts of wasm and corpus a change
-# runs (web/tests/wasm-choose.test.mjs, web/tests/corpus-choose.test.mjs). A few seconds.
+# ZXInfo's own answers do, and the server's tests' copy of it the same), and which parts of z80, wasm and corpus a
+# change runs (web/tests/z80-choose.test.mjs, web/tests/wasm-choose.test.mjs, web/tests/corpus-choose.test.mjs). A
+# few seconds.
 [[test]]
 name = "web-unit"
 run = "cd web && npm run --silent test:unit"
-covers = ["web/src/**", "web/tests/*.test.mjs", "web/tests/wasm/run.mjs", "web/tests/corpus/run.mjs", "web/tests/parts.mjs", "web/tests/fixtures/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "crates/app/tests/zxdb-index.txt", "web/vite.config.ts", "web/package-lock.json", "roms/48.rom"]
+covers = ["web/src/**", "web/tests/*.test.mjs", "web/tests/z80/run.mjs", "web/tests/wasm/run.mjs", "web/tests/corpus/run.mjs", "web/tests/parts.mjs", "web/tests/fixtures/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "crates/app/tests/zxdb-index.txt", "web/vite.config.ts", "web/package-lock.json", "roms/48.rom"]
 inputs = ["web/node_modules/.package-lock.sha256"]
 limit = "1m"
 
