@@ -36,7 +36,7 @@ test('a tape from a file loads: LOAD "" typed when the ROM is ready, stripes in 
   return `border ${colours.size} colours; the rest in ${loadedIn} frames flat out; the screen ink ${ink} on ${paper}`;
 });
 
-test('a 128 loads a tape from its menu: ENTER on Tape Loader once the menu shows', { covers: [...DECK, 'web/src/input/typer.ts'] }, async ({ page }) => {
+test('a 128 loads a tape from its menu: ENTER on Tape Loader once the menu shows', { covers: [...DECK, 'web/src/input/typer.ts', 'crux/wasm/Cargo.toml', 'crux/wasm/src', 'scripts/build-wasm.sh'] }, async ({ page }) => {
   await open(page, { storage: { ...SHARP, model: '128k', loading: 'accelerated' } });
   await wait(page, 500);
   const f0 = await page.evaluate(() => window.zx.emulator.frameCount);

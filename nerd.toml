@@ -123,12 +123,12 @@ limit = "1m"
 # a manual's keys, the keyboard's legends against roms/48.rom, the stand-in emulator, rewinding, settings, and the
 # ZXDB's own index the server falls back to (built from a real excerpt of the dump, its entries choosing the file
 # ZXInfo's own answers do, and the server's tests' copy of it the same), and which parts of z80, wasm, corpus and
-# web-build a change runs (web/tests/z80-choose.test.mjs, web/tests/wasm-choose.test.mjs,
-# web/tests/corpus-choose.test.mjs, web/tests/build-choose.test.mjs). A few seconds.
+# web-build and web-page a change runs (web/tests/z80-choose.test.mjs, web/tests/wasm-choose.test.mjs,
+# web/tests/corpus-choose.test.mjs, web/tests/build-choose.test.mjs, web/tests/page-choose.test.mjs). A few seconds.
 [[test]]
 name = "web-unit"
 run = "cd web && npm run --silent test:unit"
-covers = ["web/src/**", "web/tests/*.test.mjs", "web/tests/z80/run.mjs", "web/tests/wasm/run.mjs", "web/tests/corpus/run.mjs", "web/tests/build.mjs", "web/tests/parts.mjs", "web/tests/fixtures/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "crates/app/tests/zxdb-index.txt", "web/vite.config.ts", "web/package-lock.json", "roms/48.rom"]
+covers = ["web/src/**", "web/tests/*.test.mjs", "web/tests/z80/run.mjs", "web/tests/wasm/run.mjs", "web/tests/corpus/run.mjs", "web/tests/build.mjs", "web/tests/page/**", "web/tests/parts.mjs", "web/tests/fixtures/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "crates/app/tests/zxdb-index.txt", "web/vite.config.ts", "web/package-lock.json", "roms/48.rom"]
 inputs = ["web/node_modules/.package-lock.sha256"]
 limit = "1m"
 
@@ -176,7 +176,11 @@ limit = "1m"
 # now, its harness runs one part of each group (crux's sampling), 11 of 43. Cargo.lock runs all only where what changed in
 # it reaches the machine's module or the tool that builds it; else the parts of the server's members it reaches, by their
 # Cargo.toml (3 for a take of crux's widget), or none (suite.mjs's narrow, #42). crux's Dockerfiles are not the page's,
-# and its guides (*.md) are prose, which nothing here reads (#51).
+# and its guides (*.md) are prose, which nothing here reads (#51). Since #65: Cargo.toml narrows by changed entry (0 for
+# comments, test/server profiles, or unused deps; server parts for server entries; 4 build parts for wasm-tool/dev-profile
+# entries; all 44 for profile.release, zx-wasm deps, or unknown keys); Cargo.lock sends wasm-tool-only changes to those 4
+# build parts instead of all 44; crux/wasm and scripts/build-wasm.sh run those 4 build parts (0 for shell comments/blanks);
+# and crates/unzip/src/{lib,cp437,crc32}.rs run the 2 zip-loading library parts (all 44 if is_zip's surface changes).
 [[test]]
 name = "web-page"
 run = "cd web && sh ../crux/chrome/ready.sh && ../crux/chrome/node_modules/.bin/tsx tests/run.mjs page"

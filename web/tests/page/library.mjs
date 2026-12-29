@@ -6,6 +6,8 @@ import { group, Skip } from '../../../crux/chrome/harness.ts';
 import { SABOTEUR_ZIP, SHARP, assert, borderColours, open, openFile, ready, screen, until, wait, zxinfo } from '../harness.mjs';
 
 const LIBRARY = ['web/src/library', 'web/src/ui/library.ts', 'web/src/ui/game.ts', 'web/src/ui/overlay.ts', 'web/src/ui/howto.ts', 'web/tests/fixtures'];
+const BUILD = ['crux/wasm/Cargo.toml', 'crux/wasm/src', 'scripts/build-wasm.sh'];
+const UNZIP = ['crates/unzip/src/lib.rs', 'crates/unzip/src/cp437.rs', 'crates/unzip/src/crc32.rs'];
 const test = group('library', { covers: LIBRARY, why: 'a game found, fetched and loaded as a person does, on the real machine' });
 
 /** What the controls over the screen show now. */
@@ -15,7 +17,7 @@ const overlay = (page) =>
     return { shown: !o.hidden, mode: o.querySelector('.ov-mode')?.textContent, caps: [...o.querySelectorAll('.ov-row kbd')].map((k) => k.textContent), button: document.querySelector('.controls-button').getAttribute('aria-expanded') };
   });
 
-test('Saboteur from the library: searched, fetched, loaded flat out to its £100 REWARD screen, with its inlay, manual and card; its Start button to play, and the controls over the screen', { covers: [...LIBRARY, 'fixtures.txt', 'web/src/telemetry.ts', 'usage.json', 'crux/usage/nerd-usage.js', 'web/src/ui/deck.ts', 'web/src/keyboard/keyboard.ts'] }, async ({ page }) => {
+test('Saboteur from the library: searched, fetched, loaded flat out to its £100 REWARD screen, with its inlay, manual and card; its Start button to play, and the controls over the screen', { covers: [...LIBRARY, 'fixtures.txt', 'web/src/telemetry.ts', 'usage.json', 'crux/usage/nerd-usage.js', 'web/src/ui/deck.ts', 'web/src/keyboard/keyboard.ts', ...BUILD, ...UNZIP] }, async ({ page }) => {
   if (!SABOTEUR_ZIP) throw new Skip('no saboteur.tzx.zip in the fixture cache');
   await open(page, { storage: { ...SHARP, loading: 'accelerated' }, realSaboteur: true });
   await wait(page, 500);
@@ -150,7 +152,7 @@ test('with ZXInfo down (its nginx’s 502 for every path), Saboteur is found in 
   return `“Saboteur”: ${found.status.trim()}, ${found.cards.slice(0, 3).join(', ')}…; the server answered ${answers.length} from the index; ?game=2514 opened International Match Day on the 128K`;
 });
 
-test('a link to a game loads it straight away (?game=4293), and the share button gives that link', async ({ page, base }) => {
+test('a link to a game loads it straight away (?game=4293), and the share button gives that link', { covers: [...LIBRARY, ...UNZIP] }, async ({ page, base }) => {
   await open(page, { query: '?game=4293', storage: { loading: 'accelerated' } });
   assert(await until(page, () => window.zx.emulator.tape.state().loaded && document.querySelector('.cs-title')?.textContent === 'Saboteur!', null, { step: 200, max: 10_000 }), `Saboteur did not go into the deck: ${await page.evaluate(() => JSON.stringify([window.zx.emulator.tape.state(), document.querySelector('.cs-title')?.textContent, document.querySelector('.toasts')?.textContent, location.href]))}; ${page.problems}; archive ${page.archive}`);
   assert(await until(page, () => window.zx.emulator.tape.state().playing, null, { step: 200, max: 10_000 }), 'the tape did not start');

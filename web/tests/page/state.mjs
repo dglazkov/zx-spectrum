@@ -86,7 +86,7 @@ test('saves a snapshot, and loads one dropped on the page', async ({ page }) => 
   return files.map((f) => `${f.name} ${f.bytes.length} bytes`).join(', ');
 });
 
-test('rewinds: a moment every half second, its picture shown while choosing, and the machine put back to it', { covers: ['web/src/state/rewind.ts', 'web/src/ui/timeline.ts', 'web/src/ui/osd.ts'] }, async ({ page }) => {
+test('rewinds: a moment every half second, its picture shown while choosing, and the machine put back to it', { covers: ['web/src/state/rewind.ts', 'web/src/ui/timeline.ts', 'web/src/ui/osd.ts', 'crux/wasm/Cargo.toml', 'crux/wasm/src', 'scripts/build-wasm.sh'] }, async ({ page }) => {
   await open(page);
   await wait(page, 4000);
   const before = await page.evaluate(() => ({ moments: window.zx.app.rewind.length, history: window.zx.app.history, first: Array.from(window.zx.app.rewind.list()[0].colours).reduce((a, b) => a + b, 0) }));
