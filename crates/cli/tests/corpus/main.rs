@@ -6,11 +6,24 @@ mod harness;
 mod parts;
 
 fn main() {
-    let filters: Vec<String> = std::env::args()
-        .skip(1)
-        .filter(|a| !a.starts_with('-'))
-        .collect();
-    let failures = harness::run(parts::ALL, &filters);
+    let failures = match std::env::var("CORPUS_PARTS") {
+        Ok(list) => {
+            let names: Vec<String> = list
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect();
+            harness::run_exact(parts::ALL, &names)
+        }
+        Err(_) => {
+            let filters: Vec<String> = std::env::args()
+                .skip(1)
+                .filter(|a| !a.starts_with('-'))
+                .collect();
+            harness::run(parts::ALL, &filters)
+        }
+    };
     if !failures.is_empty() {
         eprintln!("\n{} parts failed:", failures.len());
         for f in &failures {

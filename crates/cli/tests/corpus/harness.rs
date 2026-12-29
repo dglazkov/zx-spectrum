@@ -241,10 +241,32 @@ fn report(part: &str, seconds: f64, outcome: &str, said: &str) {
 /// Runs the parts whose names contain any of `filters` (all if none), side by side, the longest first by
 /// nerd's record (NERD_USUAL); reports each; returns the failures.
 pub fn run(parts: &[Part], filters: &[String]) -> Vec<String> {
-    let mut chosen: Vec<&Part> = parts
+    let chosen: Vec<&Part> = parts
         .iter()
         .filter(|p| filters.is_empty() || filters.iter().any(|f| p.name.contains(f.as_str())))
         .collect();
+    run_chosen(chosen)
+}
+
+/// Runs exactly the parts named in `names` (failing if any name is not in `parts`), side by side, the longest
+/// first by nerd's record (NERD_USUAL); reports each; returns the failures.
+pub fn run_exact(parts: &[Part], names: &[String]) -> Vec<String> {
+    let missing: Vec<String> = names
+        .iter()
+        .filter(|n| !parts.iter().any(|p| p.name == n.as_str()))
+        .cloned()
+        .collect();
+    if !missing.is_empty() {
+        let msg = format!("unknown corpus part(s) in CORPUS_PARTS: {}", missing.join(", "));
+        report("granular", 0.0, "failed", &msg);
+        return vec![msg];
+    }
+    let want: std::collections::HashSet<&str> = names.iter().map(String::as_str).collect();
+    let chosen: Vec<&Part> = parts.iter().filter(|p| want.contains(p.name)).collect();
+    run_chosen(chosen)
+}
+
+fn run_chosen(mut chosen: Vec<&Part>) -> Vec<String> {
     let usual = usual_seconds();
     chosen.sort_by(|a, b| {
         let ua = usual.get(a.name).copied().unwrap_or(30.0);
