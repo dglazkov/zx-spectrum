@@ -14,8 +14,9 @@ Turns a Rust crate of yours into WebAssembly that a page runs: one command, and 
   threads share where the crate asks. It replaces a `build-wasm.sh`, `wasm-pack`, and a list of compiler flags.
 - **No optimizer run for nothing:** With `--opt`, a build of what hasn't changed skips the optimizer, which takes most
   of the time, and says so. Run it before each test. It replaces a check of your own for whether to build again.
-- **`Dockerfile.wasm`:** An image that builds the engine, then the pages, then the Rust server, with no Node in what
-  runs. It replaces a Dockerfile that you worked out by hand.
+- **Container packaging:** Builds into a project's container image through `[package]` layers in `nerd.toml` and
+  `crux-pack`, running the build in a `cmd` layer and copying only the built web files alongside the Rust server
+  built with `profile = "server"`. No Node ships in the image.
 
 ## Take it
 
@@ -23,8 +24,9 @@ Turns a Rust crate of yours into WebAssembly that a page runs: one command, and 
 2. Make the engine a crate of the workspace, with `crate-type = ["cdylib", "rlib"]`, so that tests can call it too.
 3. Build it with the command above, as a step before your page's build. The first lines of `crux/wasm/src/main.rs` say
    what each option does, and how a crate asks for shared memory.
-4. For the image, copy `crux/wasm/Dockerfile.wasm` to the root as `Dockerfile`, and change the lines marked `PRODUCT`.
-   Or build the engine in a layer of `[package]` in `nerd.toml` (`nerd guide manifest`).
+4. For the image, declare `[package]` layers in `nerd.toml` (`nerd guide manifest`): build the engine and web assets
+   in a `cmd` layer, copy the built web directory into the image, build the Rust server with `profile = "server"` (so a
+   request panic unwinds and returns 500), and copy `releases`.
 5. Delete your own script, and the built file if it was committed.
 
 ## It isn't for

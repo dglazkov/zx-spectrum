@@ -7,7 +7,7 @@
 //!   Cargo.lock as it is (`--locked`) and its symbols stripped.
 //! - The build is reproducible: the paths compiled in (a panic names its file) are written as `/workspace` for the
 //!   workspace, `/cargo` for cargo's home and `/target` for where it builds, so the same sources with the same
-//!   toolchain make the same bytes wherever they are built, in a Dockerfile's stage as on this machine. The remaps
+//!   toolchain make the same bytes wherever they are built, in a container build as on this machine. The remaps
 //!   join the rustflags the workspace's `.cargo/config.toml` gives `target.wasm32-unknown-unknown`; RUSTFLAGS would
 //!   take their place, so it is refused.
 //! - A crate whose Cargo.toml says `[package.metadata.wasm] memory = "shared"` has no memory of its own: it is built
