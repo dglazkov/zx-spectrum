@@ -7,7 +7,7 @@
 //   node tools/zxdb-index.mjs DUMP OUT [--source TEXT]
 //       DUMP is ZXDB_mysql.sql.zip or ZXDB_mysql.sql; OUT the index (.gz); --source says where the dump came from
 //   node tools/zxdb-index.mjs --fetch OUT
-//       fetches the dump the Dockerfile pins (ZXDB_COMMIT, ZXDB_SHA256 below), checks it, and builds OUT from it
+//       fetches the dump pinned below (ZXDB_COMMIT, ZXDB_SHA256), checks it, and builds OUT from it
 //
 // Prints what it made as one line of JSON: entries, files, bytes, seconds.
 

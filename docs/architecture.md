@@ -24,7 +24,7 @@ web/          the page: the screen, the sound, the keyboard, the tape deck, the 
 roms/         the machines' ROMs (README.md: whose they are, and Amstrad's permission)
 docs/         this, and a record of each part: what it does, the sources it was built from, how it is tested
 scripts/      fixture (test files that are not ours to commit), build-wasm.sh (the machine for the page)
-Dockerfile    the deployed site: the module built in a Rust stage, the page around it in a node stage, served
+nerd.toml     the deployed site (`[package]`): the server, the page with its WebAssembly module, and the ZXDB index
 ```
 
 Each crate builds and tests alone (`cargo test -p tape`). The lower crates do not know the Spectrum exists: `z80`
@@ -137,7 +137,7 @@ codes, never a panic across the boundary; a trap (out of memory, a bug) kills th
 makes again and puts back where it was. Files over 16 MB are refused, and tapes with nothing to play;
 `scripts/build-wasm.sh` builds it (a release build, fat LTO, symbols stripped, `--locked`, the paths compiled in
 remapped so that the build is reproducible) into `web/src/emulator/zx.wasm`, which git ignores and the page's build
-and tests make when it is missing or stale; the Dockerfile builds it with the same script in a Rust stage of its own,
+and tests make when it is missing or stale; the `web` package layer in `nerd.toml` builds it with the same script,
 with the toolchain the tests run (rustc 1.98.1, docs/toolchain/), and so makes the very bytes the tests ran. The same interface is an rlib too: its tests run it natively, and
 `examples/digest.rs` gives what the native machine shows at chosen frames, which the module, run in Node, must show
 to the bit (`nerd test wasm`). The stand-in the page was first built against (`web/src/emulator/stub.ts`) is kept for

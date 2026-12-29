@@ -7,5 +7,6 @@ target
 web/dist
 web/node_modules
 web/src/emulator/zx.wasm
+web/.zxdb/
 # What a test or a tool leaves to be looked at.
 out

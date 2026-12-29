@@ -56,7 +56,7 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 
-# The server's build for the image (Dockerfile): optimised, but not as the emulator is, at a cost of minutes a deploy
+# The server's build for the image (nerd.toml's [package]): optimised, but not as the emulator is, at a cost of minutes a deploy
 # for nothing a reader would notice; and a panic in one request is that request's, not the end of the server.
 [profile.server]
 inherits = "release"

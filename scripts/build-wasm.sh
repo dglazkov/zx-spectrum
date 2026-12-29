@@ -6,7 +6,7 @@
 #
 # The build is reproducible: the same sources and Cargo.lock (--locked) with the same toolchain make the same bytes
 # wherever they are built, the paths compiled in (panics name their files) written as /workspace, /cargo and /target
-# rather than where the repository, the registry and the build are. So the module the Dockerfile builds is the very
+# rather than where the repository, the registry and the build are. So the module the image packages is the very
 # module the tests ran, and the smoke test checks that it is (web/tests/smoke.mjs).
 #
 #   scripts/build-wasm.sh            build (symbols stripped) and write it whole

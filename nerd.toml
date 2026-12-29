@@ -244,6 +244,93 @@ run = "sh crux/chrome/ready.sh >&2 && crux/chrome/node_modules/.bin/tsx crux/pro
 when = ["deploy"]
 baseline = "probe/speed.json"
 
+[package]
+base = "ubuntu-26.04"
+workdir = "/srv"
+cmd = ["/srv/app", "dist"]
+
+[[package.layer]]
+name = "server"
+kind = "rust"
+package = "app"
+bin = "app"
+profile = "server"
+dest = "/srv/app"
+inputs = [
+  "Cargo.toml",
+  "Cargo.lock",
+  "crates/app/Cargo.toml",
+  "crates/app/src/**",
+  "usage.json",
+  "crux/server/Cargo.toml",
+  "crux/server/src/**",
+  "!crux/server/src/tests.rs",
+  "crux/telemetry/Cargo.toml",
+  "crux/telemetry/src/**",
+  "crux/widget/Cargo.toml",
+  "crux/widget/src/**",
+  "!crux/widget/src/tests.rs",
+  "crux/widget/nerd-feedback.js",
+  "crux/load/Cargo.toml",
+  "crux/load/src/**",
+  "!crux/load/src/tests.rs",
+  "crux/load/nerd-load.js",
+  "crux/usage/Cargo.toml",
+  "crux/usage/src/**",
+  "!crux/usage/src/tests.rs",
+  "crux/usage/nerd-usage.js",
+]
+
+[[package.layer]]
+name = "web"
+kind = "cmd"
+run = "bash scripts/build-wasm.sh && sh web/ready.sh && cd web && npm run build:page -- --sourcemap false"
+copy = [{ from = "web/dist", dest = "/srv/dist" }]
+inputs = [
+  "Cargo.toml",
+  "Cargo.lock",
+  "roms/**",
+  "crates/z80/Cargo.toml",
+  "crates/z80/src/**",
+  "crates/audio/Cargo.toml",
+  "crates/audio/src/**",
+  "crates/ay/Cargo.toml",
+  "crates/ay/src/**",
+  "crates/tape/Cargo.toml",
+  "crates/tape/src/**",
+  "crates/snapshot/Cargo.toml",
+  "crates/snapshot/src/**",
+  "!crates/snapshot/src/tests.rs",
+  "!crates/snapshot/src/**/tests.rs",
+  "crates/unzip/Cargo.toml",
+  "crates/unzip/src/**",
+  "!crates/unzip/src/tests.rs",
+  "crates/spectrum/Cargo.toml",
+  "crates/spectrum/src/**",
+  "crates/wasm/Cargo.toml",
+  "crates/wasm/src/**",
+  "!crates/wasm/src/tests.rs",
+  "crux/wasm/Cargo.toml",
+  "crux/wasm/src/**",
+  "scripts/build-wasm.sh",
+  "web/**",
+  "!web/dist",
+  "!web/dist/**",
+  "!web/node_modules",
+  "!web/node_modules/**",
+  "!web/.zxdb",
+  "!web/.zxdb/**",
+  "!web/src/emulator/zx.wasm",
+  "!web/tests/**",
+]
+
+[[package.layer]]
+name = "zxdb"
+kind = "cmd"
+inputs = ["web/zxdb.mjs", "web/tools/zxdb-index.mjs"]
+run = "mkdir -p web/.zxdb && node web/tools/zxdb-index.mjs --fetch web/.zxdb/zxdb-index.txt.gz"
+copy = [{ from = "web/.zxdb/zxdb-index.txt.gz", dest = "/srv/zxdb-index.txt.gz" }]
+
 [crux]
 commit = "0c3bb70993a416fdb1bea3cf2c1c75094169abc5"
 parts = ["server", "telemetry", "widget", "load", "probe", "wasm", "chrome", "usage"]

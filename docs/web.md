@@ -70,7 +70,7 @@ web/
   vite.config.ts               the dev server, passing the server's paths to it
   vitest.wasm.config.ts        the WebAssembly build's own tests (tests/wasm/)
   tools/featured.mjs           records the shelf and the test fixtures from the ZXInfo API
-  tools/zxdb-index.mjs         builds the ZXDB's own index from its dump, for the server (the Dockerfile runs it)
+  tools/zxdb-index.mjs         builds the ZXDB's own index from its dump, for the server (the `zxdb` layer runs it)
   zxdb.mjs                     how the index's text is written, and an entry of it read, for the tool's tests
   tools/bench.mjs              frames a second of the wasm build in Chrome, by model and loading a tape flat out
   tools/pictures.mjs           the pictures (below)
@@ -153,9 +153,9 @@ symbols stripped, into `target/wasm`) and moves it into `web/src/emulator/zx.was
 builds at once never leave half a file). When the module in place is newer than cargo's, it does nothing. **The build
 is reproducible**: the paths compiled in (a panic names its file) are written as `/zx` and `/cargo` instead of where the
 repository and the cargo registry are (`--remap-path-prefix`), and Cargo.lock is taken as it is, so the same sources
-and toolchain make the same bytes anywhere. The Dockerfile's Rust stage runs the same script (`ZX_WASM_OUT=path` puts
-the module elsewhere): its module is the very one the tests ran (built in podman here: the same SHA-256), and the
-smoke test checks that the module served is. `ZX_WASM_IN=path` takes a module compiled elsewhere. wasm-opt is no
+and toolchain make the same bytes anywhere. The `web` package layer in `nerd.toml` runs the same script,
+so its module is the very one the tests ran, and the
+smoke test checks that the module served is. wasm-opt is no
 longer run (`WASM_OPT=1` asks for it): it took 20 s, made the module 14% smaller (1.5% with Brotli: 203 KB against 206
 KB) and no faster, and made a module no test ran. `npm run dev` and `npm run build` run it first, and so do the
 page's, the build's and the wasm layer's tests.
@@ -730,8 +730,8 @@ file (`nerd test zxdb-dump`, which asks the server's own search: `app zxdb INDEX
 (`vite.config.ts`) starts the same server beside it (`app.mjs`) and passes it `/archive/`, `/zxinfo/`, `/nerd/` and
 `/nerd-feedback.js`, rather than keeping a copy of it in JavaScript: one pass-through, which the page test's part with
 ZXInfo down goes through. The usage's script it puts in its pages itself, as they are asked for. `cargo run -p app -- web/dist` serves a build (PORT or 8080), and stops on SIGTERM after
-what is in flight. The image (`Dockerfile`, from crux's `crux/wasm/Dockerfile.wasm`) runs it on distroless, the index
-beside it, with no Node. Its tests: `nerd test server` (`crates/app/tests/`).
+what is in flight. The image (`nerd.toml`'s `[package]`, built by `crux-pack` on Ubuntu 26.04) runs it as non-root with the index
+beside it, and no Node. Its tests: `nerd test server` (`crates/app/tests/`).
 
 ## Rewind, snapshots, files, settings
 
