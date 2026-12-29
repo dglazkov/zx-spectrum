@@ -27,7 +27,9 @@
 //!   "sha256", "opt", "memory", "features"}`.
 //!
 //! It builds in the workspace's target directory, under `wasm/`, so that it never waits on the lock of a build of the
-//! product's server, nor makes it build again.
+//! product's server, nor makes it build again. An exclusive lock at `wasm/.wasm-build.lock` stays held from `cargo rustc`
+//! until the built module has been read, so another build sharing that target directory cannot unlink or replace the
+//! artifact before it is read.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -337,6 +339,40 @@ fn write_stamp(stamp: &Path, says: &str) {
     }
 }
 
+/// Holds an exclusive lock in `target` across `cargo rustc` and reading the module it wrote, so another `wasm build`
+/// sharing that target directory cannot unlink or replace the artifact before it is read.
+fn build_lock(target: &Path) -> Result<std::fs::File, String> {
+    std::fs::create_dir_all(target).map_err(|e| format!("{}: {e}", target.display()))?;
+    let path = target.join(".wasm-build.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    file.lock()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(file)
+}
+
+fn read_module(built: &Path) -> Result<Vec<u8>, String> {
+    if !built.is_file() {
+        return Err(format!("cargo built no module at {}", built.display()));
+    }
+    std::fs::read(built).map_err(|e| format!("{}: {e}", built.display()))
+}
+
+fn build_and_read(
+    target: &Path,
+    built: &Path,
+    build: impl FnOnce() -> Result<(), String>,
+    read: impl FnOnce(&Path) -> Result<Vec<u8>, String>,
+) -> Result<Vec<u8>, String> {
+    let _lock = build_lock(target)?;
+    build()?;
+    read(built)
+}
+
 fn build(a: &Ask) -> Result<serde_json::Value, String> {
     for var in ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"] {
         if std::env::var_os(var).is_some_and(|v| !v.is_empty()) {
@@ -388,25 +424,25 @@ fn build(a: &Ask) -> Result<serde_json::Value, String> {
     if c.shared {
         cmd.arg("--").args(SHARED);
     }
-    run(&format!("cargo rustc -p {}", a.krate), &mut cmd)?;
     let built = target
         .join(TARGET)
         .join("release")
         .join(format!("{}.wasm", c.lib));
-    if !built.is_file() {
-        return Err(format!("cargo built no module at {}", built.display()));
-    }
-
     let dir = match a.out.parent() {
         Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
         _ => PathBuf::from("."),
     };
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let name = a
         .out
         .file_name()
         .ok_or_else(|| format!("--out {}: not a file", a.out.display()))?;
-    let module = std::fs::read(&built).map_err(|e| format!("{}: {e}", built.display()))?;
+    let module = build_and_read(
+        &target,
+        &built,
+        || run(&format!("cargo rustc -p {}", a.krate), &mut cmd),
+        read_module,
+    )?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let optimised = match &opt {
         Some(tool) => {
             let whole = dir
@@ -539,5 +575,52 @@ mod tests {
                 "--remap-path-prefix=/home/a/p/target/wasm=/target",
             ]
         );
+    }
+
+    #[test]
+    fn build_and_read_holds_the_lock_until_after_read() {
+        let target =
+            std::env::temp_dir().join(format!("wasm-build-lock-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&target);
+        struct Clean(PathBuf);
+        impl Drop for Clean {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _clean = Clean(target.clone());
+        let built = target.join("engine.wasm");
+        let lock_path = target.join(".wasm-build.lock");
+        let probe = || {
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(false)
+                .open(&lock_path)
+                .unwrap();
+            file.try_lock_shared()
+        };
+        let bytes = build_and_read(
+            &target,
+            &built,
+            || {
+                assert!(
+                    matches!(probe(), Err(std::fs::TryLockError::WouldBlock)),
+                    "build lock was not held exclusively during build"
+                );
+                std::fs::write(&built, b"\0asmquiet").unwrap();
+                Ok(())
+            },
+            |path| {
+                assert!(
+                    matches!(probe(), Err(std::fs::TryLockError::WouldBlock)),
+                    "build lock was not held exclusively while reading the built module"
+                );
+                read_module(path)
+            },
+        )
+        .unwrap();
+        assert_eq!(bytes, b"\0asmquiet");
+        assert!(probe().is_ok(), "build lock stayed held after read");
     }
 }

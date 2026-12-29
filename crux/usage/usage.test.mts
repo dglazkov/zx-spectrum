@@ -22,7 +22,7 @@ import { after, before, test as one } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
 import { hide, launch as starting } from "../chrome/launch.ts";
-import { granular, harnessRuns, type Of, partFiles, reader, type Shared, toldFrom } from "../chrome/touches.mts";
+import { chosen, type Held, type Of, type Shared, toldFrom } from "../chrome/touches.mts";
 import { heard } from "./heard.ts";
 
 type Browser = Awaited<ReturnType<typeof starting>>;
@@ -49,9 +49,9 @@ const HARNESS = ["../chrome/harness.ts", "../chrome/time.ts", "../chrome/choose.
 /** What chooses and reports every case here, which their own tests hold: that they run here at all, any one case shows. */
 const RUNS_BY = ["../chrome/touches.mts", "../chrome/report.mjs"];
 
-const cases: [string, string[], () => void | Promise<void>][] = [];
+const cases: Held[] = [];
 /** Holds a case, with what it claims, until all are read. */
-const test = (name: string, claims: string[], fn: () => void | Promise<void>) => void cases.push([name, claims, fn]);
+const test = (...held: Held) => void cases.push(held);
 
 const LIST = JSON.parse(readFileSync(join(here, "examples/usage.json"), "utf8"));
 const NEW_YORK = "America/New_York";
@@ -1057,24 +1057,13 @@ const OF: Of = {
 };
 
 // Which cases what changed touches, the rest skipped; none, where the test would run more than that.
-const claimed = cases.map(([name, claims]) => ({ name, claims }));
+// A product's test covers files no case here can know of, as what it runs tsx by, so every case runs there (crux#788).
 const told = toldFrom(here);
-const changed = told.filter((file) => file !== "nerd-usage.js" || !["usage.ts", "reach.ts"].some((of) => told.includes(of)));
-// A product's test covers files that no case here can know of, as what it runs tsx by: one of those runs every case, by
-// harnessRuns, and fails nothing (crux#788). In crux, a file its covers name is one to claim.
-const held = changed.filter((file) => existsSync(join(here, file)) && !(TAKEN && file.startsWith("../")));
-const wrong = granular(claimed, SHARED, [...partFiles(here), ...held], undefined, OF);
-const { run: touched, because } = harnessRuns(claimed, SHARED, changed, reader(undefined, here), undefined, OF);
-console.log(`usage.test.mts runs ${touched.size} of its ${cases.length} cases: ${because}.`);
-if (wrong.length) {
-  const said = `the test runs more than a change touches:\n${wrong.map((line) => `  ${line}`).join("\n")}`;
-  console.error(`granular: ${said}`);
-  process.exitCode = 1;
-  one("granular", () => assert.fail(said));
-}
+const changed = TAKEN ? [] : told.filter((file) => file !== "nerd-usage.js" || !["usage.ts", "reach.ts"].some((of) => told.includes(of)));
+const { run: touched, given } = chosen(cases, SHARED, OF, changed);
 // Every case but the first opens a page.
-if (!wrong.length && cases.slice(1).some(([name]) => touched.has(name))) {
+if (cases.slice(1).some(([name]) => touched.has(name))) {
   before(starts, { timeout: 300_000 });
   after(ends);
 }
-for (const [name, , fn] of cases) one(name, wrong.length ? { skip: "granular failed" } : touched.has(name) ? {} : { skip: "what changed touches nothing it tests" }, fn);
+for (const [name, how, fn] of given) one(name, how, fn);

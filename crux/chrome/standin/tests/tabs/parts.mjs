@@ -85,3 +85,51 @@ answers("answers from recordings", async ({ page, context, browser }) => {
   if ((await page.evaluate(asks("https://api.example/first"))) !== "the first") throw new Error("not from the recording");
 });
 answers("asks what none answers", ({ page }) => page.evaluate(asks("https://unrecorded.example/x")));
+
+// Shared reader tabs clear cookies and origin storage between parts, for both the suite's base and other open tabs'
+// http(s) origins. Both parts check empty first and then write, so whichever order the seed picks, the second checks.
+const readStorage = async (page) =>
+  page.evaluate(async () => ({
+    cookie: document.cookie,
+    localStorage: localStorage.getItem("k"),
+    indexedDB: (await indexedDB.databases()).map((db) => db.name),
+  }));
+const writeStorage = async (page) =>
+  page.evaluate(async () => {
+    document.cookie = "k=left; path=/; max-age=3600";
+    localStorage.setItem("k", "left");
+    await new Promise((resolve, reject) => {
+      const req = indexedDB.open("crux-tab-test", 1);
+      req.onupgradeneeded = () => req.result.createObjectStore("kv");
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction("kv", "readwrite");
+        tx.objectStore("kv").put("left", "k");
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  });
+
+const COOKIE_ONLY = "https://cookie-only.example/";
+const storage = group("storage", { why: "cookies and origin storage do not carry between tabs" });
+for (const title of ["first tab sees none and writes", "second tab sees none and writes"]) {
+  storage(title, async ({ page, context }) => {
+    const found = await readStorage(page);
+    const cookieOnly = await context.cookies([COOKIE_ONLY]);
+    const other = await context.newPage();
+    await other.goto("https://api.example/first");
+    const otherLocal = await other.evaluate(() => localStorage.getItem("other"));
+    const leaked = [];
+    if (found.cookie) leaked.push(`cookie=${found.cookie}`);
+    if (found.localStorage !== null) leaked.push(`localStorage=${found.localStorage}`);
+    if (found.indexedDB.length) leaked.push(`indexedDB=${found.indexedDB.join(",")}`);
+    if (cookieOnly.length) leaked.push(`cookieOnly=${cookieOnly.map((c) => `${c.name}=${c.value}`).join(",")}`);
+    if (otherLocal !== null) leaked.push(`other.localStorage=${otherLocal}`);
+    if (leaked.length) throw new Error(`the part before left ${leaked.join(", ")}`);
+    await writeStorage(page);
+    await context.addCookies([{ name: "k", value: "left", url: COOKIE_ONLY, expires: Math.floor(Date.now() / 1000) + 3600 }]);
+    await other.evaluate(() => localStorage.setItem("other", "left"));
+  });
+}

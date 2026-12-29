@@ -62,8 +62,8 @@
 //   its limit, in one process. A group that says `alone` runs first, with nothing beside it, one at a time too.
 // - A group that says `tab` opens a tab of a reader's Chrome, in the context it starts with, which the rest of its suite
 //   may run beside. Those tabs share a window, and only one of them is shown, so they go one at a time, of the four side
-//   by side; a tab, and what it opened, is closed where a page would be, and its context's routes go with it. The context
-//   stays, with its cookies and storage: what a part leaves there is the next tab's.
+//   by side; a tab, and what it opened, is closed where a page would be, and its context's cookies, origin storage for
+//   base and open tabs' http(s) origins, and routes go with it.
 // - Chrome keeps one trace for the whole browser, so a part takes it in turn: a Tracing.start on a CDP session its
 //   context made waits until the trace before it completes, and a trace a part leaves going is ended as the part ends.
 // - What a suite's module keeps for the group running, as its page, it takes from `current()`.
@@ -106,7 +106,7 @@ import { stripVTControlCharacters } from "node:util";
 import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, ConsoleMessage, Page, Request, Route, WebError } from "playwright-core";
 import type { Options as ChromeOptions } from "./launch.ts";
 import { atBase, chooseGroups, claimable, coarse, covered, coversIn, halfCovered, longestFirst, ordered, short, standsFor } from "./choose.ts";
-import { FURTHEST, Inconclusive, keeping, Overran, overslept, RealTime, seen, sightings, Skip, type Span, took, verdict, wall, watch, within } from "./time.ts";
+import { Inconclusive, keeping, Overran, overslept, RealTime, seen, sightings, Skip, type Span, took, verdict, wall, watch, within } from "./time.ts";
 
 // What a product imports of the harness, by the name it has always had here, from the files it is split into (crux#615):
 // time.ts, time and stalls; choose.ts, what a run chooses to run and in what order.
@@ -808,10 +808,42 @@ async function choose(suite: Suite, name: string, root: string, words: string[])
 
 type Result = { label: string; outcome: ReturnType<typeof verdict>; ms: number; message?: string; where?: string };
 
-/** Tells a wait on the page to wait past where a limit of `seconds` can stretch, as it is told its timeout as it begins,
- * before the machine can be looked at, and cannot be told more of what is kept after: the limit itself ends it, and
- * `waitedFor` says what it was. */
-const waitsPast = (here: Here, seconds: number) => here.context?.setDefaultTimeout(seconds * (FURTHEST + 1) * 1000);
+/** Disables Playwright's default timeout on the context so `within()` always ends waits with `Overran`, `waitedFor`
+ * names what held the part, and `leftBy` skips its check. Explicit per-call timeouts still apply. */
+const waitsPast = (here: Here) => here.context?.setDefaultTimeout(0);
+
+/** Clears cookies and origin storage for a reader's shared tab context before its tabs close: `base` and each open tab's
+ * http(s) origin. When a part closed its last tab, a temporary blank page supplies the CDP session `Storage.clearDataForOrigin`
+ * needs (a browser-level session rejects it with an internal error). */
+async function clearTab(context: BrowserContext, base: string, pages: Page[]): Promise<void> {
+  const origins = new Set<string>();
+  for (const url of [base, ...pages.map((p) => p.url())]) {
+    if (!url) continue;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") origins.add(parsed.origin);
+    } catch {
+      // Ignore empty or non-URL addresses.
+    }
+  }
+  await context.clearCookies().catch(() => undefined);
+  if (!origins.size) return;
+  let target: Page | undefined = pages[0];
+  let temp: Page | undefined;
+  try {
+    if (!target) target = temp = await context.newPage();
+    const cdp = await context.newCDPSession(target);
+    try {
+      for (const origin of origins) await cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" }).catch(() => undefined);
+    } finally {
+      await cdp.detach().catch(() => undefined);
+    }
+  } catch {
+    // Context or tab already closed.
+  } finally {
+    await temp?.close().catch(() => undefined);
+  }
+}
 
 /** The context a unit's page opens in: on a tab, the reader's first; or one of its own, made as the suite, the group and
  * a part that goes alone say. */
@@ -907,7 +939,7 @@ async function heldTo<T>(here: Here, doing: () => T | Promise<T>, seconds: numbe
  * part is to its limit, saying what it waited for where it ran out. */
 async function opened(here: Here, suite: Suite, group: Group, closing: () => Promise<void>, telling: Telling): Promise<unknown> {
   const opening = suite.opening ?? 60;
-  waitsPast(here, opening);
+  waitsPast(here);
   const open = group.open ?? suite.open;
   if (open) await heldTo(here, () => open(here.page, here.base), opening, "the page was still opening", closing, telling);
   const start = group.start ?? suite.start;
@@ -1216,7 +1248,9 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
         away = !tab
           ? () => context.close()
           : async () => {
-              await Promise.all(context.pages().map((tab) => tab.close()));
+              const pages = context.pages();
+              await clearTab(context, base, pages);
+              await Promise.all(pages.map((tab) => tab.close().catch(() => undefined)));
               await context.unrouteAll({ behavior: "ignoreErrors" });
               deaf();
             };
@@ -1257,7 +1291,7 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
         const limit = limitOf(p, group);
         const t0 = performance.now();
         const [from, kept] = [wall(), keeping()];
-        waitsPast(here, limit);
+        waitsPast(here);
         let { detail, failure } = await ranOut(here, () => p.fn(here), limit, cutOff, telling(label));
         // A trace it left going is no trace for the next part to wait on.
         await endTraces(here);

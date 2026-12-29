@@ -25,9 +25,8 @@ import { cannotShare, cannotTab, chooseGroups, sampling, claimable, coarse, coun
 
 // Held as the file is read, each with what it claims, and run side by side at its end: node:test goes one at a time but in
 // a suite that says otherwise. To run one case, give node its name outside nerd, where NERD_CHANGED narrows nothing:
-// `tsx --test --test-name-pattern="WORDS OF ITS NAME" harness.test.mts`; where it says it skipped the case, as it does for
-// every case when `granular` fails, run it without the pattern to see why (crux#596). A failed `granular` fails the run
-// whatever the pattern, its reason on standard error (crux#615).
+// `tsx --test --test-name-pattern="WORDS OF ITS NAME" harness.test.mts`. A failed `granular` fails the run whatever the
+// pattern, its reason on standard error (crux#615) and on each skipped case (crux#868).
 type Wave = "early" | "first";
 const cases: [string, string[], (t: TestContext) => void | Promise<void>, Wave?][] = [];
 const test = (name: string, claims: string[], fn: (t: TestContext) => void | Promise<void>, wave?: Wave) => void cases.push([name, claims, fn, wave]);
@@ -217,6 +216,20 @@ test("a hang the machine kept to the end of its limit's reach is ended by that l
   assert.match(part.said!, /^still going after [\d.]+s: its 1s limit, stretched as the machine kept it from running [\d.]+s, waiting for locator\('#never'\)/);
 }, "first");
 
+test("a stall past seconds times FURTHEST+1 fails with Overran and waitedFor, not Playwright's timeout (crux#872)", ["standin/tests/stalls-long", "within", "reach", "FURTHEST", "waitedFor", "leftBy", "Overran", "took", "ranOut", "waitsPast"], async () => {
+  const { code, out, one } = await stalledLong();
+  assert.equal(code, 1, out);
+  const part = one("past › hangs past its stretched default timeout");
+  assert.equal(part.outcome, "failed", out);
+  assert.match(part.said!, /^still going after [\d.]+s: its 0\.25s limit, stretched as the machine kept it from running [\d.]+s, waiting for locator\('#never'\)/, out);
+  assert.doesNotMatch(part.said!, /Timeout \d+ms exceeded|neutral ran/, out);
+}, "first");
+
+test("an explicit per-call timeout still ends its wait with default timeout disabled (crux#872)", ["standin/tests/stalls-long", "waitsPast", "opened"], async () => {
+  const { out, one } = await stalledLong();
+  assert.equal(one("stalled › keeps an explicit per-call timeout").outcome, "passed", out);
+});
+
 test("a stall does not excuse what is no judgment of real time", ["standin/tests/stalls", "RealTime", "verdict", "endOf"], async () => {
   const { code, one } = await stalled();
   assert.equal(code, 1);
@@ -404,7 +417,9 @@ test("every kind of wait a part's limit ends says what it waited for", ["standin
     ["a click, then nothing", never],
     ["an event and a click, then a finally that asks the page", /, waiting for event "popup" and waiting for locator\('#never'\)$/],
     ["an event and a click", /(?:its limit|from running [\d.]+s), waiting for locator\('#never'\)$/],
-    ["a poll, then a finally that asks the page", /, in page\.evaluate$/],
+    // Between looks the next evaluate fails on the closed page (`in page.evaluate`); in flight as the limit passes and
+    // finished without error before close, it is named by what it was given (crux#863).
+    ["a poll, then a finally that asks the page", /, in page\.evaluate(?:, for window\.never, at tests\/waits\/hung\.mjs:\d+:\d+)?$/],
     ["a wait, and after it one that never ends", /, in page\.waitForFunction, and still going after its page closed$/],
     ["a wait on no page, that never ends", /, and still going after its page closed, so what it waited for is not known$/],
   ] as const) {
@@ -428,7 +443,7 @@ test("a wait on a Chrome the suite starts itself says what it waited for, and is
     ["given › a locator", `${limit}, waiting for locator\\('#never'\\) to be visible$`],
     ["given › a function", `${limit}, in page\\.waitForFunction$`],
     ["given › a response", `${limit}, waiting for response "\\*\\*/never"$`],
-    ["given › a poll", `${limit}, in page\\.evaluate$`],
+    ["given › a poll", `${limit}, in page\\.evaluate(?:, for window\\.never, ${at})?$`],
     ["opened › opens", `the page was still opening after .*${limit}, waiting for locator\\('#never'\\) to be visible$`],
     // On one it kept: by what the call was given.
     ["not given › a locator", `${limit}, in locator\\.waitFor, for internal:text="never"i, ${at}, ${open}$`],
@@ -573,6 +588,13 @@ test("a tab is held to its limit, and neither it nor what it leaves is found by 
   const order = parts.map((p) => p.part);
   assert.ok(order.indexOf("tabs › leaves a route on its context") < order.indexOf("tabs › meets no route left"), `the seed has to put it after: ${order}`);
   assert.equal(one("tabs › meets no route left").outcome, "passed", one("tabs › meets no route left").said);
+}, "first");
+
+test("a reader's tab clears cookies and origin storage before the next tab opens", ["standin/tests/tabs", "clearTab"], async () => {
+  const { one } = await tabbed();
+  for (const title of ["first tab sees none and writes", "second tab sees none and writes"]) {
+    assert.equal(one(`storage › ${title}`).outcome, "passed", one(`storage › ${title}`).said);
+  }
 }, "first");
 
 test("tabs go one at a time, each shown, and a group that says otherwise is on a page of its own beside them", ["standin/tests/tabs", "contextFor"], async () => {
@@ -1850,11 +1872,13 @@ test("harness.ts exports every name it exported before it was split, and no othe
 });
 
 test("granular: a failed one fails the run under any --test-name-pattern, saying so", [], async () => {
-  // A copy of the part, its node_modules linked, with a file beside harness.ts that no case claims, as a backup left there.
+  // A copy of the part, its node_modules linked, with a file beside harness.ts that no case claims and an unclaimed
+  // declaration in harness.ts.
   const copy = mkdtempSync(join(scratch, "stray-"));
   cpSync(here, copy, { recursive: true, filter: (from) => basename(from) !== "node_modules" });
   symlinkSync(join(here, "node_modules"), join(copy, "node_modules"));
   writeFileSync(join(copy, "harness.ts.orig"), readFileSync(join(here, "harness.ts")));
+  writeFileSync(join(copy, "harness.ts"), `${readFileSync(join(here, "harness.ts"), "utf8")}\nexport function unclaimedForTest() {}\n`);
   const child = spawn(join(here, "node_modules/.bin/tsx"), ["--test", "--test-reporter=spec", "--test-name-pattern=took: as nerd says it", "harness.test.mts"], { cwd: copy, env, stdio: ["ignore", "pipe", "pipe"] });
   let [out, err] = ["", ""];
   child.stdout.on("data", (d) => (out += d));
@@ -1862,6 +1886,7 @@ test("granular: a failed one fails the run under any --test-name-pattern, saying
   const code = await new Promise((resolve) => child.on("close", resolve));
   assert.notEqual(code, 0, `a run whose granular failed passed:\n${out}${err}`);
   assert.match(out + err, /granular: the test runs more than a change touches:\n\s*harness\.ts\.orig is claimed by no case/);
+  assert.match(out, /took: as nerd says it .*# granular failed: harness\.ts\.orig is claimed by no case: claim it in the cases that test it; harness\.ts's unclaimedForTest is claimed by no case: claim it in the cases that test it/);
 });
 
 test("chooseGroups: each part by its own patterns, and only what a part claims is claimed", ["glob"], () => {
@@ -2250,7 +2275,7 @@ function planWaves<T extends readonly [string, unknown, unknown, Wave?]>(entries
 }
 const waves = planWaves(cases);
 const addCase = ([name, , fn]: (typeof cases)[number]) =>
-  one(name, wrong.length ? { skip: "granular failed" } : touched.has(name) ? {} : { skip: "what changed touches nothing it tests" }, fn);
+  one(name, wrong.length ? { skip: `granular failed: ${wrong.join("; ")}` } : touched.has(name) ? {} : { skip: "what changed touches nothing it tests" }, fn);
 describe("side by side", () => {
   for (const [i, wave] of waves.entries()) {
     describe(`wave ${i + 1}`, { concurrency: wave.length }, () => {

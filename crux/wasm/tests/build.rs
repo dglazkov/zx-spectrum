@@ -507,6 +507,74 @@ fn a_stamp_holds_for_the_file_it_was_written_for() {
     assert_eq!(stamps(&dir).len(), 1);
 }
 
+/// The binary holds `target/wasm/.wasm-build.lock` exclusively through `cargo rustc`, and lets it go once the build
+/// finishes, so another build sharing that target directory cannot unlink or replace the module before it is read.
+#[test]
+fn build_holds_the_target_lock_during_cargo_rustc() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Stdio;
+
+    let dir = fixture("target-lock");
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let wrapper = bin.join("cargo-wrap");
+    std::fs::write(
+        &wrapper,
+        "#!/bin/sh\nif [ \"$1\" = \"rustc\" ]; then\n  \"$REAL_CARGO\" \"$@\" </dev/null || exit $?\n  echo 'wasm-test:cargo-rustc-done' >&2\n  IFS= read -r _ || true\n  exit 0\nfi\nexec \"$REAL_CARGO\" \"$@\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let real_cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let mut c = wasm(&dir, &["fixture-engine", "--out", "../out/engine.wasm"]);
+    c.env("REAL_CARGO", real_cargo)
+        .env("CARGO", &wrapper)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut child = c.spawn().unwrap();
+    let stdin = child.stdin.take().unwrap();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap()).lines();
+
+    let mut said = String::new();
+    let mut reached = false;
+    for line in &mut stderr {
+        let line = line.unwrap();
+        if line == "wasm-test:cargo-rustc-done" {
+            reached = true;
+            break;
+        }
+        said.push_str(&line);
+        said.push('\n');
+    }
+    let lock_path = dir.join("ws/target/wasm/.wasm-build.lock");
+    let probe = || {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+            .unwrap();
+        file.try_lock_shared()
+    };
+    let during = reached.then(probe);
+    drop(stdin);
+    for line in stderr {
+        said.push_str(&line.unwrap());
+        said.push('\n');
+    }
+    let status = child.wait().unwrap();
+
+    assert!(reached, "cargo wrapper did not finish rustc:\n{said}");
+    assert!(
+        matches!(during, Some(Err(std::fs::TryLockError::WouldBlock))),
+        "target build lock was not held exclusively during cargo rustc: {during:?}"
+    );
+    assert!(status.success(), "wasm build failed:\n{said}");
+    assert!(probe().is_ok(), "target build lock stayed held after build");
+}
+
 #[test]
 fn opt_with_no_wasm_opt_fails_and_writes_nothing() {
     let dir = fixture("no-opt");
