@@ -661,9 +661,9 @@ test("a failure names an address by its origin and path, never its query or frag
   for (const said of [out, JSON.stringify(parts)]) assert.doesNotMatch(said, /PROBE-/);
 });
 
-// Only successful file selections opt in. A fresh worker runs the real entry point with its own module cache,
-// environment, streams, exit and report. It uses one of the same four browserless slots. Keep command lines,
-// git bases, refusals, failed reports and pipes in their own processes (crux#685).
+// Successful file selections and isolated word-refusal checks (crux#846) opt in. A fresh worker runs the real entry
+// point with its own module cache, environment, streams, exit and report. It uses one of the same four browserless slots.
+// Keep bare CLI checks, git bases, the earlier refusal checks, failed reports and pipes in their own processes (crux#685).
 const selectFiles = (suite: "narrow" | "apart" | "granular", given: Record<string, string>) => stand([suite], given, { selection: true });
 const narrow = (changed: string) => selectFiles("narrow", { NERD_CHANGED: `${changed}\n` });
 
@@ -735,7 +735,8 @@ test("a run outside nerd is refused with the whole form, and it and words that c
 test("words no part has are refused as nerd's contract says: why in NERD_REFUSED, no part reported, exit 2 (crux#846)", ["standin/tests/narrow", "choose", "refuseWords", "typed", "exit"], async () => {
   const refused = async (words: string[], given: Record<string, string> = {}) => {
     const file = join(scratch, `refused-${++runs}`);
-    const got = await stand(["narrow", ...words], { NERD_REFUSED: file, NERD_TEST: "sound", ...given });
+    // Run in a fresh worker so these seven contract checks add no child processes to chrome-selection (crux#881).
+    const got = await stand(["narrow", ...words], { NERD_REFUSED: file, NERD_TEST: "sound", ...given }, { selection: true });
     return { ...got, why: existsSync(file) ? readFileSync(file, "utf8") : null };
   };
   const [none, chosen, option, two, alone, neither, word] = await Promise.all([

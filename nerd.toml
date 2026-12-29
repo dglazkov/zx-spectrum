@@ -342,5 +342,5 @@ run = "mkdir -p web/.zxdb && node web/tools/zxdb-index.mjs --fetch web/.zxdb/zxd
 copy = [{ from = "web/.zxdb/zxdb-index.txt.gz", dest = "/srv/zxdb-index.txt.gz" }]
 
 [crux]
-commit = "45b8c2a24061777228b0e950961886817bac46f3"
+commit = "dbfc9aea827a13976ab1e870b80e67c05681d5ca"
 parts = ["server", "telemetry", "widget", "load", "probe", "wasm", "chrome", "usage"]
