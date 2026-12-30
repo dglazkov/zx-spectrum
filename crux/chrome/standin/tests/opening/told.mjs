@@ -55,7 +55,7 @@ test("a poll beside an event told of before it", async ({ page }) => {
 });
 test("a page that does not answer", async ({ page, base }) => {
   await page.route("**/slow?*", async (route) => {
-    await sleep(3500); // past the 2 s its page is given to say its text, which it does not while it goes to another
+    await waitActive(3500); // active time, past waiting (0.5 s) and the 2 s its page is given to say its text, which it does not while it goes to another
     await route.fulfill({ body: "slow" });
   });
   await page.goto(`${base}slow?token=hidden`);

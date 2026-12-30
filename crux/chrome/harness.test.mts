@@ -13,11 +13,12 @@ import { createHash } from "node:crypto";
 import { blazerChanges, coversIn, halfCovered } from "./choose.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, describe, test as one, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { granular as coarseCases, harnessRuns, partFiles, reader, type Shared, told } from "./touches.mts";
 import { keeping, seen, wall } from "./time.ts";
@@ -2163,17 +2164,67 @@ test("took: as nerd says it", [], () => {
 test("vite: on a port it chooses, watching nothing and reloading nothing, whatever the product says", [], async () => {
   let config: any;
   let closed = false;
+  const caller = { name: "caller-plugin" };
   const stand = async (given: unknown) => {
     config = given;
     return { listen: async () => undefined, resolvedUrls: { local: ["http://localhost:5199/"] }, close: () => (closed = true) };
   };
-  const served = await vite(stand, { root: "web", server: { port: 5190, strictPort: true, fs: { strict: false } } })();
+  const served = await vite(stand, { root: "web", plugins: [caller], server: { port: 5190, strictPort: true, fs: { strict: false } } })();
   assert.equal(config.root, "web");
   assert.deepEqual(config.server, { port: 0, strictPort: false, fs: { strict: false }, watch: null, hmr: false });
+  assert.equal(config.plugins[0], caller);
+  assert.equal(config.plugins.length, 2);
+  assert.equal(config.plugins[1].name, "crux-no-watch");
+  assert.equal(config.plugins[1].enforce, "post");
+  const resolved = { server: { watch: { interval: 100 } as unknown } };
+  config.plugins[1].configResolved(resolved);
+  assert.equal(resolved.server.watch, null);
   assert.equal(served.base, "http://localhost:5199/");
   served.close();
   assert.equal(closed, true);
 });
+
+test("vite (real Vite 8): watches nothing when a vite.config.js is loaded", [], async () => {
+  const { createServer } = (await import(pathToFileURL(join(here, "../../tools/vite/node_modules/vite/dist/node/index.js")).href)) as {
+    createServer: (config: unknown) => Promise<any>;
+  };
+  const configs = [
+    ["plain config file", `export default { server: { port: 4444 } };\n`],
+    [
+      "config file with watch and post plugin",
+      `export default {
+        server: { port: 4444, watch: { interval: 100 } },
+        plugins: [{ name: "config-post", enforce: "post", configResolved(c) { c.server.watch = { interval: 200 }; } }],
+      };\n`,
+    ],
+  ];
+  for (const [label, source] of configs) {
+    const dir = mkdtempSync(join(scratch, "vite-no-watch-"));
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "index.html"), "<!doctype html><title>vite-no-watch</title>");
+    writeFileSync(join(dir, "src/main.js"), "console.log(1);\n");
+    writeFileSync(join(dir, "vite.config.js"), source);
+    let callerRan = false;
+    let server: any;
+    const capture = async (given: unknown) => (server = await createServer(given));
+    const served = await vite(capture, {
+      root: dir,
+      plugins: [{ name: "caller-check", configResolved() { callerRan = true; } }],
+      server: { port: 5190, strictPort: true },
+    })();
+    try {
+      assert.equal(callerRan, true, label);
+      assert.equal(server.config.server.watch, null, label);
+      assert.equal(server.config.server.hmr, false, label);
+      assert.equal(server.watcher.constructor.name, "NoopWatcher", label);
+      assert.deepEqual(Object.keys(server.watcher.getWatched()), [], label);
+      const res = await fetch(served.base);
+      assert.equal(res.status, 200, label);
+    } finally {
+      await served.close();
+    }
+  }
+}, "early");
 
 test("firstFrame: the first test-file frame, skipping harness, dependencies, internals, and browser frames", [], () => {
   const root = join(here, "standin");

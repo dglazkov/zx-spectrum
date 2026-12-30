@@ -486,10 +486,19 @@ export async function pause(page: Page) {
 
 /** `serve`, by Vite's createServer, which the product depends on: on a port of its own, as the product's other clones
  * run the same test at once, read from what the server says; and neither watching files nor reloading the page, as a
- * file another session saves must not reload a part's page. */
-export function vite(createServer: (config: any) => Promise<any>, config: { server?: object; [key: string]: unknown } = {}) {
+ * file another session saves must not reload a part's page. Vite's mergeConfig skips null when a config file is loaded,
+ * so a post plugin clears server.watch again after config resolution (crux#886). */
+export function vite(createServer: (config: any) => Promise<any>, config: { server?: object; plugins?: readonly unknown[]; [key: string]: unknown } = {}) {
   return async (): Promise<Served> => {
-    const server = await createServer({ logLevel: "error", ...config, server: { ...config.server, port: 0, strictPort: false, watch: null, hmr: false } });
+    const noWatch = {
+      name: "crux-no-watch",
+      enforce: "post",
+      configResolved(c: { server: { watch: unknown } }) {
+        c.server.watch = null;
+      },
+    };
+    const plugins = [...(Array.isArray(config.plugins) ? config.plugins : config.plugins ? [config.plugins] : []), noWatch];
+    const server = await createServer({ logLevel: "error", ...config, plugins, server: { ...config.server, port: 0, strictPort: false, watch: null, hmr: false } });
     await server.listen();
     return { base: server.resolvedUrls.local[0], close: () => server.close() };
   };
