@@ -1,7 +1,20 @@
 // Waits that never end, on pages of a Chrome the suite starts itself (crux#776): of a page it hands to the harness, and of
 // one it keeps to itself.
+import { setTimeout as sleep } from "node:timers/promises";
 import { current, group } from "../../../harness.ts";
+import { keeping, sightings } from "../../../time.ts";
 import { chrome } from "./suite.mjs";
+
+/** Waits until `ms` of non-stalled time has passed so injected stalls cannot satisfy a wait before `waiting`. */
+async function waitActive(ms) {
+  const kept = keeping();
+  const started = performance.now();
+  for (let left = ms; left > 0; ) {
+    await sleep(Math.min(left, ms));
+    await sightings();
+    left = ms - (performance.now() - started - kept());
+  }
+}
 
 async function pageOf(base) {
   const browser = chrome();
@@ -22,8 +35,10 @@ given("a poll", async ({ page }) => {
   while (!(await page.evaluate("window.never"))) await new Promise((resolve) => setTimeout(resolve, 150));
 });
 given("a wait told of", { limit: 20 }, async ({ page }) => {
-  await page.evaluate("void setTimeout(() => { window.came = 1 }, 1500)");
-  await page.waitForFunction("window.came");
+  const came = page.waitForFunction("window.came");
+  await waitActive(1000);
+  await page.evaluate("window.came = 1");
+  await came;
 });
 
 // A page the suite may keep for its next part, as a pool does: the harness closes it where a limit ends a part alone.

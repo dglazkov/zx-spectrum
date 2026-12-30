@@ -1276,6 +1276,16 @@ test("a wait that goes on is told of before its limit ends it, once, with what i
   assert.match(told("waits › opens", "FAIL", ", as its page opens"), /in page\.waitForSelector, for locator\('#never'\), at .*tests\/opening\/groups\.mjs:\d+:\d+.*\. Its page says "a page"$/);
 });
 
+test("a stall stretching a short call or pause past waiting emits no waiting line, and a wait after a stall is still told of (crux#885)", ["standin/tests/opening", "tellsWaits", "hearCalls", "heldTo", "keeping", "sightings"], async () => {
+  const { out, one } = await openings();
+  for (const name of ["a short call", "a pause between calls", "a wait after a stall"]) {
+    assert.equal(one(`stalled › ${name}`).outcome, "passed", out);
+  }
+  assert.doesNotMatch(out, /waiting {2}stalled › a short call:/);
+  assert.doesNotMatch(out, /waiting {2}stalled › a pause between calls:/);
+  assert.match(out, /^waiting {2}stalled › a wait after a stall: [\d.]+s in page\.waitForFunction, for window\.came, at tests\/opening\/told\.mjs:\d+:\d+\. Its page says "a page"$/m);
+});
+
 test("run outside nerd, it says so; --list needs no nerd", ["standin/tests/narrow", "standin/tests/apart", "exit"], async () => {
   const { NERD_TEST: _, ...outside } = env;
   const run = (args: string[]) =>

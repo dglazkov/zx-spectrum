@@ -518,12 +518,12 @@ async function answerFrom(context: BrowserContext, base: string, recordings: Rec
 /** A call of Playwright's, as it tells its instrumentation: its name, as locator.click, its failure once it has one, what
  * it says of itself where it waits for an event, and the lines of the test it was made from, the innermost first. */
 type Call = { apiName: string; error?: Error; title?: string; frames?: { file: string; line: number; column: number; function?: string }[] };
-/** A call as it began: with what it was given, and when, by `performance.now()`. */
-type Begun = { call: Call; params: { selector?: string; expression?: string; url?: string }; at: number };
+/** A call as it began: with what it was given, when, by `performance.now()`, and what the machine kept from then. */
+type Begun = { call: Call; params: { selector?: string; expression?: string; url?: string }; at: number; kept: () => number };
 /** The calls of a part, or of a page's opening, that have begun and not ended, and the first to fail since `failed` was
- * last cleared; and for `tellsWaits`, the last to begin, the places in the test calls were made from, and when one was
- * first made from a new place, or the work began. */
-type Calls = { pending: Map<Call, Begun>; failed: Call | null; last: Begun | null; places: Set<string>; moved: number };
+ * last cleared; and for `tellsWaits`, the last to begin, the places in the test calls were made from, when one was
+ * first made from a new place (or the work began), and what the machine kept from then. */
+type Calls = { pending: Map<Call, Begun>; failed: Call | null; last: Begun | null; places: Set<string>; moved: number; movedKept: () => number };
 
 /** Whose calls are whose: kept by the work that makes them, as parts run side by side in one browser, and what a part
  * stopped at its limit still does after it is no call of the next one's. */
@@ -542,13 +542,14 @@ function hearCalls(browser: Browser) {
     onApiCallBegin: (call: Call, asked?: { params?: Begun["params"] }) => {
       const calls = calling.getStore();
       if (!calls) return;
-      const begun = { call, params: asked?.params ?? {}, at: performance.now() };
+      const begun = { call, params: asked?.params ?? {}, at: performance.now(), kept: keeping() };
       calls.pending.set(call, begun);
       calls.last = begun;
       const place = (call.frames ?? []).map((f) => `${f.file}:${f.line}:${f.column}`).join();
       if (calls.places.has(place)) return;
       calls.places.add(place);
       calls.moved = begun.at;
+      calls.movedKept = begun.kept;
     },
     onApiCallEnd: (call: Call) => {
       const calls = calling.getStore();
@@ -660,17 +661,42 @@ function tellsWaits(here: Here, calls: Calls, { label, after, root, say }: Telli
   const told = new Set<Call>();
   let toldOf: number | null = null;
   let over = false;
+  let checking = false;
+  const elapsed = (now: number, since: number, kept: () => number) => Math.max(0, now - since - kept());
+  const candidates = (now: number) => {
+    const gone = (since: number, kept: () => number) => elapsed(now, since, kept) >= after * 1000;
+    const fresh = [...calls.pending.values()].filter(({ call, at, kept }) => !told.has(call) && gone(at, kept));
+    const idle = !fresh.length && toldOf !== calls.moved && gone(calls.moved, calls.movedKept);
+    return { fresh, idle };
+  };
   const look = async () => {
-    if (!here.page && !calls.last) return; // a suite with no Chrome, or none asked anything yet
-    const now = performance.now();
-    const gone = (since: number) => now - since >= after * 1000;
-    const fresh = [...calls.pending.values()].filter(({ call, at }) => gone(at) && !told.has(call));
+    if (over || checking || (!here.page && !calls.last)) return; // a suite with no Chrome, or none asked anything yet
+    let now = performance.now();
+    let { fresh, idle } = candidates(now);
+    if (!fresh.length && !idle) return;
+    const lookedMoved = calls.moved;
+    // Wait for watch() to record any stall (turns or schedstat) that just ended before reporting.
+    checking = true;
+    try {
+      await sightings();
+    } finally {
+      checking = false;
+    }
+    if (over) return;
+    now = performance.now();
+    ({ fresh, idle } = candidates(now));
     let line: string;
-    if (fresh.length) line = `${took(now - fresh[0].at)} in ${fresh.map((begun) => askedFor(begun, here.page, root)).join(", and in ")}`;
-    else if (toldOf === calls.moved || !gone(calls.moved)) return;
-    else line = `${took(now - calls.moved)} with nothing new asked of its page${calls.last ? `, last ${askedFor(calls.last, here.page, root)}` : ""}`;
-    for (const { call } of fresh) told.add(call);
-    toldOf = calls.moved;
+    if (fresh.length) {
+      line = `${took(elapsed(now, fresh[0].at, fresh[0].kept))} in ${fresh.map((begun) => askedFor(begun, here.page, root)).join(", and in ")}`;
+      for (const { call } of fresh) told.add(call);
+      // Keep the pre-sightings moved timestamp so a poll started while sightings() awaited is still told of.
+      toldOf = lookedMoved;
+    } else if (idle) {
+      line = `${took(elapsed(now, calls.moved, calls.movedKept))} with nothing new asked of its page${calls.last ? `, last ${askedFor(calls.last, here.page, root)}` : ""}`;
+      toldOf = calls.moved;
+    } else {
+      return;
+    }
     const shown = await showing(here);
     if (!over) say(`waiting  ${label}: ${line}. ${shown}`);
   };
@@ -924,8 +950,8 @@ function hear(context: BrowserContext, warnings: boolean | undefined, { ownEvent
 /** `doing`, held to a limit of `seconds`: a wait of it told of as it goes on (`tellsWaits`), and where the limit ended it,
  * the failure says what it waited for, as a wait outlives the limit and says so once its page is gone. */
 async function heldTo<T>(here: Here, doing: () => T | Promise<T>, seconds: number, what: string, closing: () => Promise<void>, telling: Telling): Promise<T> {
-  const calls: Calls = { pending: new Map(), failed: null, last: null, places: new Set(), moved: performance.now() };
   const waited = keeping();
+  const calls: Calls = { pending: new Map(), failed: null, last: null, places: new Set(), moved: performance.now(), movedKept: waited };
   const work = calling.run(calls, async () => doing());
   try {
     return await within(work, seconds, what, waited, 0).finally(tellsWaits(here, calls, telling));
