@@ -344,3 +344,11 @@ copy = [{ from = "web/.zxdb/zxdb-index.txt.gz", dest = "/srv/zxdb-index.txt.gz" 
 [crux]
 commit = "d8efea82ff7392faa47ceafaa42b1f9469dd44e2"
 parts = ["server", "telemetry", "widget", "load", "probe", "wasm", "chrome", "usage"]
+
+[[intuition]]
+name = "server-build"
+run = "node probe/server-build.mjs"
+when = ["push"]
+baseline = "probe/server-build.json"
+covers = ["probe/server-build.mjs", "Cargo.toml", "Cargo.lock", "crates/app/Cargo.toml", "crux/server/Cargo.toml", "crux/telemetry/Cargo.toml", "crux/widget/Cargo.toml", "crux/load/Cargo.toml", "crux/usage/Cargo.toml"]
+limit = "1m"
