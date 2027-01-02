@@ -217,6 +217,10 @@ describe('the parts of corpus a change runs', () => {
     expect(count('crates/tape/src/tap.rs')).toBe(51);
     expect(count('crates/tape/src/tzx.rs')).toBe(35);
     expect(count('web/tests/corpus/run.mjs')).toBe(3);
+    expect(SHARED).not.toContain('web/tests/narrow-cargo.mjs');
+    expect(SHARED).not.toContain('web/tests/narrow-rust.mjs');
+    expect(count('web/tests/narrow-cargo.mjs')).toBe(3);
+    expect(count('web/tests/narrow-rust.mjs')).toBe(3);
     expect(count('crates/z80/src/exec.rs')).toBe(ALL);
     expect(count('crates/cli/tests/corpus/unclaimed.rs')).toBe(ALL);
   });

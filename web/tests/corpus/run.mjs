@@ -31,6 +31,8 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { claimable, coarse, covered, covers, repository, was } from '../parts.mjs';
+import { madeOf, manifestChanges, packageName } from '../narrow-cargo.mjs';
+import { idents, lexRust, normalizeWs, parseRustUnits, splitAttrHeader, splitTopLevelItems, unzipSurface } from '../narrow-rust.mjs';
 
 const PARTS_RS = 'crates/cli/tests/corpus/parts.rs';
 const UNZIP_LIB = 'crates/unzip/src/lib.rs';
@@ -116,214 +118,6 @@ const ALL_SNAPSHOT_CLAIMS = [
   'crates/spectrum/src/snap.rs',
 ];
 
-// --- Rust lexer helpers (comments and string literals) --------------------------------------------------------------
-
-/** Scans Rust source into two parallel views:
- * - `withStrings`: comments replaced by spaces, string/char literals kept.
- * - `codeOnly`: comments replaced by spaces, string literal contents stripped to `""` (raw strings too).
- * - `strings`: array of decoded/raw string literal bodies found in the source.
- */
-function lexRust(source) {
-  let withStrings = '';
-  let codeOnly = '';
-  const strings = [];
-  const n = source.length;
-  let i = 0;
-
-  while (i < n) {
-    const c = source[i];
-    const next = source[i + 1];
-
-    // Line comment
-    if (c === '/' && next === '/') {
-      while (i < n && source[i] !== '\n') {
-        withStrings += ' ';
-        codeOnly += ' ';
-        i++;
-      }
-      continue;
-    }
-
-    // Nested block comment
-    if (c === '/' && next === '*') {
-      let depth = 1;
-      withStrings += '  ';
-      codeOnly += '  ';
-      i += 2;
-      while (i < n && depth > 0) {
-        if (source[i] === '/' && source[i + 1] === '*') {
-          depth++;
-          withStrings += '  ';
-          codeOnly += '  ';
-          i += 2;
-        } else if (source[i] === '*' && source[i + 1] === '/') {
-          depth--;
-          withStrings += '  ';
-          codeOnly += '  ';
-          i += 2;
-        } else {
-          const ch = source[i] === '\n' ? '\n' : ' ';
-          withStrings += ch;
-          codeOnly += ch;
-          i++;
-        }
-      }
-      continue;
-    }
-
-    // Raw string: r#"..."#, br#"..."#
-    const rawMatch = (c === 'r' && (next === '"' || next === '#')) || (c === 'b' && next === 'r' && (source[i + 2] === '"' || source[i + 2] === '#'));
-    if (rawMatch) {
-      const start = i;
-      i += c === 'b' ? 2 : 1;
-      let hashes = 0;
-      while (i < n && source[i] === '#') {
-        hashes++;
-        i++;
-      }
-      if (source[i] === '"') {
-        i++;
-        const bodyStart = i;
-        const close = `"${'#'.repeat(hashes)}`;
-        const end = source.indexOf(close, i);
-        if (end !== -1) {
-          const body = source.slice(bodyStart, end);
-          strings.push(body);
-          const full = source.slice(start, end + close.length);
-          withStrings += full;
-          codeOnly += full.replace(/[^\n]/g, ' ');
-          i = end + close.length;
-          continue;
-        }
-      }
-      i = start;
-    }
-
-    // Normal or byte string literal: "...", b"..."
-    if (c === '"' || (c === 'b' && next === '"')) {
-      const start = i;
-      i += c === 'b' ? 2 : 1;
-      const bodyStart = i;
-      while (i < n && source[i] !== '"') {
-        if (source[i] === '\\' && i + 1 < n) i += 2;
-        else i++;
-      }
-      const body = source.slice(bodyStart, i);
-      if (i < n) i++;
-      const full = source.slice(start, i);
-      strings.push(body);
-      withStrings += full;
-      codeOnly += full.replace(/[^\n]/g, ' ');
-      continue;
-    }
-
-    // Char literal (avoid confusing lifetimes like `'static` or `'a`)
-    if (c === "'" && i + 1 < n) {
-      if (source[i + 1] === '\\') {
-        let j = i + 2;
-        while (j < n && source[j] !== "'" && j - i < 12) j++;
-        if (j < n && source[j] === "'") {
-          const lit = source.slice(i, j + 1);
-          withStrings += lit;
-          codeOnly += lit.replace(/[^\n]/g, ' ');
-          i = j + 1;
-          continue;
-        }
-      } else if (i + 2 < n && source[i + 2] === "'") {
-        const lit = source.slice(i, i + 3);
-        withStrings += lit;
-        codeOnly += lit.replace(/[^\n]/g, ' ');
-        i += 3;
-        continue;
-      }
-    }
-
-    withStrings += c;
-    codeOnly += c;
-    i++;
-  }
-  return { withStrings, codeOnly, strings };
-}
-
-function normalizeWs(s) {
-  return s.replace(/\s+/g, ' ').trim();
-}
-
-/** Splits comment-stripped Rust source into top-level chunks ending at `;` or closing `}` at brace depth 0. */
-function splitTopLevelItems(source) {
-  const { withStrings, codeOnly } = lexRust(source);
-  const chunks = [];
-  let start = 0;
-  let brace = 0;
-  let paren = 0;
-  let bracket = 0;
-  let pendingAttrs = [];
-
-  const flush = (end) => {
-    const rawWith = withStrings.slice(start, end);
-    const rawCode = codeOnly.slice(start, end);
-    if (rawWith.trim()) {
-      const trimmedWith = rawWith.trim();
-      const trimmedCode = rawCode.trim();
-      if (/^#\[(?!\[)/.test(trimmedCode) && !/[;{}]/.test(trimmedCode.slice(trimmedCode.indexOf(']') + 1))) {
-        pendingAttrs.push({ withStrings: trimmedWith, codeOnly: trimmedCode });
-      } else {
-        const prefixWith = pendingAttrs.map((a) => a.withStrings).join('\n');
-        const prefixCode = pendingAttrs.map((a) => a.codeOnly).join('\n');
-        pendingAttrs = [];
-        chunks.push({
-          withStrings: prefixWith ? `${prefixWith}\n${trimmedWith}` : trimmedWith,
-          codeOnly: prefixCode ? `${prefixCode}\n${trimmedCode}` : trimmedCode,
-        });
-      }
-    }
-    start = end;
-  };
-
-  for (let i = 0; i < codeOnly.length; i++) {
-    const ch = codeOnly[i];
-    if (ch === '{') brace++;
-    else if (ch === '}') {
-      brace--;
-      if (brace === 0 && paren === 0 && bracket === 0) {
-        let end = i + 1;
-        while (end < codeOnly.length && codeOnly[end] === ' ') end++;
-        if (codeOnly[end] === ';') end++;
-        flush(end);
-        i = end - 1;
-      }
-    } else if (ch === '(') paren++;
-    else if (ch === ')') paren--;
-    else if (ch === '[') bracket++;
-    else if (ch === ']') {
-      bracket--;
-      if (brace === 0 && paren === 0 && bracket === 0) {
-        // Standalone inner `#![...];` or outer `#[...]` attribute.
-        const seg = codeOnly.slice(start, i + 1).trim();
-        if (/^#\[/.test(seg) || /^#!\[/.test(seg)) {
-          let end = i + 1;
-          while (end < codeOnly.length && codeOnly[end] === ' ') end++;
-          if (codeOnly[end] === ';') end++;
-          flush(end);
-          i = end - 1;
-        }
-      }
-    } else if (ch === ';' && brace === 0 && paren === 0 && bracket === 0) {
-      flush(i + 1);
-    }
-  }
-  flush(codeOnly.length);
-  if (pendingAttrs.length) {
-    chunks.push({
-      withStrings: pendingAttrs.map((a) => a.withStrings).join('\n'),
-      codeOnly: pendingAttrs.map((a) => a.codeOnly).join('\n'),
-    });
-  }
-  return chunks;
-}
-
-const idents = (code) => new Set(code.match(/\b[A-Za-z_][A-Za-z0-9_]*\b/g) ?? []);
-
 // --- parts.rs parsing and claim derivation --------------------------------------------------------------------------
 
 /** Parses crates/cli/tests/corpus/parts.rs into preamble, named items, and the ALL parts list. */
@@ -335,7 +129,7 @@ export function parseCorpusParts(source) {
 
   for (const chunk of chunks) {
     // Strip leading outer attributes to inspect the declaration header.
-    const declCode = chunk.codeOnly.replace(/^(?:#\[[^\]]*\]\s*)*/s, '');
+    const { declCode } = splitAttrHeader(chunk);
     const allMatch = /^pub\s+static\s+ALL\b/.test(declCode);
     if (allMatch) {
       if (allChunk) return { error: 'parts.rs defines ALL more than once' };
@@ -470,6 +264,8 @@ export function buildParts(partsSource, fixturesText) {
     }
     if (RUNNER.includes(part)) {
       claims.add('web/tests/corpus/run.mjs');
+      claims.add('web/tests/narrow-cargo.mjs');
+      claims.add('web/tests/narrow-rust.mjs');
     }
 
     const usesLoad = /\b(?:session|session_sound)\s*\(|\.\s*load\s*\(/.test(code);
@@ -496,148 +292,29 @@ export function buildParts(partsSource, fixturesText) {
   return { parsed, parts };
 }
 
-// --- Cargo.toml / Cargo.lock narrowing (same model as web/tests/wasm/run.mjs, scoped to zx-cli) ---------------------
-
-function packages(lock) {
-  return lock
-    .split(/^\[\[package\]\]$/m)
-    .slice(1)
-    .map((block) => ({
-      name: /^name = "([^"]+)"$/m.exec(block)?.[1],
-      deps: [...(/^dependencies = \[([^\]]*)\]/m.exec(block)?.[1] ?? '').matchAll(/"([^" ]+)/g)].map((m) => m[1]),
-    }))
-    .filter((p) => p.name);
-}
-
-function madeOf(...locks) {
-  const deps = new Map();
-  for (const p of locks.flatMap(packages)) deps.set(p.name, [...(deps.get(p.name) ?? []), ...p.deps]);
-  const seen = new Set();
-  const walk = (name) => {
-    if (seen.has(name)) return;
-    seen.add(name);
-    for (const d of deps.get(name) ?? []) walk(d);
-  };
-  walk('zx-cli');
-  return seen;
-}
-
-function bare(line) {
-  let text = '';
-  let open = 0;
-  for (const [token] of line.matchAll(/"(?:\\.|[^"\\])*"|'[^']*'|./g)) {
-    if (token === '#') break;
-    if (token === '[' || token === '{') open++;
-    if (token === ']' || token === '}') open--;
-    text += token;
-  }
-  return { text: text.trim(), open };
-}
-
-function entries(toml) {
-  if (/"""|'''/.test(toml)) return null;
-  const found = new Map();
-  let table = '';
-  const lines = toml.split('\n').map(bare);
-  for (let i = 0; i < lines.length; i++) {
-    let { text, open } = lines[i];
-    if (!text) continue;
-    const header = /^\[([^[\]]+)\]$/.exec(text)?.[1];
-    if (header) {
-      table = `${header.trim()}.`;
-      continue;
-    }
-    while (open > 0 && ++i < lines.length) {
-      text += ` ${lines[i].text}`;
-      open += lines[i].open;
-    }
-    const [, key, value] = /^([^=[\]]+?)\s*=\s*(.+)$/.exec(text) ?? [];
-    if (!key || open !== 0) return null;
-    found.set(table + key, value);
-  }
-  return found;
-}
+// --- Cargo.toml / Cargo.lock narrowing (shared via ../narrow-cargo.mjs, scoped to zx-cli) ---------------------------
 
 /** The parts a change from `before` to `after` of Cargo.toml reaches: corpus builds with --release -p zx-cli. */
 export function manifestReaches(before, after, made, named, allPartNames) {
-  const [a, b] = [entries(before), entries(after)];
-  if (!a || !b) return { all: 'which cannot be read for what changed' };
+  const diff = manifestChanges(before, after, named);
+  if (diff.all) return diff;
   const reached = new Set();
-  for (const key of new Set([...a.keys(), ...b.keys()])) {
-    const [old, now] = [a.get(key), b.get(key)];
-    if (old === now) continue;
-    if (key === 'workspace.members') {
-      const dirs = (value) => [...(value ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-      const [wasDirs, isDirs] = [dirs(old), dirs(now)];
-      for (const dir of [...wasDirs.filter((d) => !isDirs.includes(d)), ...isDirs.filter((d) => !wasDirs.includes(d))]) {
-        const names = named(dir);
-        if (!names.length || names.some((n) => made.has(n))) return { all: `whose member ${dir} zx-cli may be made of` };
+  for (const change of diff.changes) {
+    if (change.kind === 'names') {
+      if (change.names.some((n) => made.has(n))) {
+        const what = change.dir ? `member ${change.dir}` : change.dependency;
+        return { all: `whose ${what} zx-cli may be made of` };
       }
       continue;
     }
-    const dependency = /^workspace\.dependencies\."?([\w-]+)/.exec(key)?.[1];
-    if (dependency) {
-      const names = [dependency, ...[old, now].flatMap((v) => /\bpackage\s*=\s*"([^"]+)"/.exec(v ?? '')?.[1] ?? [])];
-      if (names.some((n) => made.has(n))) return { all: `whose ${dependency} zx-cli is made of` };
-      continue;
-    }
-    const [, profile, only] = /^profile\.([\w-]+)\.(?:package\."?([\w-]+))?/.exec(key) ?? [];
-    if (!profile) return { all: `whose ${key} all parts stand on` };
-    if (profile !== 'release') continue;
-    if (only && !made.has(only)) continue;
+    if (change.profile !== 'release') continue;
+    if (change.pkg && !made.has(change.pkg)) continue;
     for (const name of allPartNames) reached.add(name);
   }
   return { parts: [...reached] };
 }
 
-// --- crates/unzip/src/lib.rs narrowing ------------------------------------------------------------------------------
-
-const IS_ZIP_ALLOWED = new Set(['pub', 'fn', 'is_zip', 'data', 'u8', 'bool', 'len', 'matches', 'le32', 'Some', 'LOCAL_HEADER', 'END_OF_CENTRAL_DIRECTORY']);
-const LE32_ALLOWED = new Set(['fn', 'le32', 'data', 'u8', 'at', 'usize', 'Option', 'u32', 'Some', 'from_le_bytes', 'get', 'checked_add', 'try_into', 'ok']);
-
-function unzipSurface(source) {
-  const chunks = splitTopLevelItems(source);
-  const keep = [];
-  let sawIsZip = false;
-  let sawLe32 = false;
-  let sawLocal = false;
-  let sawEocd = false;
-
-  for (const chunk of chunks) {
-    const declCode = chunk.codeOnly.replace(/^(?:#\[[^\]]*\]\s*)*/s, '');
-    if (/^(?:#!\[|pub\s+use\b|use\b|mod\b)/.test(declCode)) {
-      keep.push(normalizeWs(chunk.withStrings));
-      continue;
-    }
-    if (/^const\s+LOCAL_HEADER\b/.test(declCode)) {
-      sawLocal = true;
-      keep.push(normalizeWs(chunk.withStrings));
-      continue;
-    }
-    if (/^const\s+END_OF_CENTRAL_DIRECTORY\b/.test(declCode)) {
-      sawEocd = true;
-      keep.push(normalizeWs(chunk.withStrings));
-      continue;
-    }
-    if (/^pub\s+fn\s+is_zip\b/.test(declCode)) {
-      sawIsZip = true;
-      const bad = [...idents(chunk.codeOnly)].filter((t) => !IS_ZIP_ALLOWED.has(t));
-      if (bad.length) return { error: `is_zip references ${bad.join(', ')}` };
-      keep.push(normalizeWs(chunk.withStrings));
-      continue;
-    }
-    if (/^fn\s+le32\b/.test(declCode)) {
-      sawLe32 = true;
-      const bad = [...idents(chunk.codeOnly)].filter((t) => !LE32_ALLOWED.has(t));
-      if (bad.length) return { error: `le32 references ${bad.join(', ')}` };
-      keep.push(normalizeWs(chunk.withStrings));
-    }
-  }
-  if (!sawIsZip || !sawLe32 || !sawLocal || !sawEocd) {
-    return { error: 'missing is_zip, le32, LOCAL_HEADER, or END_OF_CENTRAL_DIRECTORY' };
-  }
-  return { text: keep.join('\n') };
-}
+// --- crates/unzip/src/lib.rs narrowing (shared via ../narrow-rust.mjs) ----------------------------------------------
 
 /** The parts a change to crates/unzip/src/lib.rs reaches: corpus has no zip fixtures, so only is_zip/imports matter. */
 export function unzipReaches(before, after, loadPartNames) {
@@ -709,60 +386,6 @@ const TAPE_UNITS = {
     'fn data': ['pzx'],
   },
 };
-
-function splitAttrHeader(chunk) {
-  const m = /^((?:#\[[^\]]*\]\s*)*)(.*)$/s.exec(chunk.codeOnly);
-  return { attrs: normalizeWs(m?.[1] ?? ''), declCode: m?.[2] ?? chunk.codeOnly };
-}
-
-function parseRustUnits(source) {
-  const chunks = splitTopLevelItems(source);
-  const preamble = [];
-  const units = new Map();
-  const put = (key, text) => {
-    if (units.has(key)) return `defines ${key} more than once`;
-    units.set(key, text);
-    return null;
-  };
-
-  for (const chunk of chunks) {
-    const { attrs, declCode } = splitAttrHeader(chunk);
-    if (/^(?:#!\[|pub\s+use\b|use\b)/.test(declCode)) {
-      preamble.push(normalizeWs(chunk.withStrings));
-      continue;
-    }
-    const modMatch = /^mod\s+(\w+)\b/.exec(declCode);
-    if (modMatch) {
-      if (/^#\[\s*cfg\s*\(\s*test\s*\)\s*\]$/.test(attrs)) {
-        const err = put(`test:${modMatch[1]}`, normalizeWs(chunk.withStrings));
-        if (err) return { error: err };
-        continue;
-      }
-      return { error: `has non-test module ${modMatch[1]}` };
-    }
-    const implMatch = /^impl\s+(\w+)\s*\{/.exec(declCode);
-    if (implMatch) {
-      const typeName = implMatch[1];
-      const openAt = chunk.codeOnly.indexOf('{');
-      const closeAt = chunk.codeOnly.lastIndexOf('}');
-      if (openAt === -1 || closeAt <= openAt) return { error: `has malformed impl ${typeName}` };
-      const bodyWith = chunk.withStrings.slice(openAt + 1, closeAt);
-      for (const inner of splitTopLevelItems(bodyWith)) {
-        const innerDecl = splitAttrHeader(inner).declCode;
-        const fnMatch = /^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|unsafe\s+|const\s+)?fn\s+(\w+)/.exec(innerDecl);
-        if (!fnMatch) return { error: `has unexpected item in impl ${typeName}` };
-        const err = put(`impl ${typeName}::${fnMatch[1]}`, normalizeWs(inner.withStrings));
-        if (err) return { error: err };
-      }
-      continue;
-    }
-    const itemMatch = /^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|unsafe\s+|const\s+)?(fn|const|static|struct|enum|type)\s+(\w+)/.exec(declCode);
-    if (!itemMatch) return { error: `has unrecognized top-level item` };
-    const err = put(`${itemMatch[1]} ${itemMatch[2]}`, normalizeWs(chunk.withStrings));
-    if (err) return { error: err };
-  }
-  return { preamble: preamble.join('\n'), units };
-}
 
 /** The parts a change to one of crates/tape/src/{describe,text,csw,pzx}.rs reaches. */
 export function tapeFileReaches(file, before, after, parts) {
@@ -857,8 +480,8 @@ export function choose(changed, parts, read) {
       const [before, after] = read(file);
       const locks = read('Cargo.lock').filter((lock) => lock !== null);
       if (before === null || after === null || !locks.length) return all('Cargo.toml, as it was cannot be read');
-      const named = (dir) => read(`${dir}/Cargo.toml`).flatMap((toml) => /^name = "([^"]+)"$/m.exec(toml ?? '')?.[1] ?? []);
-      const reached = manifestReaches(before, after, madeOf(...locks), named, allNames);
+      const named = (dir) => read(`${dir}/Cargo.toml`).flatMap((toml) => packageName(toml) ?? []);
+      const reached = manifestReaches(before, after, madeOf(['zx-cli'], ...locks), named, allNames);
       if (reached.all) return all(`Cargo.toml, ${reached.all}`);
       for (const name of reached.parts) chosenBy.add(name);
       why.push(`Cargo.toml (${reached.parts.length ? `${reached.parts.length} parts` : 'nothing zx-cli builds with'})`);

@@ -18,7 +18,7 @@ test('becomes ready on the real machine, drawn in WebGL 2', { covers: ['web/src/
   return `${ready.keys} keys, ${ready.cards} games on the shelf`;
 });
 
-test('switches on to the ROM’s copyright: the white border, “© 1982 Sinclair Research Ltd” read from the frame and the canvas', { covers: ['web/src/video', 'crux/wasm/Cargo.toml', 'crux/wasm/src', 'scripts/build-wasm.sh'] }, async ({ page }) => {
+test('switches on to the ROM’s copyright: the white border, “© 1982 Sinclair Research Ltd” read from the frame and the canvas', { covers: ['web/src/video', 'crux/wasm/Cargo.toml', 'crux/wasm/src', 'scripts/build-wasm.sh', 'web/tests/narrow-cargo.mjs'] }, async ({ page }) => {
   await open(page, { storage: SHARP });
   const f0 = await page.evaluate(() => window.zx.emulator.frameCount);
   await wait(page, 3000);

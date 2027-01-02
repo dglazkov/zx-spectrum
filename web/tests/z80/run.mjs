@@ -22,6 +22,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { claimable, coarse, covered, covers, repository, was } from '../parts.mjs';
+import { madeOf as sharedMadeOf, manifestChanges, packageName } from '../narrow-cargo.mjs';
 
 const FIXTURES_TXT = 'fixtures.txt';
 const PREFIX = 'z80 › ';
@@ -35,13 +36,13 @@ export const PARTS = [
   {
     part: 'behaviour',
     target: 'behaviour',
-    claims: ['crates/z80/tests/behaviour.rs', 'crates/z80/src/disasm.rs', 'web/tests/z80/run.mjs'],
+    claims: ['crates/z80/tests/behaviour.rs', 'crates/z80/src/disasm.rs', 'web/tests/z80/run.mjs', 'web/tests/narrow-cargo.mjs'],
     fixtures: [],
   },
   {
     part: 'FUSE core tests',
     target: 'fuse',
-    claims: ['crates/z80/tests/fuse.rs', 'web/tests/z80/run.mjs'],
+    claims: ['crates/z80/tests/fuse.rs', 'web/tests/z80/run.mjs', 'web/tests/narrow-cargo.mjs'],
     fixtures: ['fuse-z80-tests.in', 'fuse-z80-tests.expected'],
   },
   {
@@ -61,7 +62,7 @@ export const PARTS = [
     part: 'z80test z80ccf',
     target: 'z80test',
     testFn: 'z80test_ccf',
-    claims: ['crates/z80/tests/z80test.rs', 'web/tests/z80/run.mjs'],
+    claims: ['crates/z80/tests/z80test.rs', 'web/tests/z80/run.mjs', 'web/tests/narrow-cargo.mjs'],
     fixtures: ['test-z80ccf.tap'],
   },
   {
@@ -95,97 +96,25 @@ export const READ = ['Cargo.toml', FIXTURES_TXT];
 /** Maximum share of parts an unshared file may claim: 3 of 8 (z80test.rs and the runner). */
 export const MOST = 3 / 8;
 
-// --- Cargo.toml / Cargo.lock narrowing (same model as wasm and corpus, scoped to z80) --------------------------------
+// --- Cargo.toml / Cargo.lock narrowing (shared via ../narrow-cargo.mjs, scoped to z80) ------------------------------
 
-function packages(lock) {
-  return lock
-    .split(/^\[\[package\]\]$/m)
-    .slice(1)
-    .map((block) => ({
-      name: /^name = "([^"]+)"$/m.exec(block)?.[1],
-      deps: [...(/^dependencies = \[([^\]]*)\]/m.exec(block)?.[1] ?? '').matchAll(/"([^",\s]+)[^"]*"/g)].map((m) => m[1]),
-    }))
-    .filter((p) => p.name);
-}
-
-export function madeOf(...locks) {
-  const deps = new Map();
-  for (const p of locks.flatMap(packages)) deps.set(p.name, [...(deps.get(p.name) ?? []), ...p.deps]);
-  const seen = new Set();
-  const walk = (name) => {
-    if (seen.has(name)) return;
-    seen.add(name);
-    for (const d of deps.get(name) ?? []) walk(d);
-  };
-  walk('z80');
-  return seen;
-}
-
-function bare(line) {
-  let text = '';
-  let open = 0;
-  for (const [token] of line.matchAll(/"(?:\\.|[^"\\])*"|'[^']*'|./g)) {
-    if (token === '#') break;
-    if (token === '[' || token === '{') open++;
-    if (token === ']' || token === '}') open--;
-    text += token;
-  }
-  return { text: text.trim(), open };
-}
-
-function entries(toml) {
-  if (/"""|'''/.test(toml)) return null;
-  const found = new Map();
-  let table = '';
-  const lines = toml.split('\n').map(bare);
-  for (let i = 0; i < lines.length; i++) {
-    let { text, open } = lines[i];
-    if (!text) continue;
-    const header = /^\[([^[\]]+)\]$/.exec(text)?.[1];
-    if (header) {
-      table = `${header.trim()}.`;
-      continue;
-    }
-    while (open > 0 && ++i < lines.length) {
-      text += ` ${lines[i].text}`;
-      open += lines[i].open;
-    }
-    const [, key, value] = /^([^=[\]]+?)\s*=\s*(.+)$/.exec(text) ?? [];
-    if (!key || open !== 0) return null;
-    found.set(table + key, value);
-  }
-  return found;
-}
+export const madeOf = (...locks) => sharedMadeOf(['z80'], ...locks);
 
 /** The parts a change from `before` to `after` of Cargo.toml reaches: `cargo test -p z80` uses profile.test (which inherits profile.dev). */
 export function manifestReaches(before, after, made, named) {
-  const [a, b] = [entries(before), entries(after)];
-  if (!a || !b) return { all: 'which cannot be read for what changed' };
+  const diff = manifestChanges(before, after, named);
+  if (diff.all) return diff;
   const reached = new Set();
-  for (const key of new Set([...a.keys(), ...b.keys()])) {
-    const [old, now] = [a.get(key), b.get(key)];
-    if (old === now) continue;
-    if (key === 'workspace.members') {
-      const dirs = (value) => [...(value ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-      const [wasDirs, isDirs] = [dirs(old), dirs(now)];
-      for (const dir of [...wasDirs.filter((d) => !isDirs.includes(d)), ...isDirs.filter((d) => !wasDirs.includes(d))]) {
-        const names = named(dir);
-        if (!names.length || names.some((n) => made.has(n))) return { all: `whose member ${dir} z80 may be made of` };
+  for (const change of diff.changes) {
+    if (change.kind === 'names') {
+      if (change.names.some((n) => made.has(n))) {
+        const what = change.dir ? `member ${change.dir}` : change.dependency;
+        return { all: `whose ${what} z80 may be made of` };
       }
       continue;
     }
-    const dependency = /^workspace\.dependencies\."?([\w-]+)/.exec(key)?.[1];
-    if (dependency) {
-      const names = [dependency, ...[old, now].flatMap((v) => /\bpackage\s*=\s*"([^"]+)"/.exec(v ?? '')?.[1] ?? [])];
-      if (names.some((n) => made.has(n))) return { all: `whose ${dependency} z80 is made of` };
-      continue;
-    }
-    const [, profile] = /^profile\.([\w-]+)\./.exec(key) ?? [];
-    if (!profile) return { all: `whose ${key} all parts stand on` };
-    if (profile !== 'test' && profile !== 'dev') continue;
-    const pkgName = /^profile\.[\w-]+\.package\.(?:"([^"]+)"|([\w-]+))/.exec(key);
-    const target = pkgName ? (pkgName[1] ?? pkgName[2]) : undefined;
-    if (target && target !== '*' && !made.has(target)) continue;
+    if (change.profile !== 'test' && change.profile !== 'dev') continue;
+    if (change.pkg && !made.has(change.pkg)) continue;
     for (const { part } of PARTS) reached.add(part);
   }
   return { parts: [...reached] };
@@ -228,7 +157,7 @@ export function choose(changed, read) {
       const [before, after] = read(file);
       const locks = read('Cargo.lock').filter((lock) => lock !== null);
       if (before === null || after === null || !locks.length) return all('Cargo.toml, as it was cannot be read');
-      const named = (dir) => read(`${dir}/Cargo.toml`).flatMap((toml) => /^name = "([^"]+)"$/m.exec(toml ?? '')?.[1] ?? []);
+      const named = (dir) => read(`${dir}/Cargo.toml`).flatMap((toml) => packageName(toml) ?? []);
       const reached = manifestReaches(before, after, madeOf(...locks), named);
       if (reached.all) return all(`Cargo.toml, ${reached.all}`);
       for (const name of reached.parts) chosenBy.add(name);

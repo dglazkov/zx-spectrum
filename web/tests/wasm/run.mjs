@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { claimable, coarse, covered, covers, repository, was } from '../parts.mjs';
+import { lockChanges, madeOf, manifestChanges, packageName } from '../narrow-cargo.mjs';
 
 const SPEC = 'web/tests/wasm/wasm.spec.ts';
 const DESCRIBE = 'the machine in WebAssembly';
@@ -49,7 +50,7 @@ const FIXTURE = ['scripts/fixture', 'fixtures.txt'];
 const BUILD = ['scripts/build-wasm.sh', 'crux/wasm/Cargo.toml', 'crux/wasm/src'];
 // This test's runner, what it chooses by, and nerd's reporter: they choose, run and report the parts, and are in none
 // of what a part asserts. Three parts are every way they have: cargo's, a test of the spec, and one that may skip itself.
-const RUNNER = ['web/tests/wasm/run.mjs', 'web/tests/parts.mjs', 'web/tests/nerd-reporter.mjs'];
+const RUNNER = ['web/tests/wasm/run.mjs', 'web/tests/narrow-cargo.mjs', 'web/tests/parts.mjs', 'web/tests/nerd-reporter.mjs'];
 // The words the page's wrapper says errors in, for the parts that read them.
 const WORDS = 'web/src/i18n/i18n.ts';
 
@@ -87,87 +88,16 @@ export const MOST = 7 / 12;
 
 // --- The files read for what changed in them -----------------------------------------------------------------------
 
-/** Cargo.lock's packages: name, its block's text, and the names it depends on. */
-function packages(lock) {
-  return lock
-    .split(/^\[\[package\]\]$/m)
-    .slice(1)
-    .map((block) => ({
-      name: /^name = "([^"]+)"$/m.exec(block)?.[1],
-      text: block.trim(),
-      deps: [...(/^dependencies = \[([^\]]*)\]/m.exec(block)?.[1] ?? '').matchAll(/"([^" ]+)/g)].map((m) => m[1]),
-    }))
-    .filter((p) => p.name);
-}
+const WASM_ROOTS = ['zx-wasm', 'wasm'];
 
-/** The packages the module and its build are made of: zx-wasm and crux's tool wasm, and every package either depends on,
- * in any of `locks` (by name, whatever the version, so that it takes in more rather than less). */
-function madeOf(...locks) {
-  const deps = new Map();
-  for (const p of locks.flatMap(packages)) deps.set(p.name, [...(deps.get(p.name) ?? []), ...p.deps]);
-  const seen = new Set();
-  const walk = (name) => {
-    if (seen.has(name)) return;
-    seen.add(name);
-    for (const d of deps.get(name) ?? []) walk(d);
-  };
-  walk('zx-wasm');
-  walk('wasm');
-  return seen;
-}
-
-/** The packages a change from `before` to `after` of Cargo.lock reaches, of those the module and its build are made of. */
+/** The packages a change from `before` to `after` of Cargo.lock reaches, of those the module and its build are made of;
+ * null when either lock cannot be read. */
 export function lockReaches(before, after) {
-  const old = packages(before);
-  const now = packages(after);
-  const texts = (list) => new Set(list.map((p) => p.text));
-  const [a, b] = [texts(old), texts(now)];
-  const changed = new Set([...old.filter((p) => !b.has(p.text)), ...now.filter((p) => !a.has(p.text))].map((p) => p.name));
-  const made = madeOf(before, after);
-  return [...changed].filter((name) => made.has(name));
-}
-
-/** A line of TOML without its comment, and how many brackets it leaves open; what a string holds is neither. */
-function bare(line) {
-  let text = '';
-  let open = 0;
-  for (const [token] of line.matchAll(/"(?:\\.|[^"\\])*"|'[^']*'|./g)) {
-    if (token === '#') break;
-    if (token === '[' || token === '{') open++;
-    if (token === ']' || token === '}') open--;
-    text += token;
-  }
-  return { text: text.trim(), open };
-}
-
-/** A Cargo.toml's entries, each its table and key (`profile.test.opt-level`) and its value as written, comments left
- * out; or null for one written in a way not read here (an array of tables, a string of many lines). */
-function entries(toml) {
-  if (/"""|'''/.test(toml)) return null;
-  const found = new Map();
-  let table = '';
-  const lines = toml.split('\n').map(bare);
-  for (let i = 0; i < lines.length; i++) {
-    let { text, open } = lines[i];
-    if (!text) continue;
-    const header = /^\[([^[\]]+)\]$/.exec(text)?.[1];
-    if (header) {
-      table = `${header.trim()}.`;
-      continue;
-    }
-    while (open > 0 && ++i < lines.length) {
-      text += ` ${lines[i].text}`;
-      open += lines[i].open;
-    }
-    const [, key, value] = /^([^=[\]]+?)\s*=\s*(.+)$/.exec(text) ?? [];
-    if (!key || open !== 0) return null;
-    found.set(table + key, value);
-  }
-  return found;
+  return lockChanges(before, after, WASM_ROOTS)?.names ?? null;
 }
 
 /** What each of cargo's profiles builds of the test: the module, by release; the native build a part holds it to, and
- * crux's tool, by dev; crates/wasm's own tests by test, which takes what dev says. The server's profile, and any other,
+ * crux's tool, by dev; crates/wasm's own tests by test, which takes what dev says. The server's and bench profiles
  * build nothing here. */
 const PROFILES = {
   release: PARTS.filter((p) => p.part !== NATIVE).map((p) => p.part),
@@ -178,35 +108,22 @@ const PROFILES = {
 /** The parts a change from `before` to `after` of the workspace's Cargo.toml reaches, by its entries that differ: a
  * member or a dependency, all of them where the module or its build is made of it (`made`, by name), and none otherwise;
  * a profile, what it builds, and none where it speaks only of a package they are not made of. Anything else (the
- * resolver, the edition, a patch), and what cannot be read, is all of them: { all: why }. `named(dir)` is the names a
- * member's package has had, none where it cannot be read. */
+ * resolver, the edition, a patch, an unknown profile), and what cannot be read, is all of them: { all: why }.
+ * `named(dir)` is the names a member's package has had, none where it cannot be read. */
 export function manifestReaches(before, after, made, named) {
-  const [a, b] = [entries(before), entries(after)];
-  if (!a || !b) return { all: 'which cannot be read for what changed' };
+  const diff = manifestChanges(before, after, named);
+  if (diff.all) return diff;
   const reached = new Set();
-  for (const key of new Set([...a.keys(), ...b.keys()])) {
-    const [old, now] = [a.get(key), b.get(key)];
-    if (old === now) continue;
-    if (key === 'workspace.members') {
-      const dirs = (value) => [...(value ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-      const [was, is] = [dirs(old), dirs(now)];
-      for (const dir of [...was.filter((d) => !is.includes(d)), ...is.filter((d) => !was.includes(d))]) {
-        const names = named(dir);
-        if (!names.length || names.some((n) => made.has(n))) return { all: `whose member ${dir} the module or its build may be made of` };
+  for (const change of diff.changes) {
+    if (change.kind === 'names') {
+      if (change.names.some((n) => made.has(n))) {
+        const what = change.dir ? `member ${change.dir}` : change.dependency;
+        return { all: `whose ${what} the module or its build may be made of` };
       }
       continue;
     }
-    const dependency = /^workspace\.dependencies\."?([\w-]+)/.exec(key)?.[1];
-    if (dependency) {
-      // One renamed (package = "...") is known by either name.
-      const names = [dependency, ...[old, now].flatMap((v) => /\bpackage\s*=\s*"([^"]+)"/.exec(v ?? '')?.[1] ?? [])];
-      if (names.some((n) => made.has(n))) return { all: `whose ${dependency} the module or its build is made of` };
-      continue;
-    }
-    const [, profile, only] = /^profile\.([\w-]+)\.(?:package\."?([\w-]+))?/.exec(key) ?? [];
-    if (!profile) return { all: `whose ${key} they all stand on` };
-    if (only && !made.has(only)) continue;
-    for (const part of PROFILES[profile] ?? []) reached.add(part);
+    if (change.pkg && !made.has(change.pkg)) continue;
+    for (const part of PROFILES[change.profile] ?? []) reached.add(part);
   }
   return { parts: [...reached] };
 }
@@ -257,14 +174,15 @@ export function choose(changed, read) {
       const [before, after] = read(file);
       if (before === null || after === null) return all('Cargo.lock, as it was cannot be read');
       const reached = lockReaches(before, after);
+      if (!reached) return all('Cargo.lock, which cannot be read for what changed');
       if (reached.length) return all(`Cargo.lock, whose ${reached.join(', ')} the module or its build is made of`);
       why.push('Cargo.lock (no package the module is made of)');
     } else if (file === 'Cargo.toml') {
       const [before, after] = read(file);
       const locks = read('Cargo.lock').filter((lock) => lock !== null);
       if (before === null || after === null || !locks.length) return all('Cargo.toml, as it was cannot be read');
-      const named = (dir) => read(`${dir}/Cargo.toml`).flatMap((toml) => /^name = "([^"]+)"$/m.exec(toml ?? '')?.[1] ?? []);
-      const reached = manifestReaches(before, after, madeOf(...locks), named);
+      const named = (dir) => read(`${dir}/Cargo.toml`).flatMap((toml) => packageName(toml) ?? []);
+      const reached = manifestReaches(before, after, madeOf(WASM_ROOTS, ...locks), named);
       if (reached.all) return all(`Cargo.toml, ${reached.all}`);
       for (const part of reached.parts) chosenBy.add(part);
       why.push(`Cargo.toml (${reached.parts.length ? `${reached.parts.length} parts its changed entries reach` : 'nothing the module is built by'})`);

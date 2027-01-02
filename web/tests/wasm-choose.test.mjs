@@ -100,13 +100,15 @@ describe('the parts of wasm a change runs', () => {
   });
 
   it('a few, for what builds the module and what runs the test; all, for what is shared and what none claims', () => {
-    for (const file of ['crux/wasm/src/main.rs', 'crux/wasm/Cargo.toml', 'scripts/build-wasm.sh', 'web/tests/parts.mjs', 'web/tests/wasm/run.mjs', 'web/tests/nerd-reporter.mjs', 'web/src/i18n/i18n.ts']) {
+    expect(SHARED).not.toContain('web/tests/narrow-cargo.mjs');
+    for (const file of ['crux/wasm/src/main.rs', 'crux/wasm/Cargo.toml', 'scripts/build-wasm.sh', 'web/tests/parts.mjs', 'web/tests/wasm/run.mjs', 'web/tests/narrow-cargo.mjs', 'web/tests/nerd-reporter.mjs', 'web/src/i18n/i18n.ts']) {
       const parts = chosen({}, [file]);
       expect(parts.length, file).toBeGreaterThan(1);
       expect(parts.length, file).toBeLessThanOrEqual(ALL / 4);
     }
-    // The runner is tried on both of the ways it has: cargo's tests and the spec's.
+    // The runner and shared Cargo helper are tried on both of the ways wasm has: cargo's tests and the spec's.
     expect(chosen({}, ['web/tests/parts.mjs'])).toContain(NATIVE);
+    expect(chosen({}, ['web/tests/narrow-cargo.mjs'])).toContain(NATIVE);
     expect(chosen({}, ['crates/tape/src/lib.rs']).length).toBeLessThanOrEqual(ALL * MOST);
     for (const file of [...SHARED, 'crates/new/src/lib.rs']) expect(chosen({}, [file]), file).toHaveLength(ALL);
     expect(chosen({}, [])).toHaveLength(ALL);

@@ -46,7 +46,7 @@ const LOCK = [
   pkg('server'),
   pkg('miniz_oxide'),
   pkg('adler2'),
-  pkg('z80', 'miniz_oxide 0.8.9'),
+  pkg('z80', 'miniz_oxide 0.1.0'),
 ].join('\n');
 const NAMES = { 'crates/z80': 'z80', 'crates/app': 'app', 'crux/wasm': 'wasm', 'crux/usage': 'usage' };
 
@@ -152,6 +152,8 @@ describe('the parts of z80 a change runs', () => {
       'z80test z80memptr',
     ]);
     expect(chooseWith({}, ['web/tests/z80/run.mjs'])).toEqual(['behaviour', 'FUSE core tests', 'z80test z80ccf']);
+    expect(SHARED).not.toContain('web/tests/narrow-cargo.mjs');
+    expect(chooseWith({}, ['web/tests/narrow-cargo.mjs'])).toEqual(['behaviour', 'FUSE core tests', 'z80test z80ccf']);
     for (const file of [...SHARED, 'crates/z80/tests/unclaimed.rs']) {
       expect(chooseWith({}, [file]), file).toHaveLength(ALL);
     }

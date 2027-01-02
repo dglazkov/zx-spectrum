@@ -121,7 +121,7 @@ test('the controls over the screen go by themselves after their few seconds; F3 
   return `${first.caps.join(' ')}, then ${asked.caps.join(' ')}`;
 });
 
-test('with ZXInfo down (its nginx’s 502 for every path), Saboteur is found in the ZXDB’s own index and loads, and a link to a game not on the shelf (?game=2514) opens from it', { covers: [...LIBRARY, 'web/zxdb.mjs', 'web/tools/zxdb-index.mjs', 'crates/app', 'crux/server', 'crux/telemetry', 'crux/load', 'crux/usage/Cargo.toml', 'crux/usage/src'] }, async ({ page, context }) => {
+test('with ZXInfo down (its nginx’s 502 for every path), Saboteur is found in the ZXDB’s own index and loads, and a link to a game not on the shelf (?game=2514) opens from it', { covers: [...LIBRARY, 'web/zxdb.mjs', 'web/tools/zxdb-index.mjs', 'crates/app', 'crux/server', 'crux/telemetry', 'crux/load', 'crux/usage/Cargo.toml', 'crux/usage/src', 'web/tests/narrow-cargo.mjs'] }, async ({ page, context }) => {
   // The page's ZXDB requests go to the server, as they do when deployed; its ZXInfo is the harness's stand-in.
   const through = (page) => page.route('**/zxinfo/v5/**', (r) => r.continue());
   const asked = zxinfo.asked.length;
@@ -152,7 +152,7 @@ test('with ZXInfo down (its nginx’s 502 for every path), Saboteur is found in 
   return `“Saboteur”: ${found.status.trim()}, ${found.cards.slice(0, 3).join(', ')}…; the server answered ${answers.length} from the index; ?game=2514 opened International Match Day on the 128K`;
 });
 
-test('a link to a game loads it straight away (?game=4293), and the share button gives that link', { covers: [...LIBRARY, ...UNZIP] }, async ({ page, base }) => {
+test('a link to a game loads it straight away (?game=4293), and the share button gives that link', { covers: [...LIBRARY, ...UNZIP, 'web/tests/narrow-rust.mjs'] }, async ({ page, base }) => {
   await open(page, { query: '?game=4293', storage: { loading: 'accelerated' } });
   assert(await until(page, () => window.zx.emulator.tape.state().loaded && document.querySelector('.cs-title')?.textContent === 'Saboteur!', null, { step: 200, max: 10_000 }), `Saboteur did not go into the deck: ${await page.evaluate(() => JSON.stringify([window.zx.emulator.tape.state(), document.querySelector('.cs-title')?.textContent, document.querySelector('.toasts')?.textContent, location.href]))}; ${page.problems}; archive ${page.archive}`);
   assert(await until(page, () => window.zx.emulator.tape.state().playing, null, { step: 200, max: 10_000 }), 'the tape did not start');

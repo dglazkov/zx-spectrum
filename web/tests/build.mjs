@@ -24,6 +24,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renam
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { claimable, coarse, covered, covers, repository, was } from './parts.mjs';
+import { lockChanges, madeOfByRoot, manifestChanges, packageName } from './narrow-cargo.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -36,11 +37,11 @@ const MODULE = ['crux/wasm', 'roms', 'scripts/build-wasm.sh'];
 
 /** Each part, by the name it is reported under, with the files it claims: a change to one of them runs it. */
 export const PARTS = [
-  { part: 'vite build', claims: ['web/src', 'web/index.html', 'web/how.html', 'web/public', ...MODULE] },
+  { part: 'vite build', claims: ['web/src', 'web/index.html', 'web/how.html', 'web/public', ...MODULE, 'web/tests/narrow-cargo.mjs'] },
   { part: 'index.html sent tight', claims: ['web/index.html'] },
   { part: 'how.html sent tight', claims: ['web/how.html'] },
   // The page's HTML, with what the server puts at the end of its head: the usage's script, with its list, and the load's tag.
-  { part: 'the page is handed out, compressed', claims: [...SERVER, 'web/index.html', 'crux/load', 'crux/usage', 'usage.json', 'crates/app/src/zxdb.rs'] },
+  { part: 'the page is handed out, compressed', claims: [...SERVER, 'web/index.html', 'crux/load', 'crux/usage', 'usage.json', 'crates/app/src/zxdb.rs', 'web/tests/narrow-cargo.mjs'] },
   { part: 'the build log is handed out at /how.html, with its sheet and its fonts', claims: [...SERVER, 'web/how.html', 'web/src/how', 'web/src/fonts'] },
   { part: 'only the archive’s game paths come through', claims: [...SERVER, 'crates/app/src/pass.rs'] },
   // The page as a reader's browser runs it: all of it, and what the server adds to it (the load's script and the usage's, the widget,
@@ -64,148 +65,40 @@ const MODULE_PARTS = PARTS.filter((p) => covered(p.claims, 'scripts/build-wasm.s
 
 // --- The files read for what changed in them -----------------------------------------------------------------------
 
-/** Cargo.lock's packages, by `name version`: each block's text, and the packages it depends on. */
-function lockOf(text) {
-  const packages = new Map();
-  for (const entry of (text ?? '').split(/^\[\[package\]\]$/m).slice(1)) {
-    const name = /^name = "([^"]+)"$/m.exec(entry)?.[1];
-    const version = /^version = "([^"]+)"$/m.exec(entry)?.[1];
-    if (!name) continue;
-    const deps = [...(/^dependencies = \[([^\]]*)\]/m.exec(entry)?.[1] ?? '').matchAll(/"([^"]+)"/g)].map(([, dep]) => dep.split(' ').slice(0, 2));
-    packages.set(`${name} ${version}`, { name, entry: entry.trim(), deps });
-  }
-  return packages;
-}
-
-/** The packages (by `name version`) each root crate transitively reaches in a parsed lockfile. */
-function reachOf(packages, roots) {
-  const keys = ([name, version]) => {
-    if (version) return packages.has(`${name} ${version}`) ? [`${name} ${version}`] : [];
-    return [...packages.keys()].filter((k) => packages.get(k).name === name);
-  };
-  const reach = {};
-  for (const rootName of roots) {
-    const seen = new Set();
-    const stack = keys([rootName]);
-    while (stack.length) {
-      const k = stack.pop();
-      if (!k || seen.has(k) || !packages.has(k)) continue;
-      seen.add(k);
-      for (const dep of packages.get(k).deps) for (const next of keys(dep)) stack.push(next);
-    }
-    reach[rootName] = seen;
-  }
-  return reach;
-}
-
-/** The package names each side of web-build reaches across `locks`: app (server), wasm (tool), zx-wasm (module). */
-function madeOf(...locks) {
-  const sets = { app: new Set(), wasmTool: new Set(), wasmModule: new Set() };
-  for (const lock of locks) {
-    const packages = lockOf(lock);
-    const reach = reachOf(packages, ['app', 'wasm', 'zx-wasm']);
-    for (const k of reach.app) sets.app.add(packages.get(k).name);
-    for (const k of reach.wasm) sets.wasmTool.add(packages.get(k).name);
-    for (const k of reach['zx-wasm']) sets.wasmModule.add(packages.get(k).name);
-  }
-  return sets;
-}
+const BUILD_ROOTS = ['app', 'wasm', 'zx-wasm'];
 
 /** Which sides of web-build a Cargo.lock change from `before` to `after` reaches, or null where a lock cannot be read. */
 export function lockReaches(before, after) {
-  const [old, now] = [lockOf(before), lockOf(after)];
-  if (!old.size || !now.size) return null;
-  const changed = [...new Set([...old.keys(), ...now.keys()])].filter((k) => old.get(k)?.entry !== now.get(k)?.entry);
-  const reaches = [reachOf(old, ['app', 'wasm', 'zx-wasm']), reachOf(now, ['app', 'wasm', 'zx-wasm'])];
-  const by = (name) => changed.some((k) => reaches.some((reach) => reach[name].has(k)));
-  return { app: by('app'), module: by('zx-wasm') || by('wasm') };
-}
-
-/** A line of TOML without its comment, and how many brackets it leaves open; what a string holds is neither. */
-function bare(line) {
-  let text = '';
-  let open = 0;
-  for (const [token] of line.matchAll(/"(?:\\.|[^"\\])*"|'[^']*'|./g)) {
-    if (token === '#') break;
-    if (token === '[' || token === '{') open++;
-    if (token === ']' || token === '}') open--;
-    text += token;
-  }
-  return { text: text.trim(), open };
-}
-
-/** A Cargo.toml's entries, each its table and key (`profile.test.opt-level`) and its value as written, comments left
- * out; or null for one written in a way not read here (an array of tables, a string of many lines). */
-function entries(toml) {
-  if (/"""|'''/.test(toml)) return null;
-  const found = new Map();
-  let table = '';
-  const lines = toml.split('\n').map(bare);
-  for (let i = 0; i < lines.length; i++) {
-    let { text, open } = lines[i];
-    if (!text) continue;
-    const header = /^\[([^[\]]+)\]$/.exec(text)?.[1];
-    if (header) {
-      table = `${header.trim()}.`;
-      continue;
-    }
-    while (open > 0 && ++i < lines.length) {
-      text += ` ${lines[i].text}`;
-      open += lines[i].open;
-    }
-    const [, key, value] = /^([^=[\]]+?)\s*=\s*(.+)$/.exec(text) ?? [];
-    if (!key || open !== 0) return null;
-    found.set(table + key, value);
-  }
-  return found;
+  const diff = lockChanges(before, after, BUILD_ROOTS);
+  if (!diff) return null;
+  return { app: diff.byRoot.app, module: diff.byRoot['zx-wasm'] || diff.byRoot.wasm };
 }
 
 /** The parts a change from `before` to `after` of the workspace's Cargo.toml reaches: web/app.mjs builds `app` with
  * profile.dev (SERVER_PARTS), and scripts/build-wasm.sh builds `wasm` with profile.dev and `zx-wasm` with
- * profile.release (MODULE_PARTS). profile.test and profile.server build nothing here. Anything else (resolver, edition,
- * patch, an unknown profile) or what cannot be read returns { all: why }. `named(dir)` is the package names a member's
- * Cargo.toml has had; empty runs all. */
+ * profile.release (MODULE_PARTS). profile.test, profile.server, and profile.bench build nothing here. Anything else
+ * (resolver, edition, patch, an unknown profile) or what cannot be read returns { all: why }. `named(dir)` is the
+ * package names a member's Cargo.toml has had; empty runs all. */
 export function manifestReaches(before, after, made, named) {
-  const [a, b] = [entries(before), entries(after)];
-  if (!a || !b) return { all: 'which cannot be read for what changed' };
-  const moduleMade = new Set([...made.wasmTool, ...made.wasmModule]);
+  const diff = manifestChanges(before, after, named);
+  if (diff.all) return diff;
+  const moduleMade = new Set([...made.wasm, ...made['zx-wasm']]);
   const reached = new Set();
   const add = (list) => {
     for (const part of list) reached.add(part);
   };
-  for (const key of new Set([...a.keys(), ...b.keys()])) {
-    const [old, now] = [a.get(key), b.get(key)];
-    if (old === now) continue;
-    if (key === 'workspace.members') {
-      const dirs = (value) => [...(value ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-      const [wasDirs, isDirs] = [dirs(old), dirs(now)];
-      for (const dir of [...wasDirs.filter((d) => !isDirs.includes(d)), ...isDirs.filter((d) => !wasDirs.includes(d))]) {
-        const names = named(dir);
-        if (!names.length) return { all: `whose member ${dir} cannot be placed` };
-        if (names.some((n) => moduleMade.has(n))) add(MODULE_PARTS);
-        if (names.some((n) => made.app.has(n))) add(SERVER_PARTS);
-      }
+  for (const change of diff.changes) {
+    if (change.kind === 'names') {
+      if (change.names.some((n) => moduleMade.has(n))) add(MODULE_PARTS);
+      if (change.names.some((n) => made.app.has(n))) add(SERVER_PARTS);
       continue;
     }
-    const dependency = /^workspace\.dependencies\."?([\w-]+)/.exec(key)?.[1];
-    if (dependency) {
-      const renamed = (value) => /\bpackage\s*=\s*"([^"]+)"/.exec(value ?? '')?.[1] ?? [];
-      const dotted = key === `workspace.dependencies.${dependency}.package` ? [old, now].flatMap((v) => /^"([^"]+)"$/.exec(v ?? '')?.[1] ?? []) : [];
-      const names = [dependency, ...[old, now].flatMap(renamed), ...dotted];
-      if (names.some((n) => moduleMade.has(n))) add(MODULE_PARTS);
-      if (names.some((n) => made.app.has(n))) add(SERVER_PARTS);
-      continue;
-    }
-    const [, profile, only] = /^profile\.([\w-]+)\.(?:package\."?([\w-]+))?/.exec(key) ?? [];
-    if (!profile) return { all: `whose ${key} they all stand on` };
-    if (profile === 'test' || profile === 'server') continue;
-    if (profile === 'release') {
-      if (!only || made.wasmModule.has(only)) add(MODULE_PARTS);
-    } else if (profile === 'dev') {
-      if (!only || made.wasmTool.has(only)) add(MODULE_PARTS);
-      if (!only || made.app.has(only)) add(SERVER_PARTS);
-    } else {
-      return { all: `whose ${key} they all stand on` };
+    if (change.profile === 'test' || change.profile === 'server' || change.profile === 'bench') continue;
+    if (change.profile === 'release') {
+      if (!change.pkg || made['zx-wasm'].has(change.pkg)) add(MODULE_PARTS);
+    } else if (change.profile === 'dev') {
+      if (!change.pkg || made.wasm.has(change.pkg)) add(MODULE_PARTS);
+      if (!change.pkg || made.app.has(change.pkg)) add(SERVER_PARTS);
     }
   }
   return { parts: [...reached] };
@@ -233,8 +126,8 @@ export function choose(changed, read = () => [null, null]) {
       const [before, after] = read(file);
       const locks = read('Cargo.lock').filter((lock) => lock !== null);
       if (before === null || after === null || !locks.length) return all('Cargo.toml, as it was cannot be read');
-      const named = (dir) => read(`${dir}/Cargo.toml`).flatMap((toml) => /^name = "([^"]+)"$/m.exec(toml ?? '')?.[1] ?? []);
-      const reached = manifestReaches(before, after, madeOf(...locks), named);
+      const named = (dir) => read(`${dir}/Cargo.toml`).flatMap((toml) => packageName(toml) ?? []);
+      const reached = manifestReaches(before, after, madeOfByRoot(BUILD_ROOTS, ...locks), named);
       if (reached.all) return all(`Cargo.toml, ${reached.all}`);
       for (const part of reached.parts) chosenBy.add(part);
       why.push(`Cargo.toml (${reached.parts.length ? `${reached.parts.length} parts its changed entries reach` : 'nothing web-build builds'})`);

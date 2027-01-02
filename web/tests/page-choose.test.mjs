@@ -149,6 +149,7 @@ describe('web-page granular narrowing', () => {
       ['opt-level = 3', 'opt-level = "s"'],
       ['[profile.server]', '[profile.release.package.spectrum]\nopt-level = 1\n\n[profile.server]'],
       ['[profile.server]', '[profile.release.package."miniz_oxide"]\nopt-level = 1\n\n[profile.server]'],
+      ['[profile.server]', '[profile.release.package."*"]\nopt-level = 1\n\n[profile.server]'],
       ['[profile.server]', '[profile.release.package."*"\nopt-level = 1\n\n[profile.server]'],
       ['miniz_oxide = "0.8"', 'miniz_oxide = "0.9"'],
       ['  "crates/wasm",\n', ''],
@@ -224,6 +225,8 @@ describe('web-page granular narrowing', () => {
     expect(await chosenCount(active, ['crates/unzip/src/crc32.rs'])).toBe(2);
     expect(await chosenCount(active, ['web/tools/zxdb-index.mjs'])).toBe(1);
     expect(await chosenCount(active, ['web/src/library/games/rick-dangerous.ts'])).toBe(7);
+    expect(await chosenCount(active, ['web/tests/narrow-cargo.mjs'])).toBe(2);
+    expect(await chosenCount(active, ['web/tests/narrow-rust.mjs'])).toBe(1);
     expect(await chosenCount(active, ['web/src/app.ts'])).toBe(48);
   });
 });

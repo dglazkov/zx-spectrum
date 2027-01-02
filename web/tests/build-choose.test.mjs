@@ -167,7 +167,9 @@ describe('the parts of web-build a change runs', () => {
   it('keeps READ out of SHARED, narrows single files, and runs all for shared, unclaimed, or empty', () => {
     expect(SHARED).not.toContain('Cargo.toml');
     expect(SHARED).not.toContain('Cargo.lock');
+    expect(SHARED).not.toContain('web/tests/narrow-cargo.mjs');
     expect(READ).toEqual(['Cargo.toml', 'Cargo.lock']);
+    expect(chosen({}, ['web/tests/narrow-cargo.mjs'])).toEqual([PARTS[0].part, PARTS[3].part]);
     for (const file of ['crux/wasm/src/main.rs', 'scripts/build-wasm.sh', 'crates/app/src/pass.rs', 'crux/load/Cargo.toml', 'crux/usage/Cargo.toml', 'crux/telemetry/Cargo.toml', 'web/src/library/games/rick-dangerous.ts']) {
       const parts = chosen({}, [file]);
       expect(parts.length, file).toBeGreaterThanOrEqual(1);
