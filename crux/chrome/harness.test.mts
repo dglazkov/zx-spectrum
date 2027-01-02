@@ -598,6 +598,15 @@ test("a reader's tab clears cookies and origin storage before the next tab opens
   }
 }, "first");
 
+test("a reader's tab opens at 1280x800 beside and after a 360x800 context, and hide() still hides it", ["standin/tests/tabs"], async () => {
+  const { one } = await tabbed();
+  const failures = ["first tab opens at 1280x800", "second tab opens at 1280x800"]
+    .map((title) => one(`viewport › ${title}`))
+    .filter((p) => p.outcome !== "passed")
+    .map((p) => `${p.part}: ${p.said}`);
+  assert.deepEqual(failures, []);
+}, "first");
+
 test("tabs go one at a time, each shown, and a group that says otherwise is on a page of its own beside them", ["standin/tests/tabs", "contextFor"], async () => {
   const { one, out } = await tabbed();
   for (const name of ["a", "b", "c", "d", "e"]) assert.equal(one(`one at a time › tab ${name}`).outcome, "passed", one(`one at a time › tab ${name}`).said);

@@ -133,3 +133,39 @@ for (const title of ["first tab sees none and writes", "second tab sees none and
     await other.evaluate(() => localStorage.setItem("other", "left"));
   });
 }
+
+// Reader tabs default to 1280x800 alone, while a parallel 360x800 non-tab context is open, and after it closes,
+// while hide() still hides the tab. Both parts are symmetric so whichever runs first opens solo (780x493 before the
+// fix) and closes its tab while the phone context is open (shrinking Chrome's window to 500x798 for the next tab).
+const readViewport = (page) => page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+const viewport = group("viewport", { why: "reader tabs default to 1280x800 beside and after a 360x800 context", tab: true, each: true });
+for (const title of ["first tab opens at 1280x800", "second tab opens at 1280x800"]) {
+  viewport(title, async ({ page, context, browser }) => {
+    const initial = await readViewport(page);
+    const phone = await browser.newContext({ viewport: { width: 360, height: 800 } });
+    try {
+      const phonePage = await phone.newPage();
+      const phoneSize = await readViewport(phonePage);
+      if (phoneSize.width !== 360 || phoneSize.height !== 800) throw new Error(`phone context opened at ${phoneSize.width}x${phoneSize.height}`);
+      const still = await readViewport(page);
+      const over = await hide(page);
+      try {
+        if ((await page.evaluate("document.visibilityState")) !== "hidden") throw new Error("tab was not hidden");
+        const phoneAfter = await readViewport(phonePage);
+        if (phoneAfter.width !== 360 || phoneAfter.height !== 800) throw new Error(`phone context changed to ${phoneAfter.width}x${phoneAfter.height}`);
+      } finally {
+        await over.close();
+      }
+      // Close the reader tab and open a blank one beside the 360x800 context so Chrome saves 500x798 window bounds
+      // for the next unit's fresh() tab even after phone closes.
+      await page.close();
+      await (await context.newPage()).close();
+      const wrong = [];
+      if (initial.width !== 1280 || initial.height !== 800) wrong.push(`opened at ${initial.width}x${initial.height}`);
+      if (still.width !== 1280 || still.height !== 800) wrong.push(`tab changed to ${still.width}x${still.height} beside phone context`);
+      if (wrong.length) throw new Error(wrong.join("; "));
+    } finally {
+      await phone.close();
+    }
+  });
+}

@@ -1291,6 +1291,9 @@ export async function run({ root: rootAt, tests, ...defaults }: Options & { root
             };
         if (suite.recordings) await answerFrom(context, base, suite.recordings, suite.dir, errors);
         here.page = await context.newPage();
+        // Reader tabs skip contextFor's viewport default (asReader uses noDefaults: true), so set it on the tab
+        // before opened() or Chrome uses its window size (780x493 solo, or 500x798 after a parallel phone context).
+        if (tab) await here.page.setViewportSize({ width: 1280, height: 800 });
       }
       start = await opened(here, suite, group, cutOff, telling(`${group.name} › ${next.title}, as its page opens`));
     };
