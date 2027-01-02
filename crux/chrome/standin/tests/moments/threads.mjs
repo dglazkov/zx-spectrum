@@ -28,7 +28,9 @@ test("late as one thread waited for a CPU and others ran", async () => {
   const [shared, ...others] = cpus().reverse();
   const [id] = await Promise.all([shared, shared, ...others.slice(0, 6)].map((cpu) => spin(cpu, 120)));
   const at = performance.timeOrigin + performance.now();
-  const saw = (await sightings()).flatMap((span) => span.threads ?? []).reduce((sum, [of, ms]) => sum + (of === id ? ms : 0), 0);
+  const spans = await sightings();
+  if (!spans.filter((span) => span.threads?.length).every((span) => span.by === "pressure")) throw new Error("expected thread spans to be marked pressure");
+  const saw = spans.flatMap((span) => span.threads ?? []).reduce((sum, [of, ms]) => sum + (of === id ? ms : 0), 0);
   const waited = Number(readFileSync(`/proc/${id}/schedstat`, "utf8").split(" ")[1]) / 1e6;
   inTime(false, `a late buffer: its thread waited ${waited.toFixed(1)} ms, and was seen to wait ${saw.toFixed(1)}`, [{ at, ms: 120 }]);
 });

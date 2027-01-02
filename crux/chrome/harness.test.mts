@@ -21,7 +21,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { granular as coarseCases, harnessRuns, partFiles, reader, type Shared, told } from "./touches.mts";
-import { keeping, seen, wall } from "./time.ts";
+import { keeping, most, seen, wall } from "./time.ts";
 import { cannotShare, cannotTab, chooseGroups, sampling, claimable, coarse, counted, covered, firstFrame, FURTHEST, held, Inconclusive, longestFirst, NEAR, ordered, ranOn, reach, RealTime, runsOn, Skip, type Span, STALLED, STRETCH, standsFor, TOGETHER, took, verdict, vite, within, worst, readSuite, type Suite, flags, runnerArgs } from "./harness.ts";
 
 // Held as the file is read, each with what it claims, and run side by side at its end: node:test goes one at a time but in
@@ -2059,6 +2059,90 @@ test("keeping: what one thread waited since, however little the run as a whole w
   assert.ok(waited() < long, "what was kept before is not counted");
   seen.push(waits(wall(), { [-1]: long / 2, [-2]: long }), waits(wall(), { [-1]: long }));
   assert.equal(waited(), 1.5 * long);
+});
+
+test("most, worst, held, verdict: overlapping oversleep and CPU pressure take max, not sum (crux#896)", ["Tally", "most"], () => {
+  const overlap: Span[] = [
+    { from: 1000, to: 1090, ms: 80, by: "oversleep" },
+    { from: 1000, to: 1100, ms: 80, by: "pressure" },
+  ];
+  assert.equal(most(overlap), 80);
+  assert.equal(worst(overlap, 0, 2000), 80);
+  assert.equal(held({ at: 1050, ms: 160 }, overlap), true);
+  assert.equal(most([{ from: 1000, to: 1090, ms: 80, by: "oversleep" }, span(1000, 80)]), 80);
+  assert.equal(most([{ from: 1000, to: 1090, ms: 80, by: "oversleep" }, { from: 1000, to: 1100, ms: 50, by: "pressure" }]), 80);
+  assert.equal(most([{ from: 1000, to: 1090, ms: 50, by: "oversleep" }, { from: 1000, to: 1100, ms: 80, by: "pressure" }]), 80);
+  assert.equal(most([{ from: 1000, to: 1090, ms: 60, by: "oversleep" }, { from: 1000, to: 1100, ms: 50, by: "pressure", threads: [[7, 90]] }]), 90);
+
+  const small: Span[] = [
+    { from: 1000, to: 1030, ms: 20, by: "oversleep" },
+    { from: 1000, to: 1100, ms: 20, by: "pressure" },
+  ];
+  assert.equal(most(small), 20);
+  assert.equal(worst(small, 0, 2000), 20);
+  assert.equal(held({ at: 1050, ms: 100 }, small), false);
+  assert.equal(verdict(new RealTime("late"), small, 0, 2000), "failed");
+  assert.equal(verdict(new RealTime("late", [{ at: 1050, ms: 100 }]), small, 0, 2000), "failed");
+
+  const sleptOnly: Span[] = [
+    { from: 1000, to: 1030, ms: 20, by: "oversleep" },
+    { from: 1100, to: 1130, ms: 15, by: "oversleep" },
+  ];
+  assert.equal(most(sleptOnly), 35);
+  assert.equal(verdict(new RealTime("late"), sleptOnly, 0, 2000), "inconclusive");
+
+  const cpuOnly: Span[] = [
+    { from: 1000, to: 1100, ms: 20, by: "pressure" },
+    { from: 1100, to: 1200, ms: 15, by: "pressure" },
+  ];
+  assert.equal(most(cpuOnly), 35);
+  assert.equal(verdict(new RealTime("late"), cpuOnly, 0, 2000), "inconclusive");
+
+  assert.equal(
+    worst(
+      [
+        { from: 0, to: 100, ms: 20, by: "oversleep" },
+        { from: 500, to: 600, ms: 15, by: "pressure" },
+        { from: TOGETHER, to: TOGETHER + 100, ms: 20, by: "pressure" },
+      ],
+      0,
+      2000,
+    ),
+    35,
+    "sliding window removes each span from its own source",
+  );
+});
+
+test("keeping: never double-counts overlapping CPU pressure and oversleep, while keeping each alone (crux#896)", ["gathered", "most", "Tally", "keeping"], () => {
+  const from = wall() + 60_000;
+  let [cpu, slept] = [10, 500];
+  const waited = keeping(() => cpu, () => slept, from);
+  assert.equal(waited(), 0);
+  cpu += 80;
+  slept += 80;
+  assert.equal(waited(), 80);
+
+  let [cpuOnly, sleptFlat] = [10, 500];
+  const waitedCpu = keeping(() => cpuOnly, () => sleptFlat, from);
+  cpuOnly += 100;
+  assert.equal(waitedCpu(), 100);
+
+  let [cpuFlat, sleptOnly] = [500, 10];
+  const waitedSlept = keeping(() => cpuFlat, () => sleptOnly, from);
+  sleptOnly += 100;
+  assert.equal(waitedSlept(), 100);
+
+  const saved = seen.splice(0);
+  try {
+    const waitedSeen = keeping(() => 0, () => 0, from);
+    seen.push(
+      { from, to: from + 90, ms: 80, by: "oversleep" },
+      { from, to: from + 100, ms: 80, by: "pressure" },
+    );
+    assert.equal(waitedSeen(), 80);
+  } finally {
+    seen.splice(0, seen.length, ...saved);
+  }
 });
 
 test("worst: the most kept together, while the part went on", ["Tally"], () => {

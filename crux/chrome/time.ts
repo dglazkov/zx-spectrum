@@ -3,7 +3,8 @@
 // what a product imports of it, and starts the threads (`watch`) that count what was kept.
 //
 // What was kept is counted two ways, and the most of them is what counts (`most`): of the run as a whole, by what it
-// overslept and by its CPU pressure, and of each of its threads, by what Linux says it waited for a CPU (crux#753). The
+// overslept and by its CPU pressure (tracked separately so one stall seen by both takes their max, not their sum), and
+// of each of its threads, by what Linux says it waited for a CPU (crux#753). The
 // pressure alone says too little: Linux averages it over the CPUs the run uses, so that 25 ms the audio's thread waited
 // read as 7 beside others that ran. One thread's waits are added up, and never one's to another's, as many threads that
 // each waited a little made nothing late.
@@ -19,8 +20,9 @@ import { MessageChannel, type MessagePort, receiveMessageOnPort, Worker } from "
 export type Late = { at: number; ms: number };
 
 /** What the machine kept from the run between two looks, in ms, `from` and `to` as `Late` says `at`: `ms` of the run as a
- * whole, and in `threads`, by their ids, what each of its threads that waited for a CPU had waited. */
-export type Span = { from: number; to: number; ms: number; threads?: [id: number, ms: number][] };
+ * whole (`by` oversleep or CPU pressure, defaulting to pressure), and in `threads`, by their ids, what each of its threads
+ * that waited for a CPU had waited. */
+export type Span = { from: number; to: number; ms: number; by?: "oversleep" | "pressure"; threads?: [id: number, ms: number][] };
 
 /** A judgment of real time that did not hold: such a part measures the machine as well as the code. Failed while the
  * machine kept the run from running, it is inconclusive; failed on a machine that kept nothing from it, it fails. One
@@ -126,7 +128,7 @@ export function watch() {
       const late = now - from - 10;
       if (late >= 5) {
         Atomics.add(overslept, 0, Math.round(late));
-        port.postMessage({ from: wall(from), to: wall(now), ms: late });
+        port.postMessage({ from: wall(from), to: wall(now), ms: late, by: "oversleep" });
       }
       from = now;
       Atomics.add(overslept, 1, 1);
@@ -184,7 +186,7 @@ export function watch() {
       Atomics.wait(idle, 0, 0, 100);
       const [from, all, threads] = [looked, total(), each(false)];
       looked = performance.now();
-      if (all > waited || threads.length) port.postMessage({ from: wall(from), to: wall(looked), ms: Math.max(all - waited, 0), threads });
+      if (all > waited || threads.length) port.postMessage({ from: wall(from), to: wall(looked), ms: Math.max(all - waited, 0), threads, by: "pressure" });
       waited = all;
     }`;
   seeing = [turns, looks].map((counts) => {
@@ -204,7 +206,7 @@ export async function counted(turns = overslept, which = 1) {
 }
 
 /** How long, in ms, this run as a whole has been kept from running, all told. */
-export const kept = () => (cpuWaited() ?? 0) + (overslept?.[0] ?? 0);
+export const kept = () => Math.max(cpuWaited() ?? 0, overslept?.[0] ?? 0);
 
 /** Now, in ms since the epoch, as a page's `performance` says it. */
 export const wall = () => performance.timeOrigin + performance.now();
@@ -222,18 +224,20 @@ export async function sightings(): Promise<Span[]> {
   return gathered();
 }
 
-/** What some spans kept, added up: of the run as a whole, and of each of its threads on its own. */
+/** What some spans kept, added up: oversleep and CPU pressure separately for the run as a whole, and each thread on its own. */
 class Tally {
-  whole = 0;
+  slept = 0;
+  pressure = 0;
   threads = new Map<number, number>();
   add(span: Span, sign = 1) {
-    this.whole += sign * span.ms;
+    if (span.by === "oversleep") this.slept += sign * span.ms;
+    else this.pressure += sign * span.ms;
     for (const [id, ms] of span.threads ?? []) this.threads.set(id, (this.threads.get(id) ?? 0) + sign * ms);
   }
   /** The most of them: with `of`, of the run and the threads that one says alone. */
   most(of?: Span): number {
     const waits = of ? (of.threads ?? []).map(([id]) => this.threads.get(id)!) : this.threads.values();
-    let most = this.whole;
+    let most = Math.max(this.slept, this.pressure);
     for (const ms of waits) most = Math.max(most, ms);
     return most;
   }
@@ -247,9 +251,9 @@ export function most(spans: Span[]): number {
 }
 
 /** Counts from now what is kept from the run: what it gives says how long, in ms, so far. */
-export function keeping(): () => number {
-  const [before, from] = [kept(), wall()];
-  return () => Math.max(kept() - before, most(gathered().filter((s) => s.to > from)));
+export function keeping(cpu = () => cpuWaited() ?? 0, slept = () => overslept?.[0] ?? 0, from = wall()): () => number {
+  const [cpuBefore, sleptBefore] = [cpu(), slept()];
+  return () => Math.max(cpu() - cpuBefore, slept() - sleptBefore, most(gathered().filter((s) => s.to > from)));
 }
 
 /** The most the machine kept from the run in any `TOGETHER` ms between `from` and `to`. */
