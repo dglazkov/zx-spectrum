@@ -9,6 +9,16 @@
     "worst": 0
    },
    "ideal": 0
+  },
+  {
+   "name": "build_optimised",
+   "unit": "rustc runs",
+   "better": "lower",
+   "baseline": {
+    "value": 0,
+    "worst": 0
+   },
+   "ideal": 0
   }
  ]
 }

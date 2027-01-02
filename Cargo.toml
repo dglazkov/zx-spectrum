@@ -73,22 +73,24 @@ opt-level = 2
 opt-level = 2
 
 # But not the server's crates (crates/app and crux's parts under it): their tests run for half a second, and each new
-# directory, as each take of crux's is, builds them afresh: 18 CPU-seconds as they are here, 127 optimised (#58). What
-# comes from crates.io stays optimised, and so does the server `cargo build` makes (web/app.mjs), by profile.dev.
-[profile.test.package.app]
+# directory, as each take of crux's is, builds them afresh. Under profile.dev (which profile.test inherits), both
+# `cargo test -p app` and the test server `cargo build -p app` (web/app.mjs) share one unoptimised copy of these six
+# crates instead of building them a second time optimised (#58, #71). Crates.io dependencies stay at opt-level = 2, and
+# profile.server inherits release.
+[profile.dev.package.app]
 opt-level = 0
 
-[profile.test.package.server]
+[profile.dev.package.server]
 opt-level = 0
 
-[profile.test.package.telemetry]
+[profile.dev.package.telemetry]
 opt-level = 0
 
-[profile.test.package.usage]
+[profile.dev.package.usage]
 opt-level = 0
 
-[profile.test.package.widget]
+[profile.dev.package.widget]
 opt-level = 0
 
-[profile.test.package.load]
+[profile.dev.package.load]
 opt-level = 0
