@@ -51,6 +51,36 @@ async function get(path) {
   return res.json();
 }
 
+// Keep only the fields and entries the page selects in src/library/zxinfo.ts, so the shelf stays small on the wire.
+const plain = (path) => !/[()]|_(Spanish|French|German|Italian|historical)\b/i.test(path.split('/').pop() ?? '');
+const compact = (obj) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== null && v !== undefined));
+
+function pickScreen(screens) {
+  return (
+    screens.find((x) => x.type === 'Loading screen' && x.url && !/\.scr$/i.test(x.url)) ??
+    screens.find((x) => x.type === 'Running screen' && x.url && !/\.scr$/i.test(x.url)) ??
+    screens.find((x) => x.url && /\.(png|gif|jpe?g)$/i.test(x.url)) ??
+    null
+  );
+}
+
+function pickAdditional(items) {
+  const fronts = items.filter((d) => d.type === 'Inlay - Front' && d.path && /\.(jpe?g|png|gif)$/i.test(d.path));
+  const texts = items.filter((d) => d.type === 'Instructions' && d.path && /TXT/.test(d.format ?? '') && (!d.language || /English/.test(d.language)));
+  return [fronts.find((d) => plain(d.path)) ?? fronts[0], texts.find((d) => plain(d.path)) ?? texts[0]]
+    .filter(Boolean)
+    .map((d) => compact({ path: d.path, type: d.type, format: d.format, language: d.language }));
+}
+
+function trimReleases(releases) {
+  const mapped = releases.map((r) => ({
+    files: (r.files ?? []).map((f) => compact({ path: f.path, size: f.size, type: f.type, format: f.format, origin: f.origin, comments: f.comments })),
+  }));
+  // Keep earlier empty releases so release index 0 stays meaningful in choose.ts.
+  while (mapped.length && !mapped[mapped.length - 1].files.length) mapped.pop();
+  return mapped;
+}
+
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 const check = process.argv.includes('--check');
 const shelf = [];
@@ -63,6 +93,7 @@ for (const [id, name] of SHELF) {
     missing++;
     continue;
   }
+  const screen = pickScreen((s.screens ?? []).map((x) => ({ url: x.url, type: x.type })));
   shelf.push({
     _id: hit._id,
     _source: {
@@ -72,13 +103,11 @@ for (const [id, name] of SHELF) {
       availability: s.availability,
       genre: s.genre,
       publishers: (s.publishers ?? []).slice(0, 1).map((p) => ({ name: p.name })),
-      screens: (s.screens ?? []).map((x) => ({ url: x.url, type: x.type })),
-      releases: (s.releases ?? []).map((r) => ({ files: (r.files ?? []).map((f) => ({ path: f.path, size: f.size, type: f.type, format: f.format, origin: f.origin, comments: f.comments })) })),
+      screens: screen ? [screen] : [],
+      releases: trimReleases(s.releases ?? []),
       // For the game's panel: the cassette's inlay, its instructions as text, how it is played.
       controls: (s.controls ?? []).map((c) => ({ control: c.control })),
-      additionalDownloads: (s.additionalDownloads ?? [])
-        .filter((d) => d.type === 'Inlay - Front' || (d.type === 'Instructions' && /TXT/.test(d.format ?? '')))
-        .map((d) => ({ path: d.path, type: d.type, format: d.format, language: d.language })),
+      additionalDownloads: pickAdditional(s.additionalDownloads ?? []),
     },
   });
   console.log(`ok: ${s.title} (${s.originalYearOfRelease}, ${s.machineType})`);

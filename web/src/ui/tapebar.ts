@@ -6,7 +6,7 @@
 import type { Tape, TapeBlock } from '../emulator/emulator';
 import { blockLabel } from './deck';
 import { m, onLanguage, t } from '../i18n/i18n';
-import { h, s } from './dom';
+import { h, s, setAttr, setClass } from './dom';
 import { icon } from './icons';
 
 export interface TapeBar {
@@ -71,11 +71,6 @@ export function createTapeBar(tape: () => Tape, onFast: () => void): TapeBar {
   let playingUpTo: number[] = [];
   /** What it was last told, to say again at once in another language (not a frame later). */
   let last: Parameters<TapeBar['update']>[0] | null = null;
-  let lastHidden = true;
-  let lastPlaying = false;
-  let lastFast = false;
-  let lastNow = '';
-  let lastFastHidden = false;
 
   const bar_: TapeBar = {
     el,
@@ -86,11 +81,7 @@ export function createTapeBar(tape: () => Tape, onFast: () => void): TapeBar {
       last = o;
       const st = tape().state();
       const show = st.loaded && (st.playing || o.loading) && st.length > 0;
-      const hide = !show;
-      if (hide !== lastHidden) {
-        lastHidden = hide;
-        el.hidden = hide;
-      }
+      if (el.hidden !== !show) el.hidden = !show;
       if (!show) return;
       const blocks = tape().blocks();
       if (blocks !== blocksOf) {
@@ -109,14 +100,8 @@ export function createTapeBar(tape: () => Tape, onFast: () => void): TapeBar {
         let n = 0;
         playingUpTo = blocks.map((b) => (n += b.seconds > 0 ? 1 : 0));
       }
-      if (st.playing !== lastPlaying) {
-        lastPlaying = st.playing;
-        el.classList.toggle('playing', st.playing);
-      }
-      if (o.fast !== lastFast) {
-        lastFast = o.fast;
-        el.classList.toggle('fast', o.fast);
-      }
+      setClass(el, 'playing', st.playing);
+      setClass(el, 'fast', o.fast);
       const parts = playingUpTo.at(-1) ?? 0;
       const index = playingUpTo[Math.min(st.block, blocks.length - 1)] ?? parts;
       const text = (el: HTMLElement, words: string) => {
@@ -134,16 +119,9 @@ export function createTapeBar(tape: () => Tape, onFast: () => void): TapeBar {
           seg.style.setProperty('--through', through);
         }
       });
-      const now = String(Math.round((100 * st.position) / Math.max(1e-9, st.length)));
-      if (now !== lastNow) {
-        lastNow = now;
-        bar.setAttribute('aria-valuenow', now);
-      }
+      setAttr(bar, 'aria-valuenow', String(Math.round((100 * st.position) / Math.max(1e-9, st.length))));
       const hideFast = o.fast || o.style !== 'authentic';
-      if (hideFast !== lastFastHidden) {
-        lastFastHidden = hideFast;
-        fast.hidden = hideFast;
-      }
+      if (fast.hidden !== hideFast) fast.hidden = hideFast;
     },
   };
   onLanguage(() => last && bar_.update(last));

@@ -86,3 +86,13 @@ export function capture(el: Element, pointerId: number): void {
     // Not an active pointer: its events still come to the element under it.
   }
 }
+
+/** Sets an attribute only when its value changed, avoiding redundant DOM mutations. */
+export function setAttr(el: Element, name: string, value: string): void {
+  if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+}
+
+/** Toggles a class only when its presence changed, avoiding redundant DOM mutations. */
+export function setClass(el: Element, name: string, on: boolean): void {
+  if (el.classList.contains(name) !== on) el.classList.toggle(name, on);
+}

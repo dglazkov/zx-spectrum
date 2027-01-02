@@ -37,13 +37,13 @@ export interface LoopHooks {
 
 export class Loop {
   private running = false;
-  private handle: number | null = null;
+  private handle = 0;
   /** The display's period, ms, as measured between refreshes (for the flat-out budget). */
   private period = 1000 / 60;
   private lastTick = Number.NaN;
   private readonly tick = () => {
-    this.handle = null;
-    if (!this.running || !this.shouldTick()) return;
+    this.handle = 0;
+    if (!this.running || !this.active) return;
     try {
       const now = this.hooks.now();
       this.measure(now);
@@ -52,7 +52,7 @@ export class Loop {
     } catch (e) {
       this.fail(e);
     } finally {
-      if (this.running && this.shouldTick() && this.handle === null) this.handle = requestAnimationFrame(this.tick);
+      if (this.running && this.active && !this.handle) this.handle = requestAnimationFrame(this.tick);
     }
   };
 
@@ -68,30 +68,25 @@ export class Loop {
 
   stop(): void {
     this.running = false;
-    this.cancel();
+    this.sync();
   }
 
   /** Starts or cancels the pending display refresh to match whether the loop should tick now. */
   sync(): void {
-    if (!this.running || !this.shouldTick()) {
-      this.cancel();
-      return;
-    }
-    if (this.handle === null) {
+    if (this.running && this.active) {
+      if (!this.handle) {
+        this.lastTick = Number.NaN;
+        this.handle = requestAnimationFrame(this.tick);
+      }
+    } else if (this.handle) {
+      cancelAnimationFrame(this.handle);
+      this.handle = 0;
       this.lastTick = Number.NaN;
-      this.handle = requestAnimationFrame(this.tick);
     }
   }
 
-  private shouldTick(): boolean {
+  private get active(): boolean {
     return this.scheduler.speed !== 'pause' || !!this.hooks.keepAlive?.();
-  }
-
-  private cancel(): void {
-    if (this.handle === null) return;
-    cancelAnimationFrame(this.handle);
-    this.handle = null;
-    this.lastTick = Number.NaN;
   }
 
   /** The sound card has played `played` sample frames in all. */

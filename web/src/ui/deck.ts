@@ -8,7 +8,7 @@ import type { Tape, TapeBlock } from '../emulator/emulator';
 import { m, onLanguage, t, textOf, type Msg } from '../i18n/i18n';
 import type { LoadingStyle } from '../state/settings';
 import { segmented } from './controls';
-import { h, s } from './dom';
+import { h, s, setAttr, setClass } from './dom';
 import { icon } from './icons';
 
 /** The cassette a tape came on: its shell's colour and what is pressed into it, and whether its label has the rainbow. */
@@ -230,14 +230,6 @@ export function createDeck(tape: () => Tape, onLoading: (style: LoadingStyle) =>
   let angleL = 0;
   let angleR = 0;
   let lastPosition = 0;
-  let lastPlaying = false;
-  let lastPackL = '';
-  let lastPackR = '';
-  let lastHubL = '';
-  let lastHubR = '';
-  let lastTapeD = '';
-  let lastCount = '000';
-  let lastThrough = '';
 
   const deck: Deck = {
     el,
@@ -278,7 +270,6 @@ export function createDeck(tape: () => Tape, onLoading: (style: LoadingStyle) =>
       labelName = name ? name.replace(/\.(zip|tzx|tap)$/gi, '').slice(0, 30) : null;
       label.textContent = labelName ?? t('No tape');
       lastBlock = -1;
-      lastThrough = '';
       deck.update();
     },
     setInlay(url) {
@@ -322,11 +313,8 @@ export function createDeck(tape: () => Tape, onLoading: (style: LoadingStyle) =>
     },
     update() {
       const st = tape().state();
-      if (st.playing !== lastPlaying) {
-        lastPlaying = st.playing;
-        el.classList.toggle('playing', st.playing);
-        playKey.classList.toggle('down', st.playing);
-      }
+      setClass(el, 'playing', st.playing);
+      setClass(playKey, 'down', st.playing);
       // The reels: the tape winds from left to right; each turns at the tape's speed over its radius.
       const frac = st.length ? Math.min(1, st.position / st.length) : 0;
       const area = PACK_MAX * PACK_MAX - HUB * HUB;
@@ -338,38 +326,15 @@ export function createDeck(tape: () => Tape, onLoading: (style: LoadingStyle) =>
         angleL += (moved / rl) * (180 / Math.PI);
         angleR += (moved / rr) * (180 / Math.PI);
       }
-      const packLAttr = rl.toFixed(2);
-      if (packLAttr !== lastPackL) {
-        lastPackL = packLAttr;
-        packL.setAttribute('r', packLAttr);
-      }
-      const packRAttr = rr.toFixed(2);
-      if (packRAttr !== lastPackR) {
-        lastPackR = packRAttr;
-        packR.setAttribute('r', packRAttr);
-      }
-      const hubLAttr = `translate(100 70) rotate(${angleL % 360})`;
-      if (hubLAttr !== lastHubL) {
-        lastHubL = hubLAttr;
-        hubL.setAttribute('transform', hubLAttr);
-      }
-      const hubRAttr = `translate(200 70) rotate(${angleR % 360})`;
-      if (hubRAttr !== lastHubR) {
-        lastHubR = hubRAttr;
-        hubR.setAttribute('transform', hubRAttr);
-      }
-      const tapeD = st.loaded ? `M${100 - rl} 92 L${100 - rl} 70 M${200 + rr} 70 L${200 + rr} 92` : '';
-      if (tapeD !== lastTapeD) {
-        lastTapeD = tapeD;
-        tapeLine.setAttribute('d', tapeD);
-      }
+      setAttr(packL, 'r', rl.toFixed(2));
+      setAttr(packR, 'r', rr.toFixed(2));
+      setAttr(hubL, 'transform', `translate(100 70) rotate(${angleL % 360})`);
+      setAttr(hubR, 'transform', `translate(200 70) rotate(${angleR % 360})`);
+      setAttr(tapeLine, 'd', st.loaded ? `M${100 - rl} 92 L${100 - rl} 70 M${200 + rr} 70 L${200 + rr} 92` : '');
       const count = String(Math.floor(st.position) % 1000).padStart(3, '0');
-      if (count !== lastCount) {
-        lastCount = count;
-        digits.forEach((d, i) => {
-          if (d.textContent !== count[i]) d.textContent = count[i];
-        });
-      }
+      digits.forEach((d, i) => {
+        if (d.textContent !== count[i]) d.textContent = count[i];
+      });
       // The block under the head, and how far through it.
       if (st.block !== lastBlock) {
         rows[lastBlock]?.classList.remove('current');
@@ -384,7 +349,6 @@ export function createDeck(tape: () => Tape, onLoading: (style: LoadingStyle) =>
           else if (rr.bottom > lr.bottom) list.scrollTop += rr.bottom - lr.bottom;
         }
         lastBlock = st.block;
-        lastThrough = '';
       }
       const row = rows[st.block];
       if (row) {
@@ -392,10 +356,7 @@ export function createDeck(tape: () => Tape, onLoading: (style: LoadingStyle) =>
         const start = starts[st.block] ?? 0;
         const len = blocks[st.block]?.seconds ?? 0;
         const through = (len ? Math.max(0, Math.min(1, (st.position - start) / len)) : 0).toFixed(3);
-        if (through !== lastThrough) {
-          lastThrough = through;
-          row.style.setProperty('--through', through);
-        }
+        if (row.style.getPropertyValue('--through') !== through) row.style.setProperty('--through', through);
       }
     },
   };

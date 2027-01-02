@@ -18,14 +18,6 @@
      {
       "url": "/zxscreens/0004293/Saboteur-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/s/Saboteur.gif",
-      "type": "Running screen"
-     },
-     {
-      "url": "/zxscreens/0004293/0004293-load-0.png",
-      "type": "Loading screen"
      }
     ],
     "releases": [
@@ -35,17 +27,14 @@
         "path": "/pub/sinclair/games/s/Saboteur.tap.zip",
         "size": 29457,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/s/Saboteur.tzx.zip",
         "size": 53305,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        }
       ]
      },
@@ -59,8 +48,7 @@
         "size": 26067,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        },
        {
         "path": "/pub/sinclair/games/s/Saboteur(different)(Encore).tzx.zip",
@@ -99,16 +87,9 @@
         "size": 55163,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
-     },
-     {
-      "files": []
-     },
-     {
-      "files": []
      }
     ],
     "controls": [
@@ -126,62 +107,13 @@
      {
       "path": "/zxdb/sinclair/entries/0004293/Saboteur.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/s/Saboteur.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0004293/Saboteur(Encore).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/s/Saboteur(ErbeSoftwareS.A.).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/s/Saboteur(ErbeSoftwareS.A.)_2.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-info/s/Saboteur(ErbeSoftwareS.A.).txt",
-      "type": "Instructions",
-      "format": "Document (TXT)",
-      "language": "Spanish"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/s/Saboteur(IBSA).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0004293/Saboteur(BumfunSoftware).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0004293/Saboteur(TeknamicSoftware)_Front.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0004293/Saboteur(TeknamicSoftware)_Front_2.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -203,10 +135,6 @@
      {
       "url": "/zxscreens/0004295/SaboteurII-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/s/SaboteurII.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -217,32 +145,25 @@
         "size": 58484,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        },
        {
         "path": "/pub/sinclair/games/s/SaboteurII128.tap.zip",
         "size": 32092,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/s/SaboteurII48.tap.zip",
         "size": 31073,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/zxdb/sinclair/entries/0004295/SaboteurII.tzx.zip",
         "size": 29666,
         "type": "Tape image",
-        "format": "Perfect tape (TZX)",
-        "origin": null,
-        "comments": null
+        "format": "Perfect tape (TZX)"
        }
       ]
      },
@@ -256,8 +177,7 @@
         "size": 28704,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -268,8 +188,7 @@
         "size": 57090,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -280,8 +199,7 @@
         "size": 31715,
         "type": "Snapshot image",
         "format": "Snapshot (Z80)",
-        "origin": "Re-release (r)",
-        "comments": null
+        "origin": "Re-release (r)"
        }
       ]
      },
@@ -294,9 +212,7 @@
         "path": "/zxdb/sinclair/entries/0004295/SaboteurII(PIMSoftware).tzx.zip",
         "size": 29692,
         "type": "Tape image",
-        "format": "Perfect tape (TZX)",
-        "origin": null,
-        "comments": null
+        "format": "Perfect tape (TZX)"
        }
       ]
      }
@@ -316,38 +232,13 @@
      {
       "path": "/zxdb/sinclair/entries/0004295/SaboteurII.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/s/SaboteurII.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0004295/SaboteurII(Encore).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/s/SaboteurII(ErbeSoftwareS.A.).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0004295/SaboteurII(BumfunSoftware).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0004295/SaboteurII(PIMSoftware)_Front.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -369,14 +260,6 @@
      {
       "url": "/zxscreens/0003012/ManicMiner-load.gif",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/m/ManicMiner.gif",
-      "type": "Running screen"
-     },
-     {
-      "url": "/zxscreens/0003012/ManicMiner(SoftwareProjectsLtd)-load.gif",
-      "type": "Loading screen"
      }
     ],
     "releases": [
@@ -394,24 +277,20 @@
         "path": "/pub/sinclair/games/m/ManicMiner.tap.zip",
         "size": 14047,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/m/ManicMiner.tzx.zip",
         "size": 14220,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        },
        {
         "path": "/zxdb/sinclair/entries/0003012/ManicMiner(ULAplus).tap.zip",
         "size": 14193,
         "type": "Tape image",
         "format": "Tape (TAP)",
-        "origin": null,
         "comments": "ULAplus version"
        }
       ]
@@ -423,16 +302,14 @@
         "size": 18787,
         "type": "Tape image",
         "format": "Tape (TAP)",
-        "origin": "Re-release (r)",
-        "comments": null
+        "origin": "Re-release (r)"
        },
        {
         "path": "/pub/sinclair/games/m/ManicMiner(SoftwareProjectsLtd).tzx.zip",
         "size": 13003,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -443,8 +320,7 @@
         "size": 13001,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -455,13 +331,9 @@
         "size": 12966,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
-     },
-     {
-      "files": []
      }
     ],
     "controls": [],
@@ -469,56 +341,13 @@
      {
       "path": "/zxdb/sinclair/entries/0003012/ManicMiner.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0003012/ManicMiner_2.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/m/ManicMiner.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-info/m/ManicMiner_historical.txt",
-      "type": "Instructions",
-      "format": "Document (TXT)",
-      "language": "English"
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0003012/ManicMiner(SoftwareProjects).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-info/m/ManicMiner(SoftwareProjectsLtd).txt",
-      "type": "Instructions",
-      "format": "Document (TXT)",
-      "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/m/ManicMiner(Ventamatic).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0003012/ManicMiner(MastertronicAddedDimension).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0003012/ManicMiner(EDOS)_Front.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -540,10 +369,6 @@
      {
       "url": "/zxscreens/0002589/JetSetWilly-load.gif",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/j/JetSetWilly.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -562,7 +387,6 @@
         "size": 18969,
         "type": "Snapshot image",
         "format": "Snapshot (Z80)",
-        "origin": null,
         "comments": "(Storm Warning Mix)"
        },
        {
@@ -570,7 +394,6 @@
         "size": 26395,
         "type": "Snapshot image",
         "format": "Snapshot (Z80)",
-        "origin": null,
         "comments": "(hacked)"
        },
        {
@@ -578,7 +401,6 @@
         "size": 25037,
         "type": "Tape image",
         "format": "Tape (TAP)",
-        "origin": null,
         "comments": "(original)"
        },
        {
@@ -594,8 +416,7 @@
         "size": 16884,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        }
       ]
      },
@@ -609,8 +430,7 @@
         "size": 23438,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -620,9 +440,7 @@
         "path": "/zxdb/sinclair/entries/0002589/JetSetWilly(CPLComputerPlusSoftGmbH).tzx.zip",
         "size": 16770,
         "type": "Tape image",
-        "format": "Perfect tape (TZX)",
-        "origin": null,
-        "comments": null
+        "format": "Perfect tape (TZX)"
        }
       ]
      }
@@ -630,46 +448,15 @@
     "controls": [],
     "additionalDownloads": [
      {
-      "path": "/pub/sinclair/games-inlays/Rereleases/j/JetSetWilly_Spanish.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
       "path": "/zxdb/sinclair/entries/0002589/JetSetWilly.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-info/j/JetSetWilly(StormWarningMix).txt",
-      "type": "Instructions",
-      "format": "Document (TXT)",
-      "language": "English"
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/j/JetSetWilly.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-info/j/JetSetWilly_historical.txt",
-      "type": "Instructions",
-      "format": "Document (TXT)",
-      "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/j/JetSetWilly(Ventamatic).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0002589/JetSetWilly(CPLComputerPlusSoftGmbH)(DE).txt",
-      "type": "Instructions",
-      "format": "Document (TXT)",
-      "language": "German"
      }
     ]
    }
@@ -691,10 +478,6 @@
      {
       "url": "/zxscreens/0002259/HeadOverHeels-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/h/HeadOverHeels.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -704,24 +487,20 @@
         "path": "/pub/sinclair/games/h/HeadOverHeels.tap.zip",
         "size": 37132,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/h/HeadOverHeels.tzx.zip",
         "size": 38570,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        },
        {
         "path": "/zxdb/sinclair/entries/0002259/HeadOverHeels(ULAplus).tap.zip",
         "size": 37240,
         "type": "Tape image",
         "format": "Tape (TAP)",
-        "origin": null,
         "comments": "ULAplus version"
        }
       ]
@@ -736,8 +515,7 @@
         "size": 37158,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -751,8 +529,7 @@
         "size": 38504,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      }
@@ -775,38 +552,13 @@
      {
       "path": "/zxdb/sinclair/entries/0002259/HeadOverHeels.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/h/HeadOverHeels.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-info/h/HeadOverHeels_2.txt",
-      "type": "Instructions",
-      "format": "Document (TXT)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0002259/HeadOverHeels(ErbeSoftwareSA).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0002259/HeadOverHeels(IBSA)_Front.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0002259/HeadOverHeels(HitSquad).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -828,14 +580,6 @@
      {
       "url": "/zxscreens/0001601/Elite-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/zxscreens/0001601/Elite128-load.png",
-      "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/e/Elite.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -854,16 +598,13 @@
         "size": 42833,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        },
        {
         "path": "/pub/sinclair/games/e/Elite128.tap.zip",
         "size": 41381,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/e/Elite48.tap.zip",
@@ -882,27 +623,14 @@
         "comments": "Image from the \"Adder\" version."
        }
       ]
-     },
-     {
-      "files": []
-     },
-     {
-      "files": []
      }
     ],
     "controls": [],
     "additionalDownloads": [
      {
-      "path": "/zxdb/sinclair/entries/0001601/Elite(Opus)_Front.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
       "path": "/zxdb/sinclair/entries/0001601/Elite_Front.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/e/Elite.txt",
@@ -930,26 +658,6 @@
      {
       "url": "/zxscreens/0006604/LordsOfMidnightThe-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/zxscreens/0006604/Psytron-load.png",
-      "type": "Loading screen"
-     },
-     {
-      "url": "/zxscreens/0006604/LordsOfMidnightThe-load.png",
-      "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/l/LordsOfMidnightThe.gif",
-      "type": "Running screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/l/LordsOfMidnightThe.gif",
-      "type": "Running screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/p/Psytron.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -959,30 +667,21 @@
         "path": "/pub/sinclair/games/l/LordsOfMidnightThe.tap.zip",
         "size": 31524,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/l/LordsOfMidnightThe.tzx.zip",
         "size": 59400,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        },
        {
         "path": "/pub/sinclair/tools/pc/midnight-map-editor.zip",
         "size": 57018,
-        "type": "Archive file",
-        "format": null,
-        "origin": null,
-        "comments": null
+        "type": "Archive file"
        }
       ]
-     },
-     {
-      "files": []
      }
     ],
     "controls": [],
@@ -990,26 +689,13 @@
      {
       "path": "/zxdb/sinclair/entries/0006604/LordsOfMidnightThe_Front.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/l/LordsOfMidnightThe.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-info/l/LordsOfMidnightThe_TechnicalInfo.txt",
-      "type": "Instructions",
-      "format": "Document (TXT)",
-      "language": "English"
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0006604/LordsOfMidnightThe(Infogrames[FR])_Front.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -1031,10 +717,6 @@
      {
       "url": "/zxscreens/0004549/SkoolDaze-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/s/SkoolDaze.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -1044,17 +726,14 @@
         "path": "/pub/sinclair/games/s/SkoolDaze.tap.zip",
         "size": 29516,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/s/SkoolDaze.tzx.zip",
         "size": 65317,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        }
       ]
      },
@@ -1068,8 +747,7 @@
         "size": 30377,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -1083,13 +761,9 @@
         "size": 33546,
         "type": "Tape image",
         "format": "Tape (TAP)",
-        "origin": "Re-release (r)",
-        "comments": null
+        "origin": "Re-release (r)"
        }
       ]
-     },
-     {
-      "files": []
      }
     ],
     "controls": [],
@@ -1097,32 +771,13 @@
      {
       "path": "/pub/sinclair/games-inlays/s/SkoolDaze.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/s/SkoolDaze.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-info/s/SkoolDaze_historical.txt",
-      "type": "Instructions",
-      "format": "Document (TXT)",
-      "language": "English"
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0004549/SkoolDaze(299Classics).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0004549/SkoolDaze(AlternativeSoftware).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -1144,10 +799,6 @@
      {
       "url": "/zxscreens/0003067/MatchDay-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/m/MatchDay.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -1157,17 +808,14 @@
         "path": "/pub/sinclair/games/m/MatchDay.tap.zip",
         "size": 30933,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/m/MatchDay.tzx.zip",
         "size": 29429,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        }
       ]
      },
@@ -1184,8 +832,7 @@
         "size": 28105,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -1196,8 +843,7 @@
         "size": 29370,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -1208,8 +854,7 @@
         "size": 29448,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      }
@@ -1232,32 +877,13 @@
      {
       "path": "/zxdb/sinclair/entries/0003067/MatchDay.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/m/MatchDay.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/m/MatchDay(IBSA).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0003067/MatchDay(HitSquad).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/m/MatchDay(ZafiChip).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -1279,10 +905,6 @@
      {
       "url": "/zxscreens/0001551/DynamiteDan-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/d/DynamiteDan.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -1292,17 +914,14 @@
         "path": "/pub/sinclair/games/d/DynamiteDan.tap.zip",
         "size": 34264,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/d/DynamiteDan.tzx.zip",
         "size": 66554,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        }
       ]
      },
@@ -1313,8 +932,7 @@
         "size": 34314,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -1325,8 +943,7 @@
         "size": 31847,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -1337,8 +954,7 @@
         "size": 32003,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      }
@@ -1361,38 +977,13 @@
      {
       "path": "/zxdb/sinclair/entries/0001551/DynamiteDan.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/d/DynamiteDan.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/d/DynamiteDan(CirculoDeSoft).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-info/d/DynamiteDan(CirculoDeSoft).txt",
-      "type": "Instructions",
-      "format": "Document (TXT)",
-      "language": "Spanish"
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0001551/DynamiteDan(SilverbirdSoftware).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/d/DynamiteDan(MCMSoftwareS.A.).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -1414,10 +1005,6 @@
      {
       "url": "/zxscreens/0004873/Starquake-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/s/Starquake.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -1427,24 +1014,20 @@
         "path": "/pub/sinclair/games/s/Starquake.tap.zip",
         "size": 32378,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/s/Starquake.tzx.zip",
         "size": 32498,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        },
        {
         "path": "/zxdb/sinclair/entries/0004873/Starquake.tzx.zip",
         "size": 65343,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": null,
         "comments": "different"
        }
       ]
@@ -1462,8 +1045,7 @@
         "size": 31874,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -1474,8 +1056,7 @@
         "size": 32519,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      }
@@ -1498,38 +1079,13 @@
      {
       "path": "/zxdb/sinclair/entries/0004873/Starquake.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/s/Starquake.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/s/Starquake(DroSoft).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/s/Starquake(ZafiChip).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/s/Starquake(ZCobra).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0004873/Starquake(Ricochet).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -1551,10 +1107,6 @@
      {
       "url": "/zxscreens/0001712/Fairlight-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/f/Fairlight.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -1564,9 +1116,7 @@
         "path": "/pub/sinclair/games/f/Fairlight48.tap.zip",
         "size": 33937,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/f/Fairlight48V1.tzx.zip",
@@ -1593,8 +1143,7 @@
         "size": 53280,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -1605,13 +1154,9 @@
         "size": 31016,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
-     },
-     {
-      "files": []
      }
     ],
     "controls": [],
@@ -1619,26 +1164,13 @@
      {
       "path": "/zxdb/sinclair/entries/0001712/Fairlight.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/f/Fairlight.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/f/Fairlight(ABCSoft).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0001712/Fairlight(TheMicroSelection)_Front.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -1660,14 +1192,6 @@
      {
       "url": "/zxscreens/0000472/Batty-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/zxscreens/0000472/Batty(Outlet)-load.png",
-      "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/b/Batty.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -1678,16 +1202,14 @@
         "size": 16425,
         "type": "Tape image",
         "format": "Tape (TAP)",
-        "origin": "Compilation release (C)",
-        "comments": null
+        "origin": "Compilation release (C)"
        },
        {
         "path": "/pub/sinclair/games/b/Batty.tzx.zip",
         "size": 18092,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        }
       ]
      },
@@ -1698,8 +1220,7 @@
         "size": 18189,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -1710,8 +1231,7 @@
         "size": 18156,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      }
@@ -1729,16 +1249,15 @@
     ],
     "additionalDownloads": [
      {
+      "path": "/zxdb/sinclair/entries/0000472/Batty(Encore).jpg",
+      "type": "Inlay - Front",
+      "format": "Picture (JPG)"
+     },
+     {
       "path": "/pub/sinclair/games-info/b/Batty.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0000472/Batty(Encore).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -1760,10 +1279,6 @@
      {
       "url": "/zxscreens/0000617/BombJack-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/b/BombJack.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -1773,25 +1288,19 @@
         "path": "/pub/sinclair/games/b/BombJack.tap.zip",
         "size": 30699,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/b/BombJack.tzx.zip",
         "size": 26139,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        },
        {
         "path": "/pub/sinclair/tools/pc/BombJackEditor.zip",
         "size": 297725,
-        "type": "Archive file",
-        "format": null,
-        "origin": null,
-        "comments": null
+        "type": "Archive file"
        }
       ]
      },
@@ -1801,9 +1310,7 @@
         "path": "/zxdb/sinclair/entries/0000617/BombJack(EDOS).tzx.zip",
         "size": 25812,
         "type": "Tape image",
-        "format": "Perfect tape (TZX)",
-        "origin": null,
-        "comments": null
+        "format": "Perfect tape (TZX)"
        }
       ]
      },
@@ -1814,8 +1321,7 @@
         "size": 26121,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -1826,8 +1332,7 @@
         "size": 25388,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -1838,8 +1343,7 @@
         "size": 26237,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -1850,8 +1354,7 @@
         "size": 25404,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      }
@@ -1868,32 +1371,7 @@
      {
       "path": "/zxdb/sinclair/entries/0000617/BombJack_Front.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0000617/BombJack(Encore).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0000617/BombJack(Encore)_Front_2.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/b/BombJack(MCMSoftwareS.A.).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/b/BombJack(ZCobra).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      }
     ]
    }
@@ -1915,14 +1393,6 @@
      {
       "url": "/zxscreens/0001686/Exolon-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/zxscreens/0001686/0001686-run-1.png",
-      "type": "Running screen"
-     },
-     {
-      "url": "/zxscreens/0001686/Exolon-RUN-2.png",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -1932,24 +1402,20 @@
         "path": "/pub/sinclair/games/e/Exolon.tap.zip",
         "size": 25506,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/e/Exolon.tzx.zip",
         "size": 25733,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        },
        {
         "path": "/zxdb/sinclair/entries/0001686/Exolon(128K).mdr.zip",
         "size": 29928,
         "type": "Disk image",
         "format": "Microdrive cartridge (MDR)",
-        "origin": null,
         "comments": "Unofficial - Created by Redgatemodels (09/24)"
        },
        {
@@ -1957,16 +1423,13 @@
         "size": 29457,
         "type": "Disk image",
         "format": "Microdrive cartridge (MDR)",
-        "origin": null,
         "comments": "Unofficial - Created by Redgatemodels (09/24)"
        },
        {
         "path": "/zxdb/sinclair/entries/0001686/Exolon(BUGFIX).tzx.zip",
         "size": 25409,
         "type": "BUGFIX tape image",
-        "format": "Perfect tape (TZX)",
-        "origin": null,
-        "comments": null
+        "format": "Perfect tape (TZX)"
        }
       ]
      },
@@ -1980,13 +1443,9 @@
         "size": 25484,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
-     },
-     {
-      "files": []
      }
     ],
     "controls": [
@@ -2004,32 +1463,13 @@
      {
       "path": "/zxdb/sinclair/entries/0001686/Exolon.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/e/Exolon.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/e/Exolon(ErbeSoftwareS.A.).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-info/e/Exolon(ErbeSoftwareS.A.).txt",
-      "type": "Instructions",
-      "format": "Document (TXT)",
-      "language": "Spanish"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/e/Exolon(IBSA).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -2051,10 +1491,6 @@
      {
       "url": "/zxscreens/0001196/Cybernoid-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/c/Cybernoid.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -2065,40 +1501,32 @@
         "size": 30569,
         "type": "Disk image",
         "format": "+3 disk (DSK)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        },
        {
         "path": "/pub/sinclair/games/c/Cybernoid.tzx.zip",
         "size": 28833,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        },
        {
         "path": "/pub/sinclair/games/c/Cybernoid128.tap.zip",
         "size": 30761,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/c/Cybernoid48.tap.zip",
         "size": 28853,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/zxdb/sinclair/entries/0001196/Cybernoid(Demo).tzx.zip",
         "size": 25989,
         "type": "Tape image",
-        "format": "Perfect tape (TZX)",
-        "origin": null,
-        "comments": null
+        "format": "Perfect tape (TZX)"
        }
       ]
      },
@@ -2109,8 +1537,7 @@
         "size": 28969,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -2121,8 +1548,7 @@
         "size": 28245,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -2133,8 +1559,7 @@
         "size": 28837,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      }
@@ -2154,32 +1579,13 @@
      {
       "path": "/zxdb/sinclair/entries/0001196/Cybernoid.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/c/Cybernoid.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/c/Cybernoid(ErbeSoftwareS.A.).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/c/Cybernoid(IBSA).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0001196/Cybernoid(Kixx).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -2201,10 +1607,6 @@
      {
       "url": "/zxscreens/0004135/RickDangerous-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/r/RickDangerous.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -2215,24 +1617,20 @@
         "size": 28150,
         "type": "Disk image",
         "format": "+3 disk (DSK)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        },
        {
         "path": "/pub/sinclair/games/r/RickDangerous.tap.zip",
         "size": 38143,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/r/RickDangerous.tzx.zip",
         "size": 38320,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        }
       ]
      },
@@ -2243,8 +1641,7 @@
         "size": 23988,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -2275,8 +1672,7 @@
         "size": 25239,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -2287,8 +1683,7 @@
         "size": 25158,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      }
@@ -2308,44 +1703,13 @@
      {
       "path": "/zxdb/sinclair/entries/0004135/RickDangerous_Front.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0004135/RickDangerous_Front_2.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/r/RickDangerous.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/r/RickDangerous(ErbeSoftwareS.A.)_Front.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/r/RickDangerous(IBSA).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0004135/RickDangerous(Kixx).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/r/RickDangerous(MCMSoftwareS.A.).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -2367,10 +1731,6 @@
      {
       "url": "/zxscreens/0000438/Batman-load.gif",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/b/Batman.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -2380,9 +1740,7 @@
         "path": "/pub/sinclair/games/b/Batman.tap.zip",
         "size": 33605,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/b/BatmanV1.tzx.zip",
@@ -2417,8 +1775,7 @@
         "size": 33900,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -2432,8 +1789,7 @@
         "size": 34440,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      }
@@ -2451,40 +1807,15 @@
     ],
     "additionalDownloads": [
      {
-      "path": "/zxdb/sinclair/entries/0000438/Batman(48K).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
       "path": "/zxdb/sinclair/entries/0000438/Batman.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/b/Batman.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/b/Batman(ErbeSoftwareS.A.).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-info/b/Batman(ErbeSoftwareS.A.).txt",
-      "type": "Instructions",
-      "format": "Document (TXT)",
-      "language": "Spanish"
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0000438/Batman(HitSquad).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -2506,10 +1837,6 @@
      {
       "url": "/zxscreens/0004087/TargetRenegade-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/t/TargetRenegade.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -2520,32 +1847,26 @@
         "size": 69161,
         "type": "Disk image",
         "format": "+3 disk (DSK)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        },
        {
         "path": "/pub/sinclair/games/t/Target-Renegade.tzx.zip",
         "size": 111886,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        },
        {
         "path": "/pub/sinclair/games/t/Target-Renegade128.tap.zip",
         "size": 68769,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/t/Target-Renegade48.tap.zip",
         "size": 67893,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        }
       ]
      },
@@ -2556,8 +1877,7 @@
         "size": 104806,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -2568,8 +1888,7 @@
         "size": 69904,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      }
@@ -2592,44 +1911,13 @@
      {
       "path": "/zxdb/sinclair/entries/0004087/Target-Renegade_Front_2.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0004087/TargetRenegade.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/t/TargetRenegade.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/t/TargetRenegade(ErbeSoftwareS.A.).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/t/TargetRenegade(ErbeSoftwareS.A.)_2.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-info/t/TargetRenegade(ErbeSoftwareS.A.).txt",
-      "type": "Instructions",
-      "format": "Document (TXT)",
-      "language": "Spanish"
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0004087/TargetRenegade(HitSquad).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -2651,10 +1939,6 @@
      {
       "url": "/zxscreens/0000722/BubbleBobble-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/b/BubbleBobble.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -2665,24 +1949,20 @@
         "size": 32142,
         "type": "Disk image",
         "format": "+3 disk (DSK)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        },
        {
         "path": "/pub/sinclair/games/b/BubbleBobble.tap.zip",
         "size": 41250,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/b/BubbleBobble.tzx.zip",
         "size": 41288,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        }
       ]
      },
@@ -2693,8 +1973,7 @@
         "size": 41456,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -2705,8 +1984,7 @@
         "size": 29533,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -2717,8 +1995,7 @@
         "size": 36918,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      }
@@ -2741,32 +2018,13 @@
      {
       "path": "/zxdb/sinclair/entries/0000722/BubbleBobble.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/b/BubbleBobble.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/b/BubbleBobble(DroSoft).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/b/BubbleBobble(Musical1S.A.).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0000722/BubbleBobble(HitSquad).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -2788,10 +2046,6 @@
      {
       "url": "/zxscreens/0009333/TreasureIslandDizzy-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/t/TreasureIslandDizzy.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -2802,21 +2056,15 @@
         "size": 38253,
         "type": "BUGFIX tape image",
         "format": "Perfect tape (TZX)",
-        "origin": null,
         "comments": "Bugfixes by Ast A. Moore: This version loads on a +2A/+3 in 128K mode and the sampled speech is not distorted.  It still works on other Spectrum models."
        },
        {
         "path": "/zxdb/sinclair/entries/0009333/Dizzy2-TreasureIslandDizzy.tzx.zip",
         "size": 38130,
         "type": "Tape image",
-        "format": "Perfect tape (TZX)",
-        "origin": null,
-        "comments": null
+        "format": "Perfect tape (TZX)"
        }
       ]
-     },
-     {
-      "files": []
      }
     ],
     "controls": [
@@ -2828,20 +2076,13 @@
      {
       "path": "/zxdb/sinclair/entries/0009333/TreasureIslandDizzy.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/t/TreasureIslandDizzy.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/t/TreasureIslandDizzy(EDOS).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -2863,10 +2104,6 @@
      {
       "url": "/zxscreens/0006440/HobbitThe-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/h/HobbitThe.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -2877,7 +2114,6 @@
         "size": 45782,
         "type": "Tape image",
         "format": "Tape (TAP)",
-        "origin": null,
         "comments": "v1.0"
        },
        {
@@ -2901,7 +2137,6 @@
         "size": 34009,
         "type": "Tape image",
         "format": "Tape (TAP)",
-        "origin": null,
         "comments": "v1.2"
        },
        {
@@ -2921,8 +2156,7 @@
         "size": 31211,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      }
@@ -2932,26 +2166,13 @@
      {
       "path": "/zxdb/sinclair/entries/0006440/HobbitThe.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0006440/HobbitThe_2.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/h/HobbitTheV1.0.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/h/HobbitThe(SinclairResearchLtd).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -2973,14 +2194,6 @@
      {
       "url": "/zxscreens/0001303/Deathchase-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/d/Deathchase.gif",
-      "type": "Running screen"
-     },
-     {
-      "url": "/zxscreens/0001303/Deathchase(ZeppelinGamesLtd)-load.png",
-      "type": "Loading screen"
      }
     ],
     "releases": [
@@ -2990,24 +2203,20 @@
         "path": "/pub/sinclair/games/d/Deathchase.tap.zip",
         "size": 10462,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/d/Deathchase.tzx.zip",
         "size": 7079,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        },
        {
         "path": "/zxdb/sinclair/entries/0001303/Deathchase.mdr.zip",
         "size": 10492,
         "type": "Disk image",
         "format": "Microdrive cartridge (MDR)",
-        "origin": null,
         "comments": "Unofficial - Created by Redgatemodels (09/24)"
        }
       ]
@@ -3022,8 +2231,7 @@
         "size": 7331,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -3042,8 +2250,7 @@
         "size": 7959,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      }
@@ -3057,26 +2264,13 @@
      {
       "path": "/zxdb/sinclair/entries/0001303/Deathchase_Front.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/d/Deathchase.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0001303/Deathchase(299Classics).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0001303/Deathchase(ZeppelinGames).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -3096,10 +2290,6 @@
     ],
     "screens": [
      {
-      "url": "/zxscreens/0000210/AntAttack-OPEN-1.png",
-      "type": "Opening screen"
-     },
-     {
       "url": "/pub/sinclair/screens/in-game/a/AntAttack.gif",
       "type": "Running screen"
      }
@@ -3111,24 +2301,20 @@
         "path": "/pub/sinclair/games/a/AntAttack.tap.zip",
         "size": 14492,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/a/AntAttack.tzx.zip",
         "size": 12847,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        },
        {
         "path": "/zxdb/sinclair/entries/0000210/AntAttack.rom.zip",
         "size": 14637,
         "type": "Computer/ZX Interface 2 cartridge ROM image dump",
         "format": "ROM image dump (ROM)",
-        "origin": null,
         "comments": "Modified version supports both English and Spanish, an alternate key-layout and faster circle drawing at the end"
        }
       ]
@@ -3140,8 +2326,7 @@
         "size": 14469,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -3155,13 +2340,9 @@
         "size": 13657,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
-     },
-     {
-      "files": []
      }
     ],
     "controls": [],
@@ -3169,20 +2350,13 @@
      {
       "path": "/zxdb/sinclair/entries/0000210/AntAttack.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/a/AntAttack.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/a/AntAttack(Hormigas)(Microbyte).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -3204,10 +2378,6 @@
      {
       "url": "/zxscreens/0002351/HoraceGoesSkiing-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/h/HoraceGoesSkiing.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -3225,17 +2395,14 @@
         "path": "/pub/sinclair/games/h/HoraceGoesSkiing.tap.zip",
         "size": 11964,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/h/HoraceGoesSkiing.tzx.zip",
         "size": 8615,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        }
       ]
      },
@@ -3246,8 +2413,7 @@
         "size": 8589,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      }
@@ -3255,28 +2421,15 @@
     "controls": [],
     "additionalDownloads": [
      {
-      "path": "/pub/sinclair/games-inlays/h/HoraceGoesSkiing(InlayMisprint).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
       "path": "/zxdb/sinclair/entries/0002351/HoraceGoesSkiing.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/h/HoraceGoesSkiing.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/h/HoraceGoesSkiing(HoracioEsquiador)(InvestronicaS.A.).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -3298,10 +2451,6 @@
      {
       "url": "/zxscreens/0001217/DaleyThompsonsDecathlon-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/d/DaleyThompsonsDecathlon.gif",
-      "type": "Running screen"
      }
     ],
     "releases": [
@@ -3327,17 +2476,13 @@
         "path": "/pub/sinclair/games/d/DaleyThompsonsDecathlon.tap.zip",
         "size": 49273,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/zxdb/sinclair/entries/0001217/DaleyThompsonsDecathlon.mdr.zip",
         "size": 53872,
         "type": "Disk image",
-        "format": "Microdrive cartridge (MDR)",
-        "origin": null,
-        "comments": null
+        "format": "Microdrive cartridge (MDR)"
        }
       ]
      },
@@ -3357,8 +2502,7 @@
         "size": 48449,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      },
@@ -3369,8 +2513,7 @@
         "size": 60507,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      }
@@ -3393,44 +2536,13 @@
      {
       "path": "/zxdb/sinclair/entries/0001217/DaleyThompsonsDecathlon.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0001217/DaleyThompsonsDecathlon_2.jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/d/DaleyThompsonsDecathlon.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/d/DaleyThompsonsDecathlon(IBSA).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/d/DaleyThompsonsDecathlon(ZafiChip).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-info/d/DaleyThompsonsDecathlon(ZafiChip).txt",
-      "type": "Instructions",
-      "format": "Document (TXT)",
-      "language": "Spanish"
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0001217/DaleyThompsonsDecathlon(HitSquad).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
@@ -3452,14 +2564,6 @@
      {
       "url": "/zxscreens/0000255/Arkanoid-load.png",
       "type": "Loading screen"
-     },
-     {
-      "url": "/pub/sinclair/screens/in-game/a/Arkanoid.gif",
-      "type": "Running screen"
-     },
-     {
-      "url": "/zxscreens/0000255/Arkanoid(ErbeSoftwareS.A.)-load.png",
-      "type": "Loading screen"
      }
     ],
     "releases": [
@@ -3469,17 +2573,14 @@
         "path": "/pub/sinclair/games/a/Arkanoid.tap.zip",
         "size": 22365,
         "type": "Tape image",
-        "format": "Tape (TAP)",
-        "origin": null,
-        "comments": null
+        "format": "Tape (TAP)"
        },
        {
         "path": "/pub/sinclair/games/a/Arkanoid.tzx.zip",
         "size": 23612,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Original release (O)",
-        "comments": null
+        "origin": "Original release (O)"
        }
       ]
      },
@@ -3490,8 +2591,7 @@
         "size": 22204,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        },
        {
         "path": "/pub/sinclair/games/a/Arkanoid(different)(ErbeSoftwareS.A.).tzx.zip",
@@ -3510,8 +2610,7 @@
         "size": 28338,
         "type": "Tape image",
         "format": "Perfect tape (TZX)",
-        "origin": "Re-release (R)",
-        "comments": null
+        "origin": "Re-release (R)"
        }
       ]
      }
@@ -3528,32 +2627,13 @@
      {
       "path": "/zxdb/sinclair/entries/0000255/Arkanoid.jpg",
       "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
+      "format": "Picture (JPG)"
      },
      {
       "path": "/pub/sinclair/games-info/a/Arkanoid.txt",
       "type": "Instructions",
       "format": "Document (TXT)",
       "language": "English"
-     },
-     {
-      "path": "/pub/sinclair/games-inlays/Rereleases/a/Arkanoid(ErbeSoftwareS.A.).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
-     },
-     {
-      "path": "/pub/sinclair/games-info/a/Arkanoid(ErbeSoftwareS.A.).txt",
-      "type": "Instructions",
-      "format": "Document (TXT)",
-      "language": "Spanish"
-     },
-     {
-      "path": "/zxdb/sinclair/entries/0000255/Arkanoid(HitSquad).jpg",
-      "type": "Inlay - Front",
-      "format": "Picture (JPG)",
-      "language": null
      }
     ]
    }
