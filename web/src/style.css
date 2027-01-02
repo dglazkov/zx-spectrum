@@ -3236,10 +3236,6 @@ body.fullscreen .stage {
     display: none;
   }
 
-  .timeline-ticks .tick:not(.now):nth-child(odd) {
-    display: none;
-  }
-
   .toasts {
     left: 16px;
     right: 16px;

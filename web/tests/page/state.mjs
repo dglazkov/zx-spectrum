@@ -237,3 +237,71 @@ test('pausing stops animation frames while keeping pause OSD, step, rewind previ
   assert(resumed.frames > f0 + 15 && resumed.kind === 'none' && resumed.hidden, `after resuming: ${JSON.stringify(resumed)} (from frame ${f0})`);
   return `0 rAF paused, Step ${beforeStep.t}->${afterStep.t}, resumed +${resumed.frames - f0} frames`;
 });
+
+for (const [lang, name] of [['en', 'English'], ['ru', 'Russian']])
+  test(`rewind timeline ticks never overlap in ${name} across narrow viewports, long spans, or paused resizes`, { covers: ['web/src/ui/timeline.ts', 'web/src/i18n'] }, async ({ page }) => {
+    const measure = () =>
+      page.evaluate(async () => {
+        await document.fonts.ready;
+        const ticks = [...document.querySelectorAll('.timeline-ticks .tick')]
+          .filter((el) => getComputedStyle(el).display !== 'none')
+          .map((el) => {
+            const r = el.getBoundingClientRect();
+            return { text: el.textContent, now: el.classList.contains('now'), left: r.left, right: r.right };
+          });
+        const overlaps = [];
+        for (let i = 0; i < ticks.length; i++) {
+          for (let j = i + 1; j < ticks.length; j++) {
+            const a = ticks[i], b = ticks[j];
+            const ov = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+            if (ov >= 0) overlaps.push(`${a.text}<->${b.text}:${ov.toFixed(1)}px`);
+          }
+        }
+        return {
+          track: Math.round(document.querySelector('.timeline-track').getBoundingClientRect().width),
+          count: ticks.length,
+          hasNow: ticks.some((t) => t.now),
+          texts: ticks.map((t) => t.text),
+          overlaps,
+        };
+      });
+
+    await open(page, { query: `?lang=${lang}`, storage: { display: 'tv', crop: 'tv' } });
+    await wait(page, 2000);
+    // Start wide and short: all baseline ticks are present, proving collisions are skipped selectively.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await wait(page, 600);
+    const wide = await measure();
+    assert(wide.hasNow && wide.count >= 4, `${lang} 1440x900 short should keep all ticks: ${JSON.stringify(wide)}`);
+    assert(wide.overlaps.length === 0, `${lang} 1440x900 short overlaps: ${wide.overlaps.join(', ')}`);
+
+    // Check short and long spans across desktop landscape-phone, narrow desktop, and upright-phone widths.
+    for (const span of [null, 120, 300, 600]) {
+      if (span !== null) {
+        await page.evaluate((sec) => {
+          const app = window.zx.app;
+          const list = app.rewind.list();
+          list[0].frame = app.history - Math.round(sec * window.zx.emulator.frameRate);
+        }, span);
+        await wait(page, 600);
+      }
+      for (const vp of [{ width: 844, height: 390 }, { width: 800, height: 600 }, { width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+        await page.setViewportSize(vp);
+        await wait(page, 600);
+        const r = await measure();
+        assert(r.hasNow, `${lang} ${vp.width}x${vp.height} span=${span ?? 'short'} missing now tick`);
+        assert(r.overlaps.length === 0, `${lang} ${vp.width}x${vp.height} span=${span ?? 'short'} track=${r.track}px overlaps: ${r.overlaps.join(', ')} (${r.texts.join(' | ')})`);
+      }
+    }
+
+    // Resizing from wide to narrow while paused still redraws ticks cleanly via ResizeObserver.
+    await page.mouse.click(5, 300);
+    await page.keyboard.press('F9');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.clock.runFor(50);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.clock.runFor(50);
+    const pausedNarrow = await measure();
+    assert(pausedNarrow.hasNow && pausedNarrow.overlaps.length === 0, `${lang} paused resize 844x390 overlaps: ${pausedNarrow.overlaps.join(', ')}`);
+    return `0 overlaps across 4 viewports, 4 spans, and paused resize`;
+  });

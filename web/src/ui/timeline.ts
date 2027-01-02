@@ -83,6 +83,23 @@ function kept(seconds: number): string {
 /** The ticks a strip of `span` seconds is read by. */
 const TICKS = [10, 30, 60, 120, 300, 600];
 
+/** Keeps each candidate tick (ordered right-to-left from `nowLeft`) that clears the last kept tick by at least `gap` px. */
+export function pickTicks<T>(
+  nowLeft: number,
+  candidates: readonly { readonly item: T; readonly left: number; readonly right: number }[],
+  gap = 6,
+): T[] {
+  const kept: T[] = [];
+  let minLeft = nowLeft;
+  for (const c of candidates) {
+    if (c.right + gap <= minLeft) {
+      kept.push(c.item);
+      minLeft = c.left;
+    }
+  }
+  return kept;
+}
+
 export function createTimeline(hooks: TimelineHooks): Timeline {
   const canvas = h('canvas', { class: 'timeline-strip', height: 28, 'aria-hidden': 'true' });
   const marker = h('div', { class: 'timeline-marker', hidden: true });
@@ -109,11 +126,24 @@ export function createTimeline(hooks: TimelineHooks): Timeline {
   };
 
   const drawTicks = (seconds: number) => {
+    const nowEl = h('span', { class: 'tick now', style: 'right: 0' }, t('now'));
+    if (ticks.clientWidth <= 0) {
+      ticks.replaceChildren(nowEl);
+      return;
+    }
     const shown = TICKS.filter((t) => t <= Math.max(MIN_SPAN, seconds) * 1.001);
-    ticks.replaceChildren(
-      h('span', { class: 'tick now', style: 'right: 0' }, t('now')),
-      ...shown.map((n) => h('span', { class: 'tick', style: `right: ${(placeOf(n, seconds) * 100).toFixed(2)}%` }, n < 60 ? t('{n} s', { n }) : t('{n} min', { n: n / 60 }))),
+    const els = shown.map((n) => h('span', { class: 'tick', style: `right: ${(placeOf(n, seconds) * 100).toFixed(2)}%` }, n < 60 ? t('{n} s', { n }) : t('{n} min', { n: n / 60 })));
+    ticks.replaceChildren(nowEl, ...els);
+    const kept = new Set(
+      pickTicks(
+        nowEl.getBoundingClientRect().left,
+        els.map((item) => {
+          const r = item.getBoundingClientRect();
+          return { item, left: r.left, right: r.right };
+        }),
+      ),
     );
+    for (const el of els) if (!kept.has(el)) el.remove();
   };
 
   const draw = () => {
@@ -121,6 +151,7 @@ export function createTimeline(hooks: TimelineHooks): Timeline {
     const width = Math.round(track.clientWidth * devicePixelRatio);
     const shows = `${moments.length}:${moments.at(-1)?.frame ?? -1}`;
     if (width === drawnWidth && (shows === drawn || performance.now() - drawnAt < 250)) return;
+    const resized = width !== drawnWidth;
     drawn = shows;
     drawnWidth = width;
     drawnAt = performance.now();
@@ -131,7 +162,7 @@ export function createTimeline(hooks: TimelineHooks): Timeline {
     track.setAttribute('aria-valuemax', String(Math.max(0, moments.length - 1)));
     if (choosing < 0) track.setAttribute('aria-valuenow', String(Math.max(0, moments.length - 1)));
     const seconds = span();
-    if (Math.abs(seconds - drawnSpan) > 1 || !ticks.childElementCount) {
+    if (resized || Math.abs(seconds - drawnSpan) > 1 || !ticks.childElementCount) {
       drawnSpan = seconds;
       drawTicks(seconds);
     }
@@ -245,10 +276,17 @@ export function createTimeline(hooks: TimelineHooks): Timeline {
     e.stopPropagation();
   });
   track.addEventListener('blur', () => finish(false));
+  // Redraw ticks on resize (even while paused) and when web fonts finish loading.
+  new ResizeObserver(() => draw()).observe(track);
+  document.fonts?.addEventListener('loadingdone', () => {
+    if (!ticks.childElementCount) return;
+    drawnSpan = span();
+    drawTicks(drawnSpan);
+  });
   // Its ticks and its readout in the new language, drawn again at once.
   onLanguage(() => {
-    ticks.replaceChildren();
     drawn = '';
+    drawnSpan = -Infinity;
     drawnAt = -Infinity;
     draw();
   });
