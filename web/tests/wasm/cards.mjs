@@ -3,10 +3,14 @@
 //
 // Each spec's tests are parts, and a spec claims what it imports, all the way down (its card, the start routes it
 // drives, the shelf files it reads), and the fixtures it names: a change to one of those runs that spec's tests, and
-// only those (NERD_CHANGED, #41). What every spec stands on is shared and runs every one (SHARED, below: the machine and
-// its C interface, the page's wrapper, the build, helpers.ts and all it imports), and so does a file no spec claims.
-// fixtures.txt is read for what changed in it (NERD_BASE): the specs whose tapes' lines changed, and none for a line
-// no spec names. The module is built only where a spec that loads it runs (loadsModule, #51). The rest are reported skipped.
+// only those (NERD_CHANGED, #41). What every spec stands on is shared and runs every one (STANDS_ON, below: the machine
+// and its C interface, the page's wrapper, helpers.ts and all it imports), and so does a file no spec claims. What
+// builds the module (crux/wasm/**) is claimed by two representative specs covering 48K and 128K (saboteur.spec.ts and
+// saboteur-2.spec.ts, 10 of 62 parts, #77). scripts/build-wasm.sh is read for what changed in it (NERD_BASE): comment
+// and blank-line edits run 0 specs, and code edits (or unreadable/heredoc/unclosed-quote scripts) run the same two
+// representative specs. fixtures.txt is read for what changed in it (NERD_BASE): the specs whose tapes' lines changed,
+// and none for a line no spec names. The module is built only where a spec that loads it runs (loadsModule, #51). The
+// rest are reported skipped.
 //
 // The test holds itself to that before anything is built, as crux's harness holds a suite `granular` (crux#168) and
 // run.mjs holds wasm (#40): every file of its covers in nerd.toml shared, read for its change, or claimed, and none but
@@ -24,18 +28,23 @@ import { claimable, coarse, covered, covers, repository, was } from '../parts.mj
 const GAMES = 'web/tests/wasm/games';
 const HELPERS = `${GAMES}/helpers.ts`;
 const FIXTURES = 'fixtures.txt';
+export const BUILD_SCRIPT = 'scripts/build-wasm.sh';
+/** What builds the module (crux's tool): verified by two representative specs (48K .tzx with drive/controls/ready
+ * and 128K .tap with instant load/joystick). */
+export const BUILD_TOOLS = ['crux/wasm'];
+export const BUILD_SPECS = [`${GAMES}/saboteur-2.spec.ts`, `${GAMES}/saboteur.spec.ts`];
 
 /** What every spec stands on, besides helpers.ts and all it imports: the machine (the CPU, the ULA, the tape deck every
- * game loads from), its C interface, the module's build (crux's tool), Vitest's config and nerd's reporter, the script
- * that fetches the tapes, and this test itself, with what it chooses by (parts.mjs). */
-const STANDS_ON = [
-  'crates/spectrum/src', 'crates/z80/src', 'crates/tape/src', 'crates/wasm/src',
-  'scripts/build-wasm.sh', 'crux/wasm/Cargo.toml', 'crux/wasm/src', 'scripts/fixture',
+ * game loads from), its C interface, Vitest's config and nerd's reporter, the script that fetches the tapes, and this
+ * test itself, with what it chooses by (parts.mjs). */
+export const STANDS_ON = [
+  'crates/spectrum/src', 'crates/z80/src', 'crates/tape/src', '!crates/tape/src/bin', 'crates/wasm/src', '!crates/wasm/src/tests.rs',
+  'scripts/fixture',
   'web/vitest.cards.config.ts', 'web/tests/nerd-reporter.mjs', 'web/tests/wasm/cards-collect.mjs', 'web/tests/wasm/cards.mjs',
   'web/tests/parts.mjs',
 ];
 /** The files read for what changed in them, rather than claimed whole. */
-export const READ = [FIXTURES];
+export const READ = [FIXTURES, BUILD_SCRIPT];
 /** The most of the parts a file not shared may claim: a third. A game's card is claimed by every check of that game,
  * and the most a game has are Target: Renegade's, 16 of 62; a quarter, crux's harness's when a suite says none, would
  * hold a game to fewer checks than it has. */
@@ -99,13 +108,60 @@ export function specs() {
     shared,
     specs: files.map((spec) => ({
       spec,
-      claims: closure(spec).filter((f) => !covered(shared, f)),
+      claims: [
+        ...closure(spec).filter((f) => !covered(shared, f)),
+        ...(BUILD_SPECS.includes(spec) ? BUILD_TOOLS : []),
+      ],
       fixtures: fixturesOf(readFileSync(join(repository, spec), 'utf8')),
     })),
   };
 }
 
 // --- Choosing ------------------------------------------------------------------------------------------------------------
+
+/** Strips blank lines and full-line shell comments outside quotes/continuations; null if heredocs or open quotes appear. */
+export function shellBody(script) {
+  if (script === null || script.includes('<<')) return null;
+  const lines = script.split('\n');
+  const out = [];
+  let quote = null;
+  let continued = false;
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx];
+    if (idx === 0 && line.startsWith('#!')) {
+      out.push(line);
+      continue;
+    }
+    if (!quote && !continued && (/^\s*$/.test(line) || /^\s*#/.test(line))) continue;
+    out.push(line);
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (quote === "'") {
+        if (ch === "'") quote = null;
+      } else if (quote === '"') {
+        if (ch === '\\') i++;
+        else if (ch === '"') quote = null;
+      } else if (ch === '\\') {
+        i++;
+      } else if (ch === "'" || ch === '"') {
+        quote = ch;
+      } else if (ch === '#') {
+        break;
+      }
+    }
+    continued = !quote && /(?:^|[^\\])(?:\\\\)*\\$/.test(line);
+  }
+  return quote || continued ? null : out.join('\n');
+}
+
+/** The specs a change to scripts/build-wasm.sh runs: none for comment/blank-line edits, the representative build specs
+ * for code changes or unreadable/heredoc/unclosed-quote scripts, and every spec if a representative spec is missing. */
+export function buildScriptReaches(before, after, all) {
+  const [a, b] = [shellBody(before), shellBody(after)];
+  if (a !== null && b !== null && a === b) return [];
+  const reps = all.filter((s) => BUILD_SPECS.includes(s.spec));
+  return reps.length === BUILD_SPECS.length ? reps : all;
+}
 
 /** The names of the fixtures whose lines differ between `before` and `after` of fixtures.txt. */
 export function fixturesChanged(before, after) {
@@ -115,8 +171,8 @@ export function fixturesChanged(before, after) {
 }
 
 /** The specs `changed` runs, and why: every one for nothing changed (the test run whole), for a file they all share,
- * and for one no spec claims; of fixtures.txt, the specs whose tapes' lines changed (`read(file)` gives it as it was,
- * and as it is). */
+ * and for one no spec claims; of fixtures.txt, the specs whose tapes' lines changed; of scripts/build-wasm.sh, none for
+ * comment/blank-line edits and the representative build specs otherwise (`read(file)` gives it as it was, and as it is). */
 export function choose(changed, { shared, specs: all }, read) {
   if (!changed.length) return { chosen: all, because: 'all of it' };
   const every = (why) => ({ chosen: all, because: `every spec, for ${why}` });
@@ -130,10 +186,15 @@ export function choose(changed, { shared, specs: all }, read) {
       const reached = all.filter((s) => s.fixtures.some((f) => names.includes(f)));
       for (const s of reached) named.add(s.spec);
       why.push(`${FIXTURES} (${reached.length ? reached.map((s) => s.fixtures.join(', ')).join(', ') : 'no tape a spec names'})`);
+    } else if (file === BUILD_SCRIPT) {
+      const [before, after] = read(file);
+      const reached = buildScriptReaches(before, after, all);
+      for (const s of reached) named.add(s.spec);
+      why.push(`${BUILD_SCRIPT} (${reached.length ? `${reached.length} of ${all.length} representative specs` : 'comments or blank lines only'})`);
     } else if (covered(shared, file)) {
       return every(`${file}, which they all stand on`);
     } else {
-      const claiming = all.filter((s) => s.claims.includes(file));
+      const claiming = all.filter((s) => covered(s.claims, file));
       if (!claiming.length) return every(`${file}, which no spec claims`);
       for (const s of claiming) named.add(s.spec);
       why.push(file);
@@ -207,6 +268,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } catch (e) {
     fail(e.message);
   }
+  const missingReps = BUILD_SPECS.filter((f) => !held.specs.some((s) => s.spec === f));
+  if (missingReps.length) fail(`BUILD_SPECS names missing spec(s): ${missingReps.join(', ')}`);
   const collected = collect(held.specs.map((s) => s.spec));
   const parts = new Map();
   for (const { file } of collected) parts.set(file, (parts.get(file) ?? 0) + 1);

@@ -101,13 +101,17 @@ limit = "3m"
 # The play cards (web/src/library/games/): each shelf game loaded from its own tape on the WebAssembly machine,
 # started as its card says, and its controls tried (web/tests/wasm/games/). A few seconds a game. Each spec's tests are
 # its parts, and a change runs the specs it touches (#41; web/tests/wasm/cards.mjs): a spec claims what it imports, all
-# the way down (its card, the shelf files it reads), and its tape's line of fixtures.txt; what runs them all is the
-# machine, the page's wrapper, the build, the start routes and the specs' helpers. It fails, before it builds, on a
-# file below that no spec claims, or that more than a quarter of the parts claim.
+# the way down (its card, the shelf files it reads), and its tape's line of fixtures.txt; what builds the module
+# (crux/wasm/src/**, crux/wasm/Cargo.toml) runs two representative specs (saboteur.spec.ts on 48K and saboteur-2.spec.ts
+# on 128K, 10 of 62 parts), and scripts/build-wasm.sh is read against NERD_BASE (0 for comment/blank-line edits, the
+# same two specs for code changes or unreadable base, #77); what runs them all is the machine, the page's wrapper, the
+# start routes and the specs' helpers. Uncompiled crates/wasm/src/tests.rs (#[cfg(test)]) and crates/tape/src/bin/**
+# (standalone CLI binary) are excluded (#77). It fails, before it builds, on a file below that no spec claims, or that
+# more than a third of the parts claim.
 [[test]]
 name = "cards"
 run = "node web/tests/wasm/cards.mjs"
-covers = ["web/src/library/card.ts", "web/src/library/start.ts", "web/src/library/choose.ts", "web/src/library/zxinfo.ts", "web/src/library/featured.json", "web/src/library/games/*.ts", "!web/src/library/games/index.ts", "web/src/emulator/wasm.ts", "web/src/emulator/emulator.ts", "web/src/emulator/keys.ts", "web/src/i18n/i18n.ts", "web/tests/wasm/games/**", "web/tests/wasm/cards.mjs", "web/tests/parts.mjs", "web/tests/wasm/cards-collect.mjs", "web/tests/nerd-reporter.mjs", "web/vitest.cards.config.ts", "crates/spectrum/src/**", "crates/z80/src/**", "crates/tape/src/**", "crates/wasm/src/**", "scripts/build-wasm.sh", "scripts/fixture", "crux/wasm/src/**", "crux/wasm/Cargo.toml", "fixtures.txt"]
+covers = ["web/src/library/card.ts", "web/src/library/start.ts", "web/src/library/choose.ts", "web/src/library/zxinfo.ts", "web/src/library/featured.json", "web/src/library/games/*.ts", "!web/src/library/games/index.ts", "web/src/emulator/wasm.ts", "web/src/emulator/emulator.ts", "web/src/emulator/keys.ts", "web/src/i18n/i18n.ts", "web/tests/wasm/games/**", "web/tests/wasm/cards.mjs", "web/tests/parts.mjs", "web/tests/wasm/cards-collect.mjs", "web/tests/nerd-reporter.mjs", "web/vitest.cards.config.ts", "crates/spectrum/src/**", "crates/z80/src/**", "crates/tape/src/**", "!crates/tape/src/bin/**", "crates/wasm/src/**", "!crates/wasm/src/tests.rs", "scripts/build-wasm.sh", "scripts/fixture", "crux/wasm/src/**", "crux/wasm/Cargo.toml", "fixtures.txt"]
 inputs = ["web/node_modules/.package-lock.sha256"]
 limit = "4m"
 
@@ -122,13 +126,14 @@ limit = "1m"
 # ROM's KEYBOARD routine), the frame scheduler on simulated clocks, the file chosen from ZXInfo's recorded answers,
 # a manual's keys, the keyboard's legends against roms/48.rom, the stand-in emulator, rewinding, settings, and the
 # ZXDB's own index the server falls back to (built from a real excerpt of the dump, its entries choosing the file
-# ZXInfo's own answers do, and the server's tests' copy of it the same), and which parts of z80, wasm, corpus and
+# ZXInfo's own answers do, and the server's tests' copy of it the same), and which parts of z80, wasm, cards, corpus,
 # web-build and web-page a change runs (web/tests/z80-choose.test.mjs, web/tests/wasm-choose.test.mjs,
-# web/tests/corpus-choose.test.mjs, web/tests/build-choose.test.mjs, web/tests/page-choose.test.mjs). A few seconds.
+# web/tests/cards-choose.test.mjs, web/tests/corpus-choose.test.mjs, web/tests/build-choose.test.mjs,
+# web/tests/page-choose.test.mjs). A few seconds.
 [[test]]
 name = "web-unit"
 run = "cd web && npm run --silent test:unit"
-covers = ["web/src/**", "web/tests/*.test.mjs", "web/tests/z80/run.mjs", "web/tests/wasm/run.mjs", "web/tests/corpus/run.mjs", "web/tests/build.mjs", "web/tests/page/**", "web/tests/parts.mjs", "web/tests/fixtures/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "crates/app/tests/zxdb-index.txt", "web/vite.config.ts", "web/package-lock.json", "roms/48.rom"]
+covers = ["web/src/**", "web/tests/*.test.mjs", "web/tests/z80/run.mjs", "web/tests/wasm/run.mjs", "web/tests/wasm/cards.mjs", "web/tests/corpus/run.mjs", "web/tests/build.mjs", "web/tests/page/**", "web/tests/parts.mjs", "web/tests/fixtures/**", "web/zxdb.mjs", "web/tools/zxdb-index.mjs", "crates/app/tests/zxdb-index.txt", "web/vite.config.ts", "web/package-lock.json", "roms/48.rom"]
 inputs = ["web/node_modules/.package-lock.sha256"]
 limit = "1m"
 

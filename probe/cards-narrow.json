@@ -1,0 +1,25 @@
+{
+ "main": "build_parts",
+ "numbers": [
+  {
+   "name": "build_parts",
+   "unit": "parts",
+   "better": "lower",
+   "baseline": {
+    "value": 10,
+    "worst": 10
+   },
+   "ideal": 10
+  },
+  {
+   "name": "build_comment_parts",
+   "unit": "parts",
+   "better": "lower",
+   "baseline": {
+    "value": 0,
+    "worst": 0
+   },
+   "ideal": 0
+  }
+ ]
+}
