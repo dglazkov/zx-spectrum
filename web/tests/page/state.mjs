@@ -172,3 +172,68 @@ test('remembers its settings across a reload', { covers: ['web/src/state/setting
   const display = await page.evaluate(() => document.body.dataset.display);
   assert(display === 'sharp', `display ${display} after a reload`);
 });
+
+test('pausing stops animation frames while keeping pause OSD, step, rewind preview, and gamepad updates working', { covers: ['web/src/ui/osd.ts', 'web/src/ui/inspector.ts', 'web/src/ui/timeline.ts', 'web/src/input/gamepad.ts'] }, async ({ page }) => {
+  await open(page);
+  await wait(page, 2000);
+  await page.mouse.click(5, 300);
+  await page.keyboard.press('F9');
+  const pausedOsd = await page.evaluate(() => ({ kind: document.querySelector('.osd')?.dataset.kind, hidden: document.querySelector('.osd')?.hidden }));
+  assert(pausedOsd.kind === 'paused' && !pausedOsd.hidden, `pause OSD immediately after F9: ${JSON.stringify(pausedOsd)}`);
+
+  await page.evaluate(() => {
+    const orig = window.requestAnimationFrame.bind(window);
+    window.__rafCount = 0;
+    window.requestAnimationFrame = (cb) => {
+      window.__rafCount++;
+      return orig(cb);
+    };
+  });
+  const f0 = await page.evaluate(() => window.zx.emulator.frameCount);
+  await wait(page, 500);
+  const idle = await page.evaluate(() => ({ raf: window.__rafCount, frames: window.zx.emulator.frameCount }));
+  assert(idle.raf === 0 && idle.frames === f0, `while paused for 500 ms: ${JSON.stringify(idle)} (from frame ${f0})`);
+
+  // Opening Settings while paused shows the inspector; Step runs one instruction and refreshes it.
+  await page.locator('button[title="Settings"]').click();
+  const beforeStep = await page.evaluate(() => ({ t: window.zx.emulator.registers().t, regs: document.querySelector('.inspector .regs')?.textContent ?? '', code: document.querySelector('.dump.code')?.textContent ?? '' }));
+  assert(beforeStep.code.length > 0, 'inspector was empty when opened while paused');
+  await page.locator('.inspector button', { hasText: 'Step' }).click();
+  const afterStep = await page.evaluate(() => ({ t: window.zx.emulator.registers().t, regs: document.querySelector('.inspector .regs')?.textContent ?? '', code: document.querySelector('.dump.code')?.textContent ?? '' }));
+  assert(afterStep.t !== beforeStep.t && afterStep.regs !== beforeStep.regs, `Step did not update inspector while paused: ${beforeStep.t} -> ${afterStep.t}`);
+  await page.keyboard.press('Escape');
+
+  // Rewind preview while paused shows PREVIEW, then Escape restores PAUSED and stops rAF again.
+  await page.focus('.timeline-track');
+  await page.keyboard.press('ArrowLeft');
+  const preview = await page.evaluate(() => ({ previewing: !!window.zx.app.preview, kind: document.querySelector('.osd')?.dataset.kind }));
+  assert(preview.previewing && preview.kind === 'preview', `preview while paused: ${JSON.stringify(preview)}`);
+  await page.keyboard.press('Escape');
+  const afterPreview = await page.evaluate(() => ({ previewing: !!window.zx.app.preview, kind: document.querySelector('.osd')?.dataset.kind, hidden: document.querySelector('.osd')?.hidden }));
+  assert(!afterPreview.previewing && afterPreview.kind === 'paused' && !afterPreview.hidden, `after preview while paused: ${JSON.stringify(afterPreview)}`);
+  await page.evaluate(() => (window.__rafCount = 0));
+  await wait(page, 500);
+  const rafAfterPreview = await page.evaluate(() => window.__rafCount);
+  assert(rafAfterPreview === 0, `rAF ticks after leaving preview while paused: ${rafAfterPreview}`);
+
+  // Gamepad connect presents once even while paused.
+  await page.evaluate(() => {
+    const pad = { connected: true, axes: [0, 0], buttons: Array.from({ length: 16 }, () => ({ pressed: false })) };
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [pad] });
+    window.dispatchEvent(new Event('gamepadconnected'));
+  });
+  const padSeen = await page.evaluate(() => window.zx.app.gamepad);
+  assert(padSeen === true, 'gamepadconnected was not reflected while paused');
+
+  // Resuming with F9 starts frames again and clears the pause OSD.
+  await page.mouse.click(5, 300);
+  await page.keyboard.press('F9');
+  await wait(page, 500);
+  const resumed = await page.evaluate(() => ({
+    frames: window.zx.emulator.frameCount,
+    kind: document.querySelector('.osd')?.dataset.kind,
+    hidden: document.querySelector('.osd')?.hidden,
+  }));
+  assert(resumed.frames > f0 + 15 && resumed.kind === 'none' && resumed.hidden, `after resuming: ${JSON.stringify(resumed)} (from frame ${f0})`);
+  return `0 rAF paused, Step ${beforeStep.t}->${afterStep.t}, resumed +${resumed.frames - f0} frames`;
+});

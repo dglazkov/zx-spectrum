@@ -161,6 +161,7 @@ export class App {
   private drawnUntil = 0;
   private ambient = [0, 0, 0];
   private calmFrame: Uint8Array | null = null;
+  private loadingTape = false;
   private wakeLock: { release(): Promise<void> } | null = null;
   private readonly kind: 'wasm' | 'stub';
   private readonly soundAllowed: boolean;
@@ -208,6 +209,7 @@ export class App {
       present: (now) => this.present(now),
       now: () => performance.now(),
       failed: (e) => this.fail(e),
+      keepAlive: () => !!this.preview,
     });
     if (this.emulator.model !== this.settings.model) this.emulator.setModel(this.settings.model);
     this.applyOptions();
@@ -292,6 +294,18 @@ export class App {
     this.userSpeed = speed;
     this.speedControl.set(String(speed));
     this.scheduler.speed = this.effectiveSpeed();
+    this.syncLoop();
+  }
+
+  /** Presents once right away while the loop's display refreshes are stopped. */
+  private presentIfPaused(): void {
+    if (this.scheduler.speed === 'pause' && !this.broken && !this.preview) this.present(performance.now());
+  }
+
+  /** Keeps display refreshes aligned with pause/preview state, presenting once when paused. */
+  private syncLoop(): void {
+    this.loop.sync();
+    this.presentIfPaused();
   }
 
   togglePause(): void {
@@ -332,6 +346,7 @@ export class App {
       this.history++;
       if (this.rewind.due(this.history)) this.keepMoment();
     } else if (did === 'breakpoint') toast(m('At the breakpoint at {at}.', { at: hex4(this.emulator.registers().pc) }));
+    this.present(performance.now());
   }
 
   /** What a SAVE has recorded, looked at now and then: a new recording is offered to download. */
@@ -510,6 +525,7 @@ export class App {
     this.sampleRate = 0;
     this.newFrame = true;
     this.applyLevel();
+    this.presentIfPaused();
   }
 
   // --- The display -------------------------------------------------------------------------------------------------
@@ -560,7 +576,10 @@ export class App {
         this.keyboardView.light(code, !!on);
       }
     }
-    document.body.classList.toggle('loading-tape', tape.playing);
+    if (tape.playing !== this.loadingTape) {
+      this.loadingTape = tape.playing;
+      document.body.classList.toggle('loading-tape', tape.playing);
+    }
     // The card's route, now and then: whether the game's first screen is there (for the start button), and whether
     // play has begun without it (the person started the game themselves), which shows the controls.
     const card = this.card();
@@ -727,6 +746,7 @@ export class App {
     this.deck.setLoading(this.settings.loading);
     this.displayControl.set(this.settings.display);
     this.soundButton.replaceChildren(icon(this.settings.muted ? 'mute' : 'sound'));
+    this.presentIfPaused();
   }
 
   private fadeIn(): void {
@@ -771,8 +791,10 @@ export class App {
     // Switching on unplugs nothing, but the machine starts with no interface of its own: the page's is told again.
     this.lastJoystick = '';
     this.modelChip.textContent = MODELS[this.emulator.model].short;
+    this.newFrame = true;
     this.applyLevel();
     this.resize();
+    this.presentIfPaused();
   }
 
   /** The keyboard's mapping now: automatic is for typing until a program is loaded, then for games. */
@@ -795,6 +817,7 @@ export class App {
     const why = (e as Error)?.message || String(e);
     this.broken = why;
     this.scheduler.speed = 'pause';
+    this.loop.sync();
     this.stoppedCard.querySelector('.stopped-why')!.textContent = why;
     this.stoppedCard.hidden = false;
     this.osd.show({ kind: 'none' });
@@ -923,6 +946,7 @@ export class App {
         toast(`${title}: ${MODELS[this.emulator.model].menu ? 'Tape Loader' : 'LOAD ""'}…`);
       } else toast(m('{title} is in the deck: press play when the program asks for it.', { title }));
       this.deck.inserted(title, this.shellOf(auto ? game : this.game));
+      this.presentIfPaused();
     } else {
       toast(m('{name} is on the screen.', { name: result.name }));
     }
@@ -1373,6 +1397,7 @@ export class App {
       (v) => {
         this.userSpeed = v === 'pause' || v === 'max' ? v : (Number(v) as 1 | 2);
         this.scheduler.speed = this.effectiveSpeed();
+        this.syncLoop();
       },
       'speed',
     );
@@ -1493,6 +1518,7 @@ export class App {
       () => {
         this.fastLoad = true;
         this.scheduler.speed = this.effectiveSpeed();
+        this.syncLoop();
       },
     );
     this.timeline = createTimeline({
@@ -1507,6 +1533,7 @@ export class App {
         else this.newFrame = true;
         this.osd.show(picture ? { kind: 'preview', ago, seconds } : { kind: 'none' });
         this.scheduler.speed = this.effectiveSpeed();
+        this.syncLoop();
       },
       goBack: (i) => this.goBack(i),
     });
@@ -1605,6 +1632,7 @@ export class App {
   private openSettings(): void {
     this.settingsPanel.sync({ ...this.settings, model: this.emulator.model });
     this.settingsPanel.open();
+    this.presentIfPaused();
   }
 
   /** The keys to the page's controls, from the first in the bar. */
@@ -1672,6 +1700,8 @@ export class App {
       e.returnValue = '';
     });
     document.addEventListener('fullscreenchange', () => void this.followFullscreen());
+    window.addEventListener('gamepadconnected', () => this.presentIfPaused());
+    window.addEventListener('gamepaddisconnected', () => this.presentIfPaused());
     new ResizeObserver(() => this.resize()).observe(this.screenWrap);
     window.addEventListener('resize', () => this.resize());
 

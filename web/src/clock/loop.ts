@@ -31,14 +31,30 @@ export interface LoopHooks {
   now(): number;
   /** Something threw in a frame or in showing it. The loop goes on; the page decides what to do. */
   failed?(error: unknown): void;
+  /** True to keep display refreshes running while the scheduler is paused (for example, rewind preview). */
+  keepAlive?(): boolean;
 }
 
 export class Loop {
   private running = false;
-  private handle = 0;
+  private handle: number | null = null;
   /** The display's period, ms, as measured between refreshes (for the flat-out budget). */
   private period = 1000 / 60;
   private lastTick = Number.NaN;
+  private readonly tick = () => {
+    this.handle = null;
+    if (!this.running || !this.shouldTick()) return;
+    try {
+      const now = this.hooks.now();
+      this.measure(now);
+      this.pump(now, true);
+      this.hooks.present(now);
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      if (this.running && this.shouldTick() && this.handle === null) this.handle = requestAnimationFrame(this.tick);
+    }
+  };
 
   constructor(
     private readonly scheduler: FrameScheduler,
@@ -46,27 +62,36 @@ export class Loop {
   ) {}
 
   start(): void {
-    if (this.running) return;
     this.running = true;
-    const tick = () => {
-      if (!this.running) return;
-      try {
-        const now = this.hooks.now();
-        this.measure(now);
-        this.pump(now, true);
-        this.hooks.present(now);
-      } catch (e) {
-        this.fail(e);
-      } finally {
-        if (this.running) this.handle = requestAnimationFrame(tick);
-      }
-    };
-    this.handle = requestAnimationFrame(tick);
+    this.sync();
   }
 
   stop(): void {
     this.running = false;
+    this.cancel();
+  }
+
+  /** Starts or cancels the pending display refresh to match whether the loop should tick now. */
+  sync(): void {
+    if (!this.running || !this.shouldTick()) {
+      this.cancel();
+      return;
+    }
+    if (this.handle === null) {
+      this.lastTick = Number.NaN;
+      this.handle = requestAnimationFrame(this.tick);
+    }
+  }
+
+  private shouldTick(): boolean {
+    return this.scheduler.speed !== 'pause' || !!this.hooks.keepAlive?.();
+  }
+
+  private cancel(): void {
+    if (this.handle === null) return;
     cancelAnimationFrame(this.handle);
+    this.handle = null;
+    this.lastTick = Number.NaN;
   }
 
   /** The sound card has played `played` sample frames in all. */

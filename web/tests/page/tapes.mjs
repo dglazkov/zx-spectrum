@@ -126,3 +126,57 @@ test('a loader’s stripes drawn calmly when asked: the border one colour while 
   assert(calm.size === 1 && machine > 1, `the border shown in ${calm.size} colours, the machine's in ${machine}`);
   return `${calm.size} colour shown of the border's ${machine}`;
 });
+
+test('unchanged deck and tapebar updates make no DOM mutations, empty or paused', { covers: DECK }, async ({ page }) => {
+  await open(page, { storage: SHARP });
+  await wait(page, 500);
+  const empty = await page.evaluate(() => {
+    const deck = document.querySelector('.deck');
+    const bar = document.querySelector('.tapebar');
+    const mutations = [];
+    const obs = new MutationObserver((list) => {
+      for (const m of list) mutations.push(`${m.target.tagName}.${m.target.className}:${m.type}:${m.attributeName ?? ''}`);
+    });
+    const opts = { attributes: true, childList: true, characterData: true, subtree: true };
+    obs.observe(deck, opts);
+    obs.observe(bar, opts);
+    const app = window.zx.app;
+    for (let i = 0; i < 10; i++) {
+      app.deck.update();
+      app.tapeBar.update({ title: 'The tape', loading: false, fast: false, style: 'authentic' });
+    }
+    mutations.push(...obs.takeRecords().map((m) => `${m.target.tagName}.${m.target.className}:${m.type}:${m.attributeName ?? ''}`));
+    obs.disconnect();
+    return mutations;
+  });
+  assert(empty.length === 0, `empty deck/tapebar mutated ${empty.length} times: ${empty.slice(0, 6).join(', ')}`);
+
+  await openFile(page, 'test.tap', programTape('PICTURE'));
+  assert(await until(page, () => window.zx.emulator.tape.state().playing && !document.querySelector('.tapebar').hidden, null, { step: 200, max: 10_000 }), 'the tape did not start playing');
+  await page.mouse.click(5, 300);
+  await page.keyboard.press('F9');
+  const loaded = await page.evaluate(() => {
+    const deck = document.querySelector('.deck');
+    const bar = document.querySelector('.tapebar');
+    const app = window.zx.app;
+    const args = { title: 'PICTURE', loading: true, fast: false, style: 'authentic' };
+    app.deck.update();
+    app.tapeBar.update(args);
+    const mutations = [];
+    const obs = new MutationObserver((list) => {
+      for (const m of list) mutations.push(`${m.target.tagName}.${m.target.className}:${m.type}:${m.attributeName ?? ''}`);
+    });
+    const opts = { attributes: true, childList: true, characterData: true, subtree: true };
+    obs.observe(deck, opts);
+    obs.observe(bar, opts);
+    for (let i = 0; i < 10; i++) {
+      app.deck.update();
+      app.tapeBar.update(args);
+    }
+    mutations.push(...obs.takeRecords().map((m) => `${m.target.tagName}.${m.target.className}:${m.type}:${m.attributeName ?? ''}`));
+    obs.disconnect();
+    return mutations;
+  });
+  assert(loaded.length === 0, `paused deck/tapebar mutated ${loaded.length} times: ${loaded.slice(0, 6).join(', ')}`);
+  return '0 mutations empty and paused';
+});

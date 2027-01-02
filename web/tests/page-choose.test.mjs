@@ -98,7 +98,7 @@ describe('web-page granular narrowing', () => {
   it('passes granular over web-page’s real covers in nerd.toml', async () => {
     const suite = await readSuite({ root: REPO, tests: WEB_TESTS }, 'page');
     const total = suite.groups.reduce((n, g) => n + g.parts.length, 0);
-    expect(total).toBe(44);
+    expect(total).toBe(46);
     expect(coarse(suite, ranOn(claimable(REPO, REAL_COVERS), suite.part), suite.granular.most)).toEqual([]);
   });
 
@@ -219,11 +219,11 @@ describe('web-page granular narrowing', () => {
     expect(await chosenCount(active, ['scripts/build-wasm.sh'], active.narrow, () => REAL_BUILD_SCRIPT, () => REAL_BUILD_SCRIPT.replace('OPT=(--opt)', 'OPT=(--all)'))).toBe(4);
     expect(await chosenCount(active, ['scripts/build-wasm.sh'], active.narrow, () => REAL_BUILD_SCRIPT, () => `${REAL_BUILD_SCRIPT}\n# comment\n`)).toBe(0);
     expect(await chosenCount(active, ['crates/unzip/src/lib.rs'], active.narrow, () => REAL_UNZIP, () => REAL_UNZIP.replace('64 << 20', '32 << 20'))).toBe(2);
-    expect(await chosenCount(active, ['crates/unzip/src/lib.rs'], active.narrow, () => REAL_UNZIP, () => REAL_UNZIP.replace('checked_add(4)', 'checked_add(3)'))).toBe(44);
+    expect(await chosenCount(active, ['crates/unzip/src/lib.rs'], active.narrow, () => REAL_UNZIP, () => REAL_UNZIP.replace('checked_add(4)', 'checked_add(3)'))).toBe(46);
     expect(await chosenCount(active, ['crates/unzip/src/cp437.rs'])).toBe(2);
     expect(await chosenCount(active, ['crates/unzip/src/crc32.rs'])).toBe(2);
     expect(await chosenCount(active, ['web/tools/zxdb-index.mjs'])).toBe(1);
     expect(await chosenCount(active, ['web/src/library/games/rick-dangerous.ts'])).toBe(7);
-    expect(await chosenCount(active, ['web/src/app.ts'])).toBe(44);
+    expect(await chosenCount(active, ['web/src/app.ts'])).toBe(46);
   });
 });

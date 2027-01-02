@@ -127,4 +127,103 @@ describe('the loop', () => {
     d.refresh(0);
     expect(frames).toBe(5);
   });
+
+  it('schedules no display refreshes while paused, until resumed', () => {
+    const s = new FrameScheduler(FRAME_RATE);
+    s.speed = 'pause';
+    let frames = 0;
+    let presents = 0;
+    const loop = new Loop(s, {
+      runFrame: () => frames++,
+      present: () => presents++,
+      now: () => d.now,
+    });
+    loop.start();
+    expect(d.pending).toBe(0);
+    d.refresh(1000 / 60);
+    expect(frames).toBe(0);
+    expect(presents).toBe(0);
+    s.speed = 1;
+    loop.sync();
+    expect(d.pending).toBe(1);
+    d.refresh(1000 / 60);
+    expect(presents).toBe(1);
+    loop.stop();
+  });
+
+  it('stops scheduling display refreshes when paused, and cancels the pending one', () => {
+    const s = new FrameScheduler(FRAME_RATE);
+    let cancelled = 0;
+    const cancel = cancelAnimationFrame;
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      cancelled++;
+      cancel(id);
+    });
+    let frames = 0;
+    let presents = 0;
+    const loop = new Loop(s, {
+      runFrame: () => {
+        if (++frames === 2) s.speed = 'pause';
+      },
+      present: () => presents++,
+      now: () => d.now,
+    });
+    loop.start();
+    expect(d.pending).toBe(1);
+    // Pausing from outside cancels the pending refresh without running another tick.
+    s.speed = 'pause';
+    loop.sync();
+    expect(cancelled).toBe(1);
+    // Resuming schedules again; pausing inside runFrame presents once and schedules nothing more.
+    s.speed = 1;
+    loop.sync();
+    for (let i = 0; i < 6; i++) d.refresh(1000 / 60);
+    expect(frames).toBe(2);
+    expect(presents).toBeGreaterThan(0);
+    expect(d.pending).toBe(0);
+  });
+
+  it('keeps scheduling refreshes while keepAlive holds during pause, then stops', () => {
+    const s = new FrameScheduler(FRAME_RATE);
+    s.speed = 'pause';
+    let previewing = true;
+    let frames = 0;
+    let presents = 0;
+    const loop = new Loop(s, {
+      runFrame: () => frames++,
+      present: () => presents++,
+      now: () => d.now,
+      keepAlive: () => previewing,
+    });
+    loop.start();
+    expect(d.pending).toBe(1);
+    d.refresh(1000 / 60);
+    expect(frames).toBe(0);
+    expect(presents).toBe(1);
+    expect(d.pending).toBe(1);
+    previewing = false;
+    d.refresh(1000 / 60);
+    expect(frames).toBe(0);
+    expect(presents).toBe(1);
+    expect(d.pending).toBe(0);
+  });
+
+  it('cancels a pending keepAlive refresh immediately when sync sees pause', () => {
+    const s = new FrameScheduler(FRAME_RATE);
+    s.speed = 'pause';
+    let previewing = true;
+    const loop = new Loop(s, {
+      runFrame: () => {},
+      present: () => {},
+      now: () => d.now,
+      keepAlive: () => previewing,
+    });
+    loop.start();
+    expect(d.pending).toBe(1);
+    previewing = false;
+    loop.sync();
+    // Cancelled before the refresh runs.
+    d.refresh(1000 / 60);
+    expect(d.pending).toBe(0);
+  });
 });

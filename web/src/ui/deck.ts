@@ -141,22 +141,35 @@ export function createDeck(tape: () => Tape, onLoading: (style: LoadingStyle) =>
   );
 
   // The counter and the keys.
-  const counter = h('div', { class: 'counter', 'aria-label': m('Tape counter') }, ...[0, 1, 2].map(() => h('span', { class: 'digit' }, '0')));
+  const digits = [0, 1, 2].map(() => h('span', { class: 'digit' }, '0'));
+  const counter = h('div', { class: 'counter', 'aria-label': m('Tape counter') }, ...digits);
   const key = (name: string, title: Msg, act: () => void) => {
     const b = h('button', { type: 'button', class: `deck-key deck-${name}`, title, 'aria-label': title }, icon(name));
     b.addEventListener('click', act);
     return b;
   };
-  const playKey = key('play', m('Play'), () => tape().play());
+  const playKey = key('play', m('Play'), () => {
+    tape().play();
+    deck.update();
+  });
   const keys = h(
     'div',
     { class: 'deck-keys' },
-    key('rewind', m('Rewind to the start'), () => tape().rewind()),
+    key('rewind', m('Rewind to the start'), () => {
+      tape().rewind();
+      deck.update();
+    }),
     playKey,
-    key('stop', m('Stop'), () => tape().stop()),
+    key('stop', m('Stop'), () => {
+      tape().stop();
+      deck.update();
+    }),
     key('forward', m('Wind on to the next block'), () => {
       const st = tape().state();
-      if (st.loaded) tape().seek(Math.min(tape().blocks().length, st.block + 1));
+      if (st.loaded) {
+        tape().seek(Math.min(tape().blocks().length, st.block + 1));
+        deck.update();
+      }
     }),
     key('eject', m('Eject'), () => {
       tape().eject();
@@ -217,6 +230,14 @@ export function createDeck(tape: () => Tape, onLoading: (style: LoadingStyle) =>
   let angleL = 0;
   let angleR = 0;
   let lastPosition = 0;
+  let lastPlaying = false;
+  let lastPackL = '';
+  let lastPackR = '';
+  let lastHubL = '';
+  let lastHubR = '';
+  let lastTapeD = '';
+  let lastCount = '000';
+  let lastThrough = '';
 
   const deck: Deck = {
     el,
@@ -246,7 +267,10 @@ export function createDeck(tape: () => Tape, onLoading: (style: LoadingStyle) =>
       ruled.setAttribute('visibility', c.rainbow ? 'hidden' : 'visible');
       rows = blocks.map((b, i) => {
         const li = h('li', { class: `block block-${b.kind}`, title: m('Wind the tape to here') }, h('span', { class: 'block-kind', 'aria-hidden': 'true' }, kindIcon(b)), h('span', { class: 'block-label' }, blockLabel(b.label)), h('span', { class: 'block-time' }, duration(b.seconds)), h('span', { class: 'block-progress' }));
-        li.addEventListener('click', () => tape().seek(i));
+        li.addEventListener('click', () => {
+          tape().seek(i);
+          deck.update();
+        });
         list.append(li);
         return li;
       });
@@ -254,6 +278,7 @@ export function createDeck(tape: () => Tape, onLoading: (style: LoadingStyle) =>
       labelName = name ? name.replace(/\.(zip|tzx|tap)$/gi, '').slice(0, 30) : null;
       label.textContent = labelName ?? t('No tape');
       lastBlock = -1;
+      lastThrough = '';
       deck.update();
     },
     setInlay(url) {
@@ -297,8 +322,11 @@ export function createDeck(tape: () => Tape, onLoading: (style: LoadingStyle) =>
     },
     update() {
       const st = tape().state();
-      el.classList.toggle('playing', st.playing);
-      playKey.classList.toggle('down', st.playing);
+      if (st.playing !== lastPlaying) {
+        lastPlaying = st.playing;
+        el.classList.toggle('playing', st.playing);
+        playKey.classList.toggle('down', st.playing);
+      }
       // The reels: the tape winds from left to right; each turns at the tape's speed over its radius.
       const frac = st.length ? Math.min(1, st.position / st.length) : 0;
       const area = PACK_MAX * PACK_MAX - HUB * HUB;
@@ -310,15 +338,38 @@ export function createDeck(tape: () => Tape, onLoading: (style: LoadingStyle) =>
         angleL += (moved / rl) * (180 / Math.PI);
         angleR += (moved / rr) * (180 / Math.PI);
       }
-      packL.setAttribute('r', rl.toFixed(2));
-      packR.setAttribute('r', rr.toFixed(2));
-      hubL.setAttribute('transform', `translate(100 70) rotate(${angleL % 360})`);
-      hubR.setAttribute('transform', `translate(200 70) rotate(${angleR % 360})`);
-      tapeLine.setAttribute('d', st.loaded ? `M${100 - rl} 92 L${100 - rl} 70 M${200 + rr} 70 L${200 + rr} 92` : '');
+      const packLAttr = rl.toFixed(2);
+      if (packLAttr !== lastPackL) {
+        lastPackL = packLAttr;
+        packL.setAttribute('r', packLAttr);
+      }
+      const packRAttr = rr.toFixed(2);
+      if (packRAttr !== lastPackR) {
+        lastPackR = packRAttr;
+        packR.setAttribute('r', packRAttr);
+      }
+      const hubLAttr = `translate(100 70) rotate(${angleL % 360})`;
+      if (hubLAttr !== lastHubL) {
+        lastHubL = hubLAttr;
+        hubL.setAttribute('transform', hubLAttr);
+      }
+      const hubRAttr = `translate(200 70) rotate(${angleR % 360})`;
+      if (hubRAttr !== lastHubR) {
+        lastHubR = hubRAttr;
+        hubR.setAttribute('transform', hubRAttr);
+      }
+      const tapeD = st.loaded ? `M${100 - rl} 92 L${100 - rl} 70 M${200 + rr} 70 L${200 + rr} 92` : '';
+      if (tapeD !== lastTapeD) {
+        lastTapeD = tapeD;
+        tapeLine.setAttribute('d', tapeD);
+      }
       const count = String(Math.floor(st.position) % 1000).padStart(3, '0');
-      counter.querySelectorAll('.digit').forEach((d, i) => {
-        if (d.textContent !== count[i]) d.textContent = count[i];
-      });
+      if (count !== lastCount) {
+        lastCount = count;
+        digits.forEach((d, i) => {
+          if (d.textContent !== count[i]) d.textContent = count[i];
+        });
+      }
       // The block under the head, and how far through it.
       if (st.block !== lastBlock) {
         rows[lastBlock]?.classList.remove('current');
@@ -333,14 +384,18 @@ export function createDeck(tape: () => Tape, onLoading: (style: LoadingStyle) =>
           else if (rr.bottom > lr.bottom) list.scrollTop += rr.bottom - lr.bottom;
         }
         lastBlock = st.block;
+        lastThrough = '';
       }
       const row = rows[st.block];
       if (row) {
         const blocks = tape().blocks();
         const start = starts[st.block] ?? 0;
         const len = blocks[st.block]?.seconds ?? 0;
-        const through = len ? Math.max(0, Math.min(1, (st.position - start) / len)) : 0;
-        row.style.setProperty('--through', through.toFixed(3));
+        const through = (len ? Math.max(0, Math.min(1, (st.position - start) / len)) : 0).toFixed(3);
+        if (through !== lastThrough) {
+          lastThrough = through;
+          row.style.setProperty('--through', through);
+        }
       }
     },
   };
