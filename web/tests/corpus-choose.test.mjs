@@ -1,17 +1,28 @@
 // How the test `corpus` chooses its parts (tests/corpus/run.mjs): Cargo.toml, crates/unzip/src/lib.rs, fixtures.txt,
-// and crates/cli/tests/corpus/parts.rs are narrowed against NERD_BASE, and every file corpus covers is shared, read for
-// its change, or claimed by at most MOST of the parts (#62). It counts parts; nothing is compiled.
+// crates/cli/tests/corpus/parts.rs, crates/tape/src/{describe,text,csw,pzx}.rs, crates/z80/src/disasm.rs, and
+// crates/unzip/src/{cp437,crc32}.rs are narrowed against NERD_BASE, and every file corpus covers is shared, read for
+// its change, or claimed by at most MOST of the parts (#62, #73). It counts parts; nothing is compiled.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { MOST, READ, SHARED, buildParts, choose, fixturesReaches, partsReaches, unzipReaches } from './corpus/run.mjs';
-import { claimable, coarse, covers, repository } from './parts.mjs';
+import { MOST, READ, SHARED, buildParts, choose, fixturesReaches, partsReaches, tapeFileReaches, unzipReaches } from './corpus/run.mjs';
+import { claimable, coarse, covered, covers, repository } from './parts.mjs';
 
 const PARTS_RS = readFileSync(join(repository, 'crates/cli/tests/corpus/parts.rs'), 'utf8');
 const FIXTURES_TXT = readFileSync(join(repository, 'fixtures.txt'), 'utf8');
 const UNZIP_LIB = readFileSync(join(repository, 'crates/unzip/src/lib.rs'), 'utf8');
+const DESCRIBE_RS = readFileSync(join(repository, 'crates/tape/src/describe.rs'), 'utf8');
+const TEXT_RS = readFileSync(join(repository, 'crates/tape/src/text.rs'), 'utf8');
+const CSW_RS = readFileSync(join(repository, 'crates/tape/src/csw.rs'), 'utf8');
+const PZX_RS = readFileSync(join(repository, 'crates/tape/src/pzx.rs'), 'utf8');
+const DISASM_RS = readFileSync(join(repository, 'crates/z80/src/disasm.rs'), 'utf8');
+const CP437_RS = readFileSync(join(repository, 'crates/unzip/src/cp437.rs'), 'utf8');
+const CRC32_RS = readFileSync(join(repository, 'crates/unzip/src/crc32.rs'), 'utf8');
 const { parts } = buildParts(PARTS_RS, FIXTURES_TXT);
 const ALL = parts.length;
+const TAP_COUNT = parts.filter((p) => p.usesTap).length;
+const TZX_COUNT = parts.filter((p) => p.usesTzx).length;
+const TAPE_COUNT = parts.filter((p) => p.usesTape).length;
 
 const TOML = `[workspace]
 resolver = "3"
@@ -59,6 +70,13 @@ function chooseWith(now, changed = Object.keys(now)) {
     'Cargo.toml': TOML,
     'Cargo.lock': LOCK,
     'crates/unzip/src/lib.rs': UNZIP_LIB,
+    'crates/tape/src/describe.rs': DESCRIBE_RS,
+    'crates/tape/src/text.rs': TEXT_RS,
+    'crates/tape/src/csw.rs': CSW_RS,
+    'crates/tape/src/pzx.rs': PZX_RS,
+    'crates/z80/src/disasm.rs': DISASM_RS,
+    'crates/unzip/src/cp437.rs': CP437_RS,
+    'crates/unzip/src/crc32.rs': CRC32_RS,
     'fixtures.txt': FIXTURES_TXT,
     'crates/cli/tests/corpus/parts.rs': PARTS_RS,
     ...Object.fromEntries(Object.entries(NAMES).map(([dir, name]) => [`${dir}/Cargo.toml`, `[package]\nname = "${name}"\n`])),
@@ -69,11 +87,40 @@ const toml = (from, to) => {
   expect(TOML).toContain(from);
   return { 'Cargo.toml': TOML.replace(from, to) };
 };
+const edit = (source, from, to) => {
+  expect(source).toContain(from);
+  return source.replace(from, to);
+};
 
 describe('the parts of corpus a change runs', () => {
   it('passes granular over corpus’s real covers in nerd.toml', () => {
     expect(ALL).toBe(98);
-    expect(coarse(claimable(covers('corpus')), { shared: SHARED, read: READ, parts, most: MOST })).toEqual([]);
+    const patterns = covers('corpus');
+    for (const file of [
+      'crates/tape/src/describe.rs',
+      'crates/tape/src/text.rs',
+      'crates/tape/src/csw.rs',
+      'crates/tape/src/pzx.rs',
+      'crates/z80/src/disasm.rs',
+      'crates/unzip/src/cp437.rs',
+      'crates/unzip/src/crc32.rs',
+    ]) {
+      expect(covered(patterns, file), file).toBe(true);
+    }
+    for (const file of [
+      'crates/spectrum/tests/ld_bytes.rs',
+      'crates/spectrum/tests/machine.rs',
+      'crates/spectrum/tests/state.rs',
+      'crates/tape/src/bin/tape.rs',
+      'crates/snapshot/src/tests.rs',
+      'crates/snapshot/src/szx/tests.rs',
+      'crates/snapshot/src/z80/tests.rs',
+      'crates/unzip/src/tests.rs',
+      'roms/README.md',
+    ]) {
+      expect(covered(patterns, file), file).toBe(false);
+    }
+    expect(coarse(claimable(patterns), { shared: SHARED, read: READ, parts, most: MOST })).toEqual([]);
   });
 
   it('none, for server, dev, test, or comment changes in Cargo.toml', () => {
@@ -172,5 +219,71 @@ describe('the parts of corpus a change runs', () => {
     expect(count('web/tests/corpus/run.mjs')).toBe(3);
     expect(count('crates/z80/src/exec.rs')).toBe(ALL);
     expect(count('crates/cli/tests/corpus/unclaimed.rs')).toBe(ALL);
+  });
+
+  it('narrows crates/tape/src/describe.rs by Block::header vs Block::describe vs unused items', () => {
+    expect(TAPE_COUNT).toBe(85);
+    expect(chooseWith({ 'crates/tape/src/describe.rs': edit(DESCRIBE_RS, 'Block::PureData(d) => Header::parse(&d.data),', 'Block::PureData(_) => None,') })).toHaveLength(TAPE_COUNT);
+    expect(chooseWith({ 'crates/tape/src/describe.rs': edit(DESCRIBE_RS, 'if data.len() != 19 || data[0] != 0', 'if data.len() != 19') })).toHaveLength(TAPE_COUNT);
+    expect(chooseWith({ 'crates/tape/src/describe.rs': edit(DESCRIBE_RS, '#[derive(Clone, Debug, PartialEq, Eq)]', '#[derive(Clone, Debug, Eq, PartialEq)]') })).toHaveLength(TAPE_COUNT);
+    expect(chooseWith({ 'crates/tape/src/describe.rs': edit(DESCRIBE_RS, 'format!("Pause: {}", seconds(*ms as u64 * 3500))', 'format!("Pause {} ms", ms)') })).toEqual(['games › renegade 48k']);
+    expect(chooseWith({ 'crates/tape/src/describe.rs': edit(DESCRIBE_RS, 'format!("{} s", s.trim_end_matches(\'0\').trim_end_matches(\'.\'))', 'format!("{s}s")') })).toEqual(['games › renegade 48k']);
+    expect(chooseWith({ 'crates/tape/src/describe.rs': edit(DESCRIBE_RS, '0x00 => "Title",', '0x00 => "Name",') })).toEqual([]);
+    expect(chooseWith({ 'crates/tape/src/describe.rs': edit(DESCRIBE_RS, 'Block::Glue => "Glue",', 'Block::Glue => "Glue block",') })).toEqual([]);
+    expect(chooseWith({ 'crates/tape/src/describe.rs': edit(DESCRIBE_RS, '//! What each block is, in words,', '//! Describes tape blocks,') })).toEqual([]);
+    expect(tapeFileReaches('crates/tape/src/describe.rs', DESCRIBE_RS, edit(DESCRIBE_RS, 'use crate::Tape;', 'use crate::{Tape, Format};'), parts).all).toBeTruthy();
+    expect(tapeFileReaches('crates/tape/src/describe.rs', DESCRIBE_RS, `${DESCRIBE_RS}\nfn extra() {}\n`, parts).all).toBeTruthy();
+    expect(choose(['crates/tape/src/describe.rs'], parts, () => [null, DESCRIBE_RS]).chosen).toHaveLength(ALL);
+  });
+
+  it('narrows crates/tape/src/text.rs by spectrum vs latin1 vs cfg(test)', () => {
+    expect(TZX_COUNT).toBe(35);
+    expect(chooseWith({ 'crates/tape/src/text.rs': edit(TEXT_RS, "0x7F => out.push('©'),", "0x7F => out.push('C'),") })).toHaveLength(TAPE_COUNT);
+    expect(chooseWith({ 'crates/tape/src/text.rs': edit(TEXT_RS, '"COPY",', '"COPY!",') })).toHaveLength(TAPE_COUNT);
+    expect(chooseWith({ 'crates/tape/src/text.rs': edit(TEXT_RS, "if b == 13 { '\\n' } else { b as char }", 'b as char') })).toHaveLength(TZX_COUNT);
+    expect(chooseWith({ 'crates/tape/src/text.rs': edit(TEXT_RS, 'assert_eq!(latin1(b"caf\\xe9\\rok"), "café\\nok");', 'assert_eq!(latin1(b"ok"), "ok");') })).toEqual([]);
+    expect(chooseWith({ 'crates/tape/src/text.rs': edit(TEXT_RS, '//! Text as the formats and the Spectrum store it.', '//! Tape text decoding.') })).toEqual([]);
+    expect(tapeFileReaches('crates/tape/src/text.rs', TEXT_RS, edit(TEXT_RS, '#[cfg(test)]\nmod tests', 'mod tests'), parts).all).toBeTruthy();
+    expect(choose(['crates/tape/src/text.rs'], parts, () => [null, TEXT_RS]).chosen).toHaveLength(ALL);
+  });
+
+  it('narrows crates/tape/src/csw.rs and pzx.rs by SIGNATURE, decode, and format fixtures', () => {
+    expect(TAP_COUNT).toBe(51);
+    expect(chooseWith({ 'crates/tape/src/csw.rs': edit(CSW_RS, 'b"Compressed Square Wave\\x1A"', 'b"CSW\\x1A"') })).toHaveLength(TAP_COUNT);
+    expect(chooseWith({ 'crates/tape/src/csw.rs': edit(CSW_RS, 'const INFLATE_LIMIT: usize = 16 << 20;', 'const INFLATE_LIMIT: usize = 8 << 20;') })).toHaveLength(TZX_COUNT);
+    expect(chooseWith({ 'crates/tape/src/csw.rs': edit(CSW_RS, 'if pulses.len() >= MAX_PULSES', 'if pulses.len() > MAX_PULSES') })).toHaveLength(TZX_COUNT);
+    expect(chooseWith({ 'crates/tape/src/csw.rs': edit(CSW_RS, 'if rate == 0', 'if rate < 1') })).toEqual([]);
+    expect(chooseWith({ 'crates/tape/src/csw.rs': edit(CSW_RS, 'if (1..=255).contains(&p)', 'if p > 0 && p <= 255') })).toEqual([]);
+    expect(chooseWith({ 'crates/tape/src/csw.rs': edit(CSW_RS, '//! CSW, Ramsoft\'s', '//! CSW format, Ramsoft\'s') })).toEqual([]);
+    expect(choose(['crates/tape/src/csw.rs'], parts, () => [null, CSW_RS]).chosen).toHaveLength(ALL);
+
+    expect(chooseWith({ 'crates/tape/src/pzx.rs': edit(PZX_RS, 'b"PZXT"', 'b"PZX!"') })).toHaveLength(TAP_COUNT);
+    expect(chooseWith({ 'crates/tape/src/pzx.rs': edit(PZX_RS, 'if body[0] != 1', 'if body[0] != 2') })).toEqual([]);
+    expect(chooseWith({ 'crates/tape/src/pzx.rs': edit(PZX_RS, 'if duration > 0x8000', 'if duration >= 0x8000') })).toEqual([]);
+    expect(chooseWith({ 'crates/tape/src/pzx.rs': edit(PZX_RS, '//! PZX, Patrik Rak\'s', '//! PZX format, Patrik Rak\'s') })).toEqual([]);
+    expect(choose(['crates/tape/src/pzx.rs'], parts, () => [null, PZX_RS]).chosen).toHaveLength(ALL);
+
+    const syntheticParts = buildParts(
+      `${PARTS_RS}\nfn pzx_part(ctx: &mut Ctx) -> Result<String, String> { ctx.session(Model::Spectrum48, opts(), "demo.pzx")?; Ok(String::new()) }\nfn csw_part(ctx: &mut Ctx) -> Result<String, String> { ctx.session(Model::Spectrum48, opts(), "demo.csw")?; Ok(String::new()) }\n`.replace(
+        'pub static ALL: &[Part] = &[',
+        'pub static ALL: &[Part] = &[\n    Part { name: "pzx demo", run: pzx_part },\n    Part { name: "csw demo", run: csw_part },',
+      ),
+      `${FIXTURES_TXT}\ndemo.pzx 0000 https://example.com/demo.pzx\ndemo.csw 0000 https://example.com/demo.csw\n`,
+    ).parts;
+    expect(tapeFileReaches('crates/tape/src/pzx.rs', PZX_RS, edit(PZX_RS, 'if body[0] != 1', 'if body[0] != 2'), syntheticParts).parts).toEqual(['pzx demo']);
+    expect(tapeFileReaches('crates/tape/src/csw.rs', CSW_RS, edit(CSW_RS, 'if rate == 0', 'if rate < 1'), syntheticParts).parts).toEqual(['csw demo']);
+    expect(syntheticParts.find((p) => p.part === 'pzx demo').claims).toContain('crates/tape/src/pzx.rs');
+    expect(syntheticParts.find((p) => p.part === 'csw demo').claims).toContain('crates/tape/src/csw.rs');
+  });
+
+  it('runs 0 for compiled-only disasm.rs, cp437.rs, and crc32.rs when readable, all if unreadable', () => {
+    for (const [file, source] of [
+      ['crates/z80/src/disasm.rs', DISASM_RS],
+      ['crates/unzip/src/cp437.rs', CP437_RS],
+      ['crates/unzip/src/crc32.rs', CRC32_RS],
+    ]) {
+      expect(chooseWith({ [file]: `${source}\n// edit\n` }), file).toEqual([]);
+      expect(choose([file], parts, () => [null, source]).chosen, file).toHaveLength(ALL);
+    }
   });
 });

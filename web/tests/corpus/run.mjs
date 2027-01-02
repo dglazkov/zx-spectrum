@@ -3,12 +3,20 @@
 // Its 98 parts are derived directly from crates/cli/tests/corpus/parts.rs, so nothing here drifts when a part or a
 // fixture is added or edited: each part claims the ROMs of its models, the AY chip on 128K-family models, the +3's
 // floppy controller, the tape and snapshot formats it loads, the image decoder when it compares pictures, and the fast
-// state serializer when it saves/loads state. Four files are read for what changed in them against NERD_BASE:
+// state serializer when it saves/loads state. Eleven files are read for what changed in them against NERD_BASE:
 // - Cargo.toml: manifestReaches (only zx-cli's transitive deps and [profile.release]; server/dev/test entries run 0).
 // - fixtures.txt: only parts referencing added, removed, or changed fixture lines (0 for non-corpus fixtures).
 // - crates/unzip/src/lib.rs: only parts calling zx.load when is_zip, le32, their signatures, or imports change (0 for
 //   changes confined to Archive / spectrum_files / extract).
 // - crates/cli/tests/corpus/parts.rs: only parts whose reachable top-level items changed.
+// - crates/tape/src/describe.rs: tape parts for Header / Header::parse / Block::header, tape_blocks() parts for
+//   Block::describe and its helpers, 0 for unused archive_field / Block::kind / Tape::info (#73).
+// - crates/tape/src/text.rs: tape parts for spectrum / TOKENS / GRAPHICS, tzx parts for latin1, 0 for cfg(test) (#73).
+// - crates/tape/src/csw.rs: tap+csw parts for SIGNATURE, tzx+csw parts for decode / INFLATE_LIMIT, csw parts for parse,
+//   0 for encode_rle (#73).
+// - crates/tape/src/pzx.rs: tap+pzx parts for SIGNATURE, pzx parts for parse and its helpers (#73).
+// - crates/z80/src/disasm.rs, crates/unzip/src/{cp437,crc32}.rs: compiled only, not executed by corpus (0 when readable;
+//   all if unreadable, #73).
 //
 // Before Cargo runs, it holds itself `granular` (crux#168) using web/tests/parts.mjs: every file of corpus's covers
 // in nerd.toml must be shared, read for its change, or claimed, and no unshared file may be claimed by more than MOST
@@ -27,6 +35,15 @@ import { claimable, coarse, covered, covers, repository, was } from '../parts.mj
 const PARTS_RS = 'crates/cli/tests/corpus/parts.rs';
 const UNZIP_LIB = 'crates/unzip/src/lib.rs';
 const FIXTURES_TXT = 'fixtures.txt';
+const TAPE_DESCRIBE = 'crates/tape/src/describe.rs';
+const TAPE_TEXT = 'crates/tape/src/text.rs';
+const TAPE_CSW = 'crates/tape/src/csw.rs';
+const TAPE_PZX = 'crates/tape/src/pzx.rs';
+const COMPILED_ONLY = [
+  'crates/z80/src/disasm.rs',
+  'crates/unzip/src/cp437.rs',
+  'crates/unzip/src/crc32.rs',
+];
 
 /** Representative parts claiming this runner: one with no fixture, one with a tape and reference image, one snapshot. */
 export const RUNNER = ['boot › 48k', 'timingtest › menu', 'timing tests › 48k'];
@@ -63,7 +80,17 @@ export const SHARED = [
 ];
 
 /** Files inspected against NERD_BASE rather than claimed whole. */
-export const READ = ['Cargo.toml', FIXTURES_TXT, UNZIP_LIB, PARTS_RS];
+export const READ = [
+  'Cargo.toml',
+  FIXTURES_TXT,
+  UNZIP_LIB,
+  PARTS_RS,
+  TAPE_DESCRIBE,
+  TAPE_TEXT,
+  TAPE_CSW,
+  TAPE_PZX,
+  ...COMPILED_ONLY,
+];
 
 /** Maximum share of parts an unshared file may claim: the 62 parts running a 16K/48K ROM (out of 98). */
 export const MOST = 62 / 98;
@@ -410,6 +437,8 @@ export function buildParts(partsSource, fixturesText) {
     for (const f of fixtures) {
       if (f.endsWith('.tap')) claims.add('crates/tape/src/tap.rs');
       if (f.endsWith('.tzx')) claims.add('crates/tape/src/tzx.rs');
+      if (f.endsWith('.csw')) claims.add(TAPE_CSW);
+      if (f.endsWith('.pzx')) claims.add(TAPE_PZX);
       if (f.endsWith('.sna')) {
         claims.add('crates/snapshot/src/sna.rs');
         claims.add('crates/snapshot/src/lib.rs');
@@ -444,12 +473,24 @@ export function buildParts(partsSource, fixturesText) {
     }
 
     const usesLoad = /\b(?:session|session_sound)\s*\(|\.\s*load\s*\(/.test(code);
+    const usesTap = [...fixtures].some((f) => f.endsWith('.tap'));
+    const usesTzx = [...fixtures].some((f) => f.endsWith('.tzx'));
+    const usesCsw = [...fixtures].some((f) => f.endsWith('.csw'));
+    const usesPzx = [...fixtures].some((f) => f.endsWith('.pzx'));
+    const usesTape = usesTap || usesTzx || usesCsw || usesPzx;
+    const usesTapeBlocks = /\btape_blocks\s*\(/.test(code);
     return {
       part,
       run,
       claims: [...claims],
       fixtures: [...fixtures],
       usesLoad,
+      usesTap,
+      usesTzx,
+      usesCsw,
+      usesPzx,
+      usesTape,
+      usesTapeBlocks,
     };
   });
   return { parsed, parts };
@@ -606,6 +647,153 @@ export function unzipReaches(before, after, loadPartNames) {
   return { parts: [...loadPartNames] };
 }
 
+// --- crates/tape/src/{describe,text,csw,pzx}.rs narrowing (#73) -----------------------------------------------------
+
+// Each tape module is split into comment-free top-level items (and methods inside inherent `impl Type { ... }` blocks)
+// and mapped to the part groups that actually execute them; any unknown item, preamble change, or unreadable base falls
+// back to all parts.
+const TAPE_UNITS = {
+  [TAPE_DESCRIBE]: {
+    'struct Header': ['tape'],
+    'impl Header::parse': ['tape'],
+    'impl Block::header': ['tape'],
+    'impl Header::describe': ['tapeBlocks'],
+    'fn content': ['tapeBlocks'],
+    'fn seconds': ['tapeBlocks'],
+    'fn list': ['tapeBlocks'],
+    'impl HardwareInfo::name': ['tapeBlocks'],
+    'impl HardwareInfo::relation': ['tapeBlocks'],
+    'impl Block::describe': ['tapeBlocks'],
+    'const COMPUTERS': ['tapeBlocks'],
+    'const STORAGE': ['tapeBlocks'],
+    'const MEMORY': ['tapeBlocks'],
+    'const SOUND': ['tapeBlocks'],
+    'const JOYSTICKS': ['tapeBlocks'],
+    'const MICE': ['tapeBlocks'],
+    'const CONTROLLERS': ['tapeBlocks'],
+    'const SERIAL': ['tapeBlocks'],
+    'const PARALLEL': ['tapeBlocks'],
+    'const PRINTERS': ['tapeBlocks'],
+    'const MODEMS': ['tapeBlocks'],
+    'const DIGITIZERS': ['tapeBlocks'],
+    'const NETWORK': ['tapeBlocks'],
+    'const KEYPADS': ['tapeBlocks'],
+    'const CONVERTERS': ['tapeBlocks'],
+    'const EPROM': ['tapeBlocks'],
+    'const GRAPHICS': ['tapeBlocks'],
+    'const KINDS': ['tapeBlocks'],
+    'fn archive_field': [],
+    'impl Block::kind': [],
+    'impl Tape::info': [],
+  },
+  [TAPE_TEXT]: {
+    'fn latin1': ['tzx'],
+    'const TOKENS': ['tape'],
+    'const GRAPHICS': ['tape'],
+    'fn spectrum': ['tape'],
+    'test:tests': [],
+  },
+  [TAPE_CSW]: {
+    'const SIGNATURE': ['tap', 'csw'],
+    'const INFLATE_LIMIT': ['tzx', 'csw'],
+    'fn decode': ['tzx', 'csw'],
+    'fn parse': ['csw'],
+    'fn encode_rle': [],
+  },
+  [TAPE_PZX]: {
+    'const SIGNATURE': ['tap', 'pzx'],
+    'fn parse': ['pzx'],
+    'fn name': ['pzx'],
+    'fn header': ['pzx'],
+    'fn pulses': ['pzx'],
+    'fn data': ['pzx'],
+  },
+};
+
+function splitAttrHeader(chunk) {
+  const m = /^((?:#\[[^\]]*\]\s*)*)(.*)$/s.exec(chunk.codeOnly);
+  return { attrs: normalizeWs(m?.[1] ?? ''), declCode: m?.[2] ?? chunk.codeOnly };
+}
+
+function parseRustUnits(source) {
+  const chunks = splitTopLevelItems(source);
+  const preamble = [];
+  const units = new Map();
+  const put = (key, text) => {
+    if (units.has(key)) return `defines ${key} more than once`;
+    units.set(key, text);
+    return null;
+  };
+
+  for (const chunk of chunks) {
+    const { attrs, declCode } = splitAttrHeader(chunk);
+    if (/^(?:#!\[|pub\s+use\b|use\b)/.test(declCode)) {
+      preamble.push(normalizeWs(chunk.withStrings));
+      continue;
+    }
+    const modMatch = /^mod\s+(\w+)\b/.exec(declCode);
+    if (modMatch) {
+      if (/^#\[\s*cfg\s*\(\s*test\s*\)\s*\]$/.test(attrs)) {
+        const err = put(`test:${modMatch[1]}`, normalizeWs(chunk.withStrings));
+        if (err) return { error: err };
+        continue;
+      }
+      return { error: `has non-test module ${modMatch[1]}` };
+    }
+    const implMatch = /^impl\s+(\w+)\s*\{/.exec(declCode);
+    if (implMatch) {
+      const typeName = implMatch[1];
+      const openAt = chunk.codeOnly.indexOf('{');
+      const closeAt = chunk.codeOnly.lastIndexOf('}');
+      if (openAt === -1 || closeAt <= openAt) return { error: `has malformed impl ${typeName}` };
+      const bodyWith = chunk.withStrings.slice(openAt + 1, closeAt);
+      for (const inner of splitTopLevelItems(bodyWith)) {
+        const innerDecl = splitAttrHeader(inner).declCode;
+        const fnMatch = /^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|unsafe\s+|const\s+)?fn\s+(\w+)/.exec(innerDecl);
+        if (!fnMatch) return { error: `has unexpected item in impl ${typeName}` };
+        const err = put(`impl ${typeName}::${fnMatch[1]}`, normalizeWs(inner.withStrings));
+        if (err) return { error: err };
+      }
+      continue;
+    }
+    const itemMatch = /^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|unsafe\s+|const\s+)?(fn|const|static|struct|enum|type)\s+(\w+)/.exec(declCode);
+    if (!itemMatch) return { error: `has unrecognized top-level item` };
+    const err = put(`${itemMatch[1]} ${itemMatch[2]}`, normalizeWs(chunk.withStrings));
+    if (err) return { error: err };
+  }
+  return { preamble: preamble.join('\n'), units };
+}
+
+/** The parts a change to one of crates/tape/src/{describe,text,csw,pzx}.rs reaches. */
+export function tapeFileReaches(file, before, after, parts) {
+  const table = TAPE_UNITS[file];
+  if (!table) return { all: `${file}, which has no unit map` };
+  const [a, b] = [parseRustUnits(before), parseRustUnits(after)];
+  if (a.error || b.error) return { all: `${file}, ${a.error ?? b.error}` };
+  if (a.preamble !== b.preamble) return { all: `${file}, whose top-level imports or declarations changed` };
+
+  const groups = {
+    tap: parts.filter((p) => p.usesTap).map((p) => p.part),
+    tzx: parts.filter((p) => p.usesTzx).map((p) => p.part),
+    csw: parts.filter((p) => p.usesCsw).map((p) => p.part),
+    pzx: parts.filter((p) => p.usesPzx).map((p) => p.part),
+    tape: parts.filter((p) => p.usesTape).map((p) => p.part),
+    tapeBlocks: parts.filter((p) => p.usesTapeBlocks).map((p) => p.part),
+  };
+  const reached = new Set();
+  const changedUnits = [];
+  for (const key of new Set([...a.units.keys(), ...b.units.keys()])) {
+    if (a.units.get(key) === b.units.get(key)) continue;
+    const targets = table[key];
+    if (!targets) return { all: `${file}, whose ${key} changed` };
+    changedUnits.push(key);
+    for (const g of targets) {
+      for (const name of groups[g]) reached.add(name);
+    }
+  }
+  return { parts: [...reached], changed: changedUnits };
+}
+
 // --- fixtures.txt narrowing -----------------------------------------------------------------------------------------
 
 function fixtureLines(text) {
@@ -681,6 +869,17 @@ export function choose(changed, parts, read) {
       if (reached.all) return all(reached.all);
       for (const name of reached.parts) chosenBy.add(name);
       why.push(`${UNZIP_LIB} (${reached.parts.length ? `${reached.parts.length} parts` : 'outside is_zip'})`);
+    } else if (TAPE_UNITS[file]) {
+      const [before, after] = read(file);
+      if (before === null || after === null) return all(`${file}, as it was cannot be read`);
+      const reached = tapeFileReaches(file, before, after, parts);
+      if (reached.all) return all(reached.all);
+      for (const name of reached.parts) chosenBy.add(name);
+      why.push(`${file} (${reached.parts.length ? `${reached.parts.length} of ${parts.length} parts` : 'unused by corpus'})`);
+    } else if (COMPILED_ONLY.includes(file)) {
+      const [before, after] = read(file);
+      if (before === null || after === null) return all(`${file}, as it was cannot be read`);
+      why.push(`${file} (compiled only; not executed by corpus)`);
     } else if (file === FIXTURES_TXT) {
       const [before, after] = read(file);
       if (before === null || after === null) return all(`${FIXTURES_TXT}, as it was cannot be read`);

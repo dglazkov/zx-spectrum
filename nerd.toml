@@ -238,12 +238,14 @@ limit = "2m"
 # eight threads, each reported with its time in emulated seconds (never the wall clock); a release build. Words
 # after the command choose parts by name: `nerd test corpus saboteur`.
 # web/tests/corpus/run.mjs derives each part's claims from parts.rs and narrows Cargo.toml, fixtures.txt,
-# crates/unzip/src/lib.rs, and parts.rs against NERD_BASE (#62): server/dev/test Cargo.toml entries and changes
-# outside unzip::is_zip run 0 of 98 parts without invoking Cargo, and the runner holds itself granular before building.
+# crates/unzip/src/lib.rs, parts.rs, crates/tape/src/{describe,text,csw,pzx}.rs, crates/z80/src/disasm.rs, and
+# crates/unzip/src/{cp437,crc32}.rs against NERD_BASE (#62, #73): server/dev/test Cargo.toml entries, changes outside
+# unzip::is_zip, unused tape helpers, and compiled-only files run 0 of 98 parts without invoking Cargo, and the runner
+# holds itself granular before building.
 [[test]]
 name = "corpus"
 run = "node web/tests/corpus/run.mjs"
-covers = ["crates/spectrum/**", "!crates/spectrum/tests/**", "crates/cli/src/lib.rs", "crates/cli/src/image.rs", "crates/cli/src/script.rs", "crates/cli/tests/corpus/**", "crates/z80/src/**", "!crates/z80/src/disasm.rs", "crates/audio/src/**", "crates/ay/src/**", "crates/tape/src/**", "!crates/tape/src/bin/**", "!crates/tape/src/csw.rs", "!crates/tape/src/pzx.rs", "!crates/tape/src/describe.rs", "!crates/tape/src/text.rs", "crates/snapshot/src/**", "!crates/snapshot/src/tests.rs", "!crates/snapshot/src/szx/tests.rs", "!crates/snapshot/src/z80/tests.rs", "crates/unzip/src/**", "!crates/unzip/src/tests.rs", "!crates/unzip/src/cp437.rs", "!crates/unzip/src/crc32.rs", "roms/**", "!roms/README.md", "Cargo.toml", "fixtures.txt", "web/tests/corpus/run.mjs", "web/tests/parts.mjs"]
+covers = ["crates/spectrum/**", "!crates/spectrum/tests/**", "crates/cli/src/lib.rs", "crates/cli/src/image.rs", "crates/cli/src/script.rs", "crates/cli/tests/corpus/**", "crates/z80/src/**", "crates/audio/src/**", "crates/ay/src/**", "crates/tape/src/**", "!crates/tape/src/bin/**", "crates/snapshot/src/**", "!crates/snapshot/src/tests.rs", "!crates/snapshot/src/szx/tests.rs", "!crates/snapshot/src/z80/tests.rs", "crates/unzip/src/**", "!crates/unzip/src/tests.rs", "roms/**", "!roms/README.md", "Cargo.toml", "fixtures.txt", "web/tests/corpus/run.mjs", "web/tests/parts.mjs"]
 limit = "10m"
 
 # How fast the page reaches a reader (nerd guide intuition): crux's speed probe on both pages after every deploy, each
