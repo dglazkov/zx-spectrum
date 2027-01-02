@@ -104,8 +104,9 @@ limit = "3m"
 # the way down (its card, the shelf files it reads), and its tape's line of fixtures.txt; what builds the module
 # (crux/wasm/src/**, crux/wasm/Cargo.toml) runs two representative specs (saboteur.spec.ts on 48K and saboteur-2.spec.ts
 # on 128K, 10 of 62 parts), and scripts/build-wasm.sh is read against NERD_BASE (0 for comment/blank-line edits, the
-# same two specs for code changes or unreadable base, #77); what runs them all is the machine, the page's wrapper, the
-# start routes and the specs' helpers. Uncompiled crates/wasm/src/tests.rs (#[cfg(test)]) and crates/tape/src/bin/**
+# same two specs for code changes or unreadable base, #77); the runner, collector, reporter, and parts.mjs run those
+# two plus target-renegade-shelf.spec.ts (11 of 62 parts, #79); what runs them all is the machine, the page's wrapper,
+# the start routes, the specs' helpers, and Vitest's config. Uncompiled crates/wasm/src/tests.rs (#[cfg(test)]) and crates/tape/src/bin/**
 # (standalone CLI binary) are excluded (#77). It fails, before it builds, on a file below that no spec claims, or that
 # more than a third of the parts claim.
 [[test]]

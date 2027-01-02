@@ -1,7 +1,8 @@
 // How the test `cards` chooses its specs (tests/wasm/cards.mjs): crux/wasm/** and code changes to
 // scripts/build-wasm.sh run two representative specs (saboteur.spec.ts on 48K and saboteur-2.spec.ts on 128K, 10 of 62
-// parts), comment/blank-line changes to scripts/build-wasm.sh run 0, uncompiled crates/wasm/src/tests.rs and
-// crates/tape/src/bin/tape.rs stay excluded from nerd.toml covers, and coarse() holds over cards' real covers (#77).
+// parts, #77), comment/blank-line changes to scripts/build-wasm.sh run 0, runner/collector/reporter/parts.mjs edits run
+// those two plus target-renegade-shelf.spec.ts (11 of 62 parts, #79), uncompiled crates/wasm/src/tests.rs and
+// crates/tape/src/bin/tape.rs stay excluded from nerd.toml covers, and coarse() holds over cards' real covers.
 // It counts parts; nothing is built and Vitest does not collect specs recursively.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,10 +13,13 @@ import {
   BUILD_SPECS,
   MOST,
   READ,
+  RUNNER_FILES,
+  RUNNER_SPECS,
   STANDS_ON,
   asParts,
   buildScriptReaches,
   choose,
+  loadsModule,
   shellBody,
   specs,
 } from './wasm/cards.mjs';
@@ -77,6 +81,11 @@ describe('the parts of cards a change runs', () => {
       'web/tests/wasm/games/saboteur-2.spec.ts',
       'web/tests/wasm/games/saboteur.spec.ts',
     ]);
+    expect(RUNNER_SPECS).toEqual([
+      'web/tests/wasm/games/saboteur-2.spec.ts',
+      'web/tests/wasm/games/saboteur.spec.ts',
+      'web/tests/wasm/games/target-renegade-shelf.spec.ts',
+    ]);
 
     for (const excluded of [
       'crates/wasm/src/tests.rs',
@@ -115,7 +124,43 @@ describe('the parts of cards a change runs', () => {
       specs: held.specs.map((s) => ({ ...s, claims: [...s.claims, 'crux/wasm'] })),
     };
     expect(coarse(['crux/wasm/src/main.rs'], asParts(tooMany, PARTS))).toHaveLength(1);
+
+    const withoutRunnerClaims = {
+      ...held,
+      specs: held.specs.map((s) => ({ ...s, claims: s.claims.filter((c) => !RUNNER_FILES.includes(c)) })),
+    };
+    expect(coarse(RUNNER_FILES, asParts(withoutRunnerClaims, PARTS))).toHaveLength(RUNNER_FILES.length);
+
+    const tooManyRunner = {
+      ...held,
+      specs: held.specs.map((s) => ({ ...s, claims: [...s.claims, ...RUNNER_FILES] })),
+    };
+    expect(coarse(RUNNER_FILES, asParts(tooManyRunner, PARTS))).toHaveLength(RUNNER_FILES.length);
     expect(MOST).toBe(1 / 3);
+  });
+
+  it('runs only the 3 representative specs (11/62) for runner, collector, reporter, and parts.mjs changes', () => {
+    expect(loadsModule('web/tests/wasm/games/saboteur-2.spec.ts')).toBe(true);
+    expect(loadsModule('web/tests/wasm/games/saboteur.spec.ts')).toBe(true);
+    expect(loadsModule('web/tests/wasm/games/target-renegade-shelf.spec.ts')).toBe(false);
+    for (const file of RUNNER_FILES) {
+      const res = chooseFiles([file]);
+      expect(res.chosen.map((s) => s.spec), file).toEqual(RUNNER_SPECS);
+      expect(partCount(res.chosen), file).toBe(11);
+    }
+    // Replays the combined Dec 29 12:05 change from #79 (4 of 28 specs, 12 of 62 parts).
+    const dec29 = chooseFiles([
+      'crux/wasm/src/main.rs',
+      'web/src/library/games/rick-dangerous.ts',
+      'web/tests/parts.mjs',
+      'web/tests/wasm/cards.mjs',
+      'web/tests/wasm/games/rick-dangerous.spec.ts',
+    ]);
+    expect(dec29.chosen.map((s) => s.spec)).toEqual([
+      'web/tests/wasm/games/rick-dangerous.spec.ts',
+      ...RUNNER_SPECS,
+    ]);
+    expect(partCount(dec29.chosen)).toBe(12);
   });
 
   it('runs only the 2 representative specs (10/62) for crux/wasm changes', () => {

@@ -6,11 +6,12 @@
 // only those (NERD_CHANGED, #41). What every spec stands on is shared and runs every one (STANDS_ON, below: the machine
 // and its C interface, the page's wrapper, helpers.ts and all it imports), and so does a file no spec claims. What
 // builds the module (crux/wasm/**) is claimed by two representative specs covering 48K and 128K (saboteur.spec.ts and
-// saboteur-2.spec.ts, 10 of 62 parts, #77). scripts/build-wasm.sh is read for what changed in it (NERD_BASE): comment
-// and blank-line edits run 0 specs, and code edits (or unreadable/heredoc/unclosed-quote scripts) run the same two
-// representative specs. fixtures.txt is read for what changed in it (NERD_BASE): the specs whose tapes' lines changed,
-// and none for a line no spec names. The module is built only where a spec that loads it runs (loadsModule, #51). The
-// rest are reported skipped.
+// saboteur-2.spec.ts, 10 of 62 parts, #77), and this test's runner, collector, reporter, and parts.mjs are claimed by
+// those two plus the no-wasm shelf spec (target-renegade-shelf.spec.ts, 11 of 62 parts, #79). scripts/build-wasm.sh is
+// read for what changed in it (NERD_BASE): comment and blank-line edits run 0 specs, and code edits (or
+// unreadable/heredoc/unclosed-quote scripts) run the same two representative specs. fixtures.txt is read for what
+// changed in it (NERD_BASE): the specs whose tapes' lines changed, and none for a line no spec names. The module is
+// built only where a spec that loads it runs (loadsModule, #51). The rest are reported skipped.
 //
 // The test holds itself to that before anything is built, as crux's harness holds a suite `granular` (crux#168) and
 // run.mjs holds wasm (#40): every file of its covers in nerd.toml shared, read for its change, or claimed, and none but
@@ -33,15 +34,23 @@ export const BUILD_SCRIPT = 'scripts/build-wasm.sh';
  * and 128K .tap with instant load/joystick). */
 export const BUILD_TOOLS = ['crux/wasm'];
 export const BUILD_SPECS = [`${GAMES}/saboteur-2.spec.ts`, `${GAMES}/saboteur.spec.ts`];
+/** This test's runner, what it chooses by, its collector, and nerd's reporter: they choose, collect, run and report
+ * the parts, and are in none of what a card asserts. Verified by the two representative build specs plus the no-wasm
+ * shelf spec (11 of 62 parts, #79). */
+export const RUNNER_FILES = [
+  'web/tests/wasm/cards.mjs',
+  'web/tests/parts.mjs',
+  'web/tests/wasm/cards-collect.mjs',
+  'web/tests/nerd-reporter.mjs',
+];
+export const RUNNER_SPECS = [...BUILD_SPECS, `${GAMES}/target-renegade-shelf.spec.ts`];
 
 /** What every spec stands on, besides helpers.ts and all it imports: the machine (the CPU, the ULA, the tape deck every
- * game loads from), its C interface, Vitest's config and nerd's reporter, the script that fetches the tapes, and this
- * test itself, with what it chooses by (parts.mjs). */
+ * game loads from), its C interface, Vitest's config, and the script that fetches the tapes. */
 export const STANDS_ON = [
   'crates/spectrum/src', 'crates/z80/src', 'crates/tape/src', '!crates/tape/src/bin', 'crates/wasm/src', '!crates/wasm/src/tests.rs',
   'scripts/fixture',
-  'web/vitest.cards.config.ts', 'web/tests/nerd-reporter.mjs', 'web/tests/wasm/cards-collect.mjs', 'web/tests/wasm/cards.mjs',
-  'web/tests/parts.mjs',
+  'web/vitest.cards.config.ts',
 ];
 /** The files read for what changed in them, rather than claimed whole. */
 export const READ = [FIXTURES, BUILD_SCRIPT];
@@ -111,6 +120,7 @@ export function specs() {
       claims: [
         ...closure(spec).filter((f) => !covered(shared, f)),
         ...(BUILD_SPECS.includes(spec) ? BUILD_TOOLS : []),
+        ...(RUNNER_SPECS.includes(spec) ? RUNNER_FILES : []),
       ],
       fixtures: fixturesOf(readFileSync(join(repository, spec), 'utf8')),
     })),
@@ -268,8 +278,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } catch (e) {
     fail(e.message);
   }
-  const missingReps = BUILD_SPECS.filter((f) => !held.specs.some((s) => s.spec === f));
-  if (missingReps.length) fail(`BUILD_SPECS names missing spec(s): ${missingReps.join(', ')}`);
+  const missingReps = [...new Set([...BUILD_SPECS, ...RUNNER_SPECS])].filter((f) => !held.specs.some((s) => s.spec === f));
+  if (missingReps.length) fail(`BUILD_SPECS or RUNNER_SPECS names missing spec(s): ${missingReps.join(', ')}`);
   const collected = collect(held.specs.map((s) => s.spec));
   const parts = new Map();
   for (const { file } of collected) parts.set(file, (parts.get(file) ?? 0) + 1);
